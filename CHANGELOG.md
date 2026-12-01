@@ -10,6 +10,40 @@ are tagged.
 
 ## [Unreleased]
 
+_No unreleased changes yet._
+
+## [v0.53.0] - 2026-12-01
+
+Design Review arrives for Claude features: the agent records the design
+decisions a reviewer would question while it works, and a review room walks
+you through them, lets you request changes or ask questions, takes the
+agent's replies and ends in an approval. The PR Workspace is no longer
+experimental and is now the main way to review pull requests and run AI
+reviews. The Markdown viewer fills the terminal and is easier to read, dense
+Mermaid diagrams keep their labels, and the AMF Remote phone app has a new
+look.
+
+### Added
+
+- **Design Review (Claude only for now).** Turn it on when creating a feature
+  (or in a preset). While it works, the agent records the choices a teammate
+  would question with `amf decision add`, which works even while AMF is closed,
+  and AMF collects them at the end of each turn. Press leader+`y` in the
+  session to open the review room: an agenda of those decisions and the
+  changes behind them, with accept, note, request change and ask on each item.
+  It is not available for container projects, and a feature uses either Design
+  Review or Review Mode, not both.
+- **Reply, re-review and approve.** `f` in the review room sends the agent a
+  brief with each requested change and question labeled (`C1`, `Q1`, ...). The
+  agent answers with `amf review reply <label> --done`, `--pushback` or
+  `--answer "..."`; changed items come back for re-review and answers are kept
+  so the same question is not asked twice. When every item is decided, `f`
+  approves the review, which then reopens read-only.
+- **See what a review cost.** The review room's Usage tab breaks spend down by
+  phase, task, agent, model, item or round (`g` cycles the grouping, `Enter`
+  drills in), marks estimated figures, shows what caching saved and copies the
+  table as Markdown.
+
 ### Changed
 
 - **The Markdown viewer fills the terminal.** It no longer opens as an 86%
@@ -24,6 +58,33 @@ are tagged.
   H1 has a heavy rule, H2 a thin one and smaller headings none. Text now starts
   directly under an H1 or H2, and inline code stands out with its own background
   (except in the `default` theme, where only its color differs).
+- **The PR Workspace is no longer experimental.** `G` (or leader+`G`) is now
+  the main way to review a pull request and run AMF's AI review, in the
+  terminal and the desktop app. The standalone PR Triage / Review screens are
+  still available under leader+`U`.
+- **AMF Remote has a new look.** The phone app matches agentmainframe.dev in
+  light and dark, with summary counts on the home screen, status dots and agent
+  chips on feature rows, a step-by-step pairing screen and larger tap targets.
+  Its install icon now displays correctly on home screens.
+
+### Fixed
+
+- **Dense Mermaid diagrams keep their labels.** Edge labels that would land on
+  top of each other are spread onto free rows, so a flowchart with many labeled
+  edges between the same nodes renders instead of falling back to source. A
+  label that still cannot be placed is listed under the diagram as `Not shown:`
+  rather than hiding the whole diagram.
+
+### Security
+
+- Updated the `cookie` and `url` dependencies to fix RUSTSEC-2026-0594 and
+  RUSTSEC-2026-0592.
+
+### Migration
+
+No migration is required. AMF adds the Design Review tables to its database
+automatically on first start; nothing changes for features that don't turn
+Design Review on.
 
 ## [v0.52.1] - 2026-11-13
 

@@ -21,8 +21,9 @@ are tagged.
   still use the full width. The footer is two lines with highlighted keys, the
   file's relative path and a scroll percentage.
 - **Clearer Markdown headings and inline code** everywhere AMF renders Markdown.
-  H1 has a heavy rule, H2 a thin one and H3 none, sections start directly under
-  their heading, and inline code has its own background.
+  H1 has a heavy rule, H2 a thin one and smaller headings none. Text now starts
+  directly under an H1 or H2, and inline code stands out with its own background
+  (except in the `default` theme, where only its color differs).
 
 ## [v0.52.1] - 2026-11-13
 

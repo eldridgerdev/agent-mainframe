@@ -56,7 +56,7 @@ pub fn draw_markdown_viewer(frame: &mut Frame, state: &mut MarkdownViewerState, 
             .split(inner)
     };
     // Two columns of padding each side, a blank row above, and the scrollbar
-    // in the last column with a gap before it.
+    // in the last column with a gap before it, level with the text.
     let body = chunks[0];
     let text_area = Rect::new(
         body.x + 2,
@@ -67,7 +67,7 @@ pub fn draw_markdown_viewer(frame: &mut Frame, state: &mut MarkdownViewerState, 
     draw_document(
         frame,
         text_area,
-        body,
+        Rect::new(body.x, text_area.y, body.width, text_area.height),
         Some(READING_COLUMN),
         &state.content,
         &state.source_path,
@@ -237,7 +237,9 @@ fn draw_document(
     diagrams: Option<&mut crate::mermaid::DiagramDocument>,
 ) {
     let visible_lines = area.height as usize;
-    let render_width = area.width.saturating_sub(1).max(1);
+    // Keep a column free only when the scrollbar is drawn over the text area.
+    let reserved = u16::from(scrollbar_area.right() <= area.right());
+    let render_width = area.width.saturating_sub(reserved).max(1);
     if *rendered_width != render_width || rendered_lines.is_empty() {
         let width = usize::from(render_width);
         let source = Some(source_path);

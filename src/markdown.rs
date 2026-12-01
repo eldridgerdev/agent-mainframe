@@ -48,7 +48,10 @@ enum EmittedBlockKind {
     Paragraph,
     ListItem,
     Footnote,
+    /// H3 and below.
     Heading,
+    /// H1 and H2, which draw a rule.
+    RuledHeading,
     CodeBlock,
     Table,
     Rule,
@@ -937,7 +940,17 @@ impl<'a> MarkdownRenderer<'a> {
                 self.center_from(start);
             }
             TextBlockKind::Heading { level } => {
-                self.begin_block(EmittedBlockKind::Heading);
+                // H1 and H2 get a rule across the column, heavy and thin.
+                let rule = match level {
+                    1 => Some(("━", self.theme.primary.to_color())),
+                    2 => Some(("─", self.theme.text_muted.to_color())),
+                    _ => None,
+                };
+                self.begin_block(if rule.is_some() {
+                    EmittedBlockKind::RuledHeading
+                } else {
+                    EmittedBlockKind::Heading
+                });
                 let start = self.lines.len();
                 let style = heading_style(level, self.theme);
                 let heading_nodes = block
@@ -963,12 +976,6 @@ impl<'a> MarkdownRenderer<'a> {
                     &block.rest_prefix,
                 );
                 self.lines.extend(rendered);
-                // H1 and H2 get a rule across the column, heavy and thin.
-                let rule = match level {
-                    1 => Some(("━", self.theme.primary.to_color())),
-                    2 => Some(("─", self.theme.text_muted.to_color())),
-                    _ => None,
-                };
                 if let Some((glyph, color)) = rule {
                     let rule_width = self.width.saturating_sub(block.first_prefix.width).max(6);
                     let mut spans = block.first_prefix.spans.clone();
@@ -1289,10 +1296,15 @@ impl<'a> MarkdownRenderer<'a> {
 
     fn begin_block(&mut self, kind: EmittedBlockKind) {
         // No separating blank at the top, after an existing blank, between a
-        // heading and its section, or between consecutive list items.
+        // ruled heading and its section, or between consecutive list items. An
+        // unruled heading keeps the blank: it needs the gap before a code
+        // block, table or list.
         let skip_blank = self.lines.is_empty()
-            || (self.last_block_kind == Some(EmittedBlockKind::Heading)
-                && kind != EmittedBlockKind::Heading)
+            || (self.last_block_kind == Some(EmittedBlockKind::RuledHeading)
+                && !matches!(
+                    kind,
+                    EmittedBlockKind::Heading | EmittedBlockKind::RuledHeading
+                ))
             || matches!(self.lines.last(), Some(line) if line.spans.is_empty())
             || (self.last_block_kind == Some(EmittedBlockKind::ListItem)
                 && kind == EmittedBlockKind::ListItem);
@@ -1618,7 +1630,9 @@ fn heading_style(level: u8, theme: &Theme) -> Style {
 }
 
 /// A background that stands out from the page: the page color moved slightly
-/// toward the text color. Transparent themes keep the terminal background.
+/// toward the text color. Themes that cannot be mixed use an RGB selection
+/// color; a named or indexed one is terminal-defined and may swamp the text, so
+/// those keep the page color, as transparent themes do.
 fn inline_code_bg(theme: &Theme) -> Color {
     if theme.transparent {
         return theme.effective_header_bg();
@@ -1628,7 +1642,10 @@ fn inline_code_bg(theme: &Theme) -> Color {
             let mix = |from: u8, to: u8| ((u16::from(from) * 86 + u16::from(to) * 14) / 100) as u8;
             Color::Rgb(mix(r, tr), mix(g, tg), mix(b, tb))
         }
-        _ => theme.selection.to_color(),
+        _ => match theme.selection.to_color() {
+            selection @ Color::Rgb(..) => selection,
+            _ => theme.effective_header_bg(),
+        },
     }
 }
 
@@ -2621,6 +2638,117 @@ mod tests {
             strings.iter().any(|line| line.contains('…')),
             "{strings:#?}"
         );
+    }
+
+    /// Render with a 40-cell reading column in a 120-cell pane (margin 40).
+    fn column_text(markdown: &str) -> Vec<String> {
+        render_markdown_column(markdown, &Theme::default(), 120, 40, None, None)
+            .lines
+            .iter()
+            .map(rendered_line_text)
+            .collect()
+    }
+
+    fn leading_spaces(line: &str) -> usize {
+        line.len() - line.trim_start_matches(' ').len()
+    }
+
+    #[test]
+    fn render_markdown_column_pads_short_paragraph_by_margin() {
+        assert_eq!(
+            column_text("Short text."),
+            vec![format!("{}Short text.", " ".repeat(40))]
+        );
+    }
+
+    #[test]
+    fn render_markdown_column_shifts_wide_blocks_left_within_full_width() {
+        let wide = "x".repeat(80);
+        let table = format!("| A |\n| --- |\n| {wide} |");
+        let code = format!("```text\n{wide}\n```");
+
+        for markdown in [table, code] {
+            let lines = column_text(&markdown);
+            let widest = lines.iter().map(|line| display_width(line)).max().unwrap();
+            let pad = leading_spaces(&lines[0]);
+
+            assert!(pad > 0 && pad < 40, "pad {pad}: {lines:#?}");
+            assert!(widest <= 120, "widest {widest}: {lines:#?}");
+            assert!(lines.iter().all(|line| leading_spaces(line) == pad));
+            assert!(lines.iter().any(|line| line.contains(&wide)), "{lines:#?}");
+        }
+    }
+
+    #[test]
+    fn render_markdown_column_keeps_prefixes_after_padding() {
+        let margin = " ".repeat(40);
+
+        assert_eq!(column_text("- item"), vec![format!("{margin}• item")]);
+        assert_eq!(column_text("> quoted"), vec![format!("{margin}│ quoted")]);
+    }
+
+    #[test]
+    fn render_markdown_column_leaves_separator_lines_empty() {
+        let rendered = render_markdown_column(
+            "First.\n\nSecond.\n\n```text\ncode\n```",
+            &Theme::default(),
+            120,
+            40,
+            None,
+            None,
+        );
+        let blank = rendered
+            .lines
+            .iter()
+            .filter(|line| rendered_line_text(line).trim().is_empty())
+            .collect::<Vec<_>>();
+
+        assert_eq!(blank.len(), 2, "{:#?}", rendered.lines);
+        assert!(blank.iter().all(|line| line.spans.is_empty()), "{blank:#?}");
+    }
+
+    #[test]
+    fn center_from_pads_only_non_empty_lines_from_start() {
+        let theme = Theme::default();
+        let mut renderer = MarkdownRenderer::new(&theme, 40, None);
+        renderer.full_width = 120;
+        renderer.margin = 40;
+        renderer.lines = vec![Line::from("before"), Line::from("text"), Line::raw("")];
+
+        renderer.center_from(1);
+
+        assert_eq!(rendered_line_text(&renderer.lines[0]), "before");
+        assert_eq!(leading_spaces(&rendered_line_text(&renderer.lines[1])), 40);
+        assert!(renderer.lines[2].spans.is_empty());
+    }
+
+    #[test]
+    fn render_markdown_separates_only_unruled_headings_from_their_section() {
+        let theme = Theme::default();
+        for (markdown, gap) in [
+            ("# T\n\nBody", false),
+            ("## T\n\n- item", false),
+            ("### T\n\n- item", true),
+            ("### T\n\n```text\ncode\n```", true),
+            ("#### T\n\n| A |\n| --- |\n| b |", true),
+        ] {
+            let lines = render_markdown(markdown, &theme, 48, None).lines;
+            assert_eq!(
+                lines.iter().any(|line| line.spans.is_empty()),
+                gap,
+                "{markdown:?}: {lines:#?}"
+            );
+        }
+    }
+
+    #[test]
+    fn inline_code_bg_avoids_named_selection_colors() {
+        // Both bundled themes with a named text color, so neither can be mixed.
+        let default = Theme::load(&crate::theme::ThemeName::Default);
+        assert_eq!(inline_code_bg(&default), default.effective_header_bg());
+
+        let amf = Theme::load(&crate::theme::ThemeName::Amf);
+        assert_eq!(inline_code_bg(&amf), amf.selection.to_color());
     }
 
     fn rendered_line_text(line: &Line<'static>) -> String {

@@ -10,7 +10,19 @@ are tagged.
 
 ## [Unreleased]
 
-_No unreleased changes yet._
+### Changed
+
+- **The Markdown viewer fills the terminal.** It no longer opens as an 86%
+  dialog, and the `f` full-width toggle has been removed. A divider now separates
+  the document from the footer, and the viewer starts below the session bar so its
+  top border stays visible.
+- **Easier reading in the Markdown viewer.** Prose is centered in a column of at
+  most 100 characters with padding around it; wide tables, code and diagrams can
+  still use the full width. The footer is two lines with highlighted keys, the
+  file's relative path and a scroll percentage.
+- **Clearer Markdown headings and inline code** everywhere AMF renders Markdown.
+  H1 has a heavy rule, H2 a thin one and H3 none, sections start directly under
+  their heading, and inline code has its own background.
 
 ## [v0.52.1] - 2026-11-13
 

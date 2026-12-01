@@ -1,41 +1,34 @@
 use ratatui::{
     Frame,
+    layout::{Alignment, Constraint, Direction, Layout, Rect},
     style::{Modifier, Style},
     text::{Line, Span},
     widgets::{Block, Borders, Paragraph, Scrollbar, ScrollbarOrientation, ScrollbarState},
 };
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::app::{MarkdownLoadingState, MarkdownViewerState};
 use crate::theme::Theme;
+use crate::ui::{Hint, fit_hints};
 
 use super::super::dashboard::centered_rect;
 
-/// Whether the viewer fills the terminal instead of the 86% dialog. Kept for the
-/// life of the process so it carries across viewers.
-static MARKDOWN_FULL_WIDTH: AtomicBool = AtomicBool::new(false);
-
-pub fn toggle_markdown_full_width() {
-    MARKDOWN_FULL_WIDTH.fetch_xor(true, Ordering::Relaxed);
-}
-
-fn markdown_full_width() -> bool {
-    MARKDOWN_FULL_WIDTH.load(Ordering::Relaxed)
-}
+/// Widest line of prose in the standalone viewer.
+const READING_COLUMN: usize = 100;
 
 pub fn draw_markdown_viewer(frame: &mut Frame, state: &mut MarkdownViewerState, theme: &Theme) {
-    let area = if markdown_full_width() {
-        frame.area()
-    } else {
-        centered_rect(86, 86, frame.area())
-    };
+    let mut area = frame.area();
+    // The session context bar owns the top row; start below it so it does not
+    // cover the border and title.
+    if state.from_view.is_some() {
+        area.y = area.y.saturating_add(1);
+        area.height = area.height.saturating_sub(1);
+    }
     crate::ui::draw_modal_overlay(frame, area, theme);
 
-    let title = format!(" Markdown - {} ", state.title);
     let inner = {
         let block = Block::default()
-            .title(title)
+            .title(" Markdown ")
             .borders(Borders::ALL)
             .style(Style::default().bg(theme.effective_header_bg()))
             .border_style(
@@ -48,22 +41,34 @@ pub fn draw_markdown_viewer(frame: &mut Frame, state: &mut MarkdownViewerState, 
         inner
     };
 
-    if inner.height < 4 {
+    if inner.height < 5 {
         return;
     }
 
     let chunks = {
-        use ratatui::layout::{Constraint, Direction, Layout};
         Layout::default()
             .direction(Direction::Vertical)
-            .constraints([Constraint::Min(1), Constraint::Length(3)])
+            .constraints([
+                Constraint::Min(1),
+                Constraint::Length(1),
+                Constraint::Length(2),
+            ])
             .split(inner)
     };
-    let content_area = chunks[0];
-
-    draw_markdown_document(
+    // Two columns of padding each side, a blank row above, and the scrollbar
+    // in the last column with a gap before it.
+    let body = chunks[0];
+    let text_area = Rect::new(
+        body.x + 2,
+        body.y + 1,
+        body.width.saturating_sub(4),
+        body.height.saturating_sub(1),
+    );
+    draw_document(
         frame,
-        content_area,
+        text_area,
+        body,
+        Some(READING_COLUMN),
         &state.content,
         &state.source_path,
         &mut state.scroll_offset,
@@ -73,40 +78,115 @@ pub fn draw_markdown_viewer(frame: &mut Frame, state: &mut MarkdownViewerState, 
         Some(&mut state.diagrams),
     );
 
-    let hints = Paragraph::new(vec![
-        Line::from(Span::styled(
-            state.source_path.display().to_string(),
+    // Divider between the document and the footer, joined to the side borders.
+    let divider = format!("├{}┤", "─".repeat(usize::from(inner.width)));
+    frame.render_widget(
+        Paragraph::new(divider).style(
             Style::default()
-                .fg(theme.secondary.to_color())
+                .fg(theme.info.to_color())
+                .bg(theme.effective_header_bg()),
+        ),
+        ratatui::layout::Rect::new(area.x, chunks[1].y, area.width, 1),
+    );
+
+    draw_footer(
+        frame,
+        chunks[2],
+        state,
+        usize::from(text_area.height),
+        theme,
+    );
+}
+
+/// The file and scroll position, then the key hints.
+fn draw_footer(
+    frame: &mut Frame,
+    area: Rect,
+    state: &MarkdownViewerState,
+    visible_lines: usize,
+    theme: &Theme,
+) {
+    let base = Style::default().bg(theme.effective_header_bg());
+    let muted = base.fg(theme.text_muted.to_color());
+    let rows = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([Constraint::Length(1), Constraint::Length(1)])
+        .split(area);
+
+    let max_scroll = state.rendered_lines.len().saturating_sub(visible_lines);
+    let percent = (state.scroll_offset * 100)
+        .checked_div(max_scroll)
+        .unwrap_or(100);
+    let pan = state.diagrams.pan_status();
+    let mut position = String::new();
+    if let Some((first, last, total)) = pan {
+        position.push_str(&format!("diagram cols {first}-{last} of {total}  "));
+    }
+    position.push_str(&format!("{percent}% "));
+
+    let top = Layout::default()
+        .direction(Direction::Horizontal)
+        .constraints([
+            Constraint::Min(0),
+            Constraint::Length(position.len() as u16 + 1),
+        ])
+        .split(rows[0]);
+    frame.render_widget(
+        Paragraph::new(format!(" {}", state.title)).style(
+            base.fg(theme.secondary.to_color())
                 .add_modifier(Modifier::ITALIC),
-        )),
-        Line::from(Span::styled(
-            if state.return_to_picker.is_some() {
-                "j/k:scroll  Ctrl+j/k:fast  PgUp/PgDn:page  g/G:top/bottom  /:files  b:back  Esc:close"
-            } else {
-                "j/k:scroll  Ctrl+j/k:fast  PgUp/PgDn:page  g/G:top/bottom  /:files  Esc:close"
-            },
-            Style::default().fg(theme.text_muted.to_color()),
-        )),
-        Line::from(Span::styled(
-            {
-                let mut line = String::from(if state.diagrams.show_source {
-                    "d:show diagrams  r:refresh  f:full width"
-                } else {
-                    "d:show diagram source  r:refresh  f:full width"
-                });
-                if let Some((first, last, total)) = state.diagrams.pan_status() {
-                    line.push_str(&format!(
-                        "  h/l:pan diagram (cols {first}-{last} of {total})"
-                    ));
-                }
-                line
-            },
-            Style::default().fg(theme.text_muted.to_color()),
-        )),
-    ])
-    .style(Style::default().bg(theme.effective_header_bg()));
-    frame.render_widget(hints, chunks[1]);
+        ),
+        top[0],
+    );
+    frame.render_widget(
+        Paragraph::new(position)
+            .alignment(Alignment::Right)
+            .style(muted),
+        top[1],
+    );
+
+    let hint = |key, label, priority| Hint {
+        key,
+        label,
+        priority,
+    };
+    let mut hints = vec![
+        hint("j/k", "scroll", 0),
+        hint("Ctrl+j/k", "fast", 6),
+        hint("PgUp/PgDn", "page", 4),
+        hint("g/G", "top/bottom", 5),
+    ];
+    if pan.is_some() {
+        hints.push(hint("h/l", "pan diagram", 1));
+    }
+    hints.push(hint(
+        "d",
+        if state.diagrams.show_source {
+            "show diagrams"
+        } else {
+            "diagram source"
+        },
+        3,
+    ));
+    hints.push(hint("r", "refresh", 3));
+    hints.push(hint("/", "files", 1));
+    if state.return_to_picker.is_some() {
+        hints.push(hint("b", "back", 1));
+    }
+    hints.push(hint("Esc", "close", 0));
+    let key_style = base
+        .fg(theme.warning.to_color())
+        .add_modifier(Modifier::BOLD);
+    frame.render_widget(
+        Paragraph::new(fit_hints(
+            &hints,
+            usize::from(rows[1].width),
+            key_style,
+            muted,
+        ))
+        .style(base),
+        rows[1],
+    );
 }
 
 /// Render a scrollable markdown document into an existing content area.
@@ -125,23 +205,50 @@ pub(crate) fn draw_markdown_document(
     theme: &Theme,
     diagrams: Option<&mut crate::mermaid::DiagramDocument>,
 ) {
+    draw_document(
+        frame,
+        area,
+        area,
+        None,
+        content,
+        source_path,
+        scroll_offset,
+        rendered_width,
+        rendered_lines,
+        theme,
+        diagrams,
+    );
+}
+
+/// [`draw_markdown_document`] with the scrollbar placed separately and an
+/// optional centered reading column.
+#[allow(clippy::too_many_arguments)]
+fn draw_document(
+    frame: &mut Frame,
+    area: Rect,
+    scrollbar_area: Rect,
+    column: Option<usize>,
+    content: &str,
+    source_path: &Path,
+    scroll_offset: &mut usize,
+    rendered_width: &mut u16,
+    rendered_lines: &mut Vec<Line<'static>>,
+    theme: &Theme,
+    diagrams: Option<&mut crate::mermaid::DiagramDocument>,
+) {
     let visible_lines = area.height as usize;
     let render_width = area.width.saturating_sub(1).max(1);
     if *rendered_width != render_width || rendered_lines.is_empty() {
-        let rendered = match diagrams.as_deref() {
-            Some(diagrams) => crate::markdown::render_markdown_with_diagrams(
-                content,
-                theme,
-                render_width as usize,
-                Some(source_path),
-                diagrams,
+        let width = usize::from(render_width);
+        let source = Some(source_path);
+        let rendered = match (column, diagrams.as_deref()) {
+            (Some(column), diagrams) => crate::markdown::render_markdown_column(
+                content, theme, width, column, source, diagrams,
             ),
-            None => crate::markdown::render_markdown(
-                content,
-                theme,
-                render_width as usize,
-                Some(source_path),
+            (None, Some(diagrams)) => crate::markdown::render_markdown_with_diagrams(
+                content, theme, width, source, diagrams,
             ),
+            (None, None) => crate::markdown::render_markdown(content, theme, width, source),
         };
         if let Some(diagrams) = diagrams {
             diagrams.set_requests(rendered.diagram_requests);
@@ -171,7 +278,7 @@ pub(crate) fn draw_markdown_document(
         let mut scrollbar_state = ScrollbarState::new(total_visual_lines)
             .position(*scroll_offset)
             .viewport_content_length(visible_lines);
-        frame.render_stateful_widget(scrollbar, area, &mut scrollbar_state);
+        frame.render_stateful_widget(scrollbar, scrollbar_area, &mut scrollbar_state);
     }
 }
 

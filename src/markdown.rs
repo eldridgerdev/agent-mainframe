@@ -1,6 +1,6 @@
 use pulldown_cmark::{Alignment, CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 use ratatui::{
-    style::{Modifier, Style},
+    style::{Color, Modifier, Style},
     text::{Line, Span},
 };
 use std::collections::HashSet;
@@ -420,7 +420,7 @@ pub fn render_markdown(
     width: usize,
     source_path: Option<&Path>,
 ) -> RenderedMarkdown {
-    render_markdown_inner(markdown, theme, width, source_path, None)
+    render_markdown_inner(markdown, theme, width, source_path, None, None)
 }
 
 pub(crate) fn render_markdown_with_diagrams(
@@ -430,7 +430,21 @@ pub(crate) fn render_markdown_with_diagrams(
     source_path: Option<&Path>,
     diagrams: &DiagramDocument,
 ) -> RenderedMarkdown {
-    render_markdown_inner(markdown, theme, width, source_path, Some(diagrams))
+    render_markdown_inner(markdown, theme, width, source_path, Some(diagrams), None)
+}
+
+/// Render for a reading pane: prose is capped at `column` cells and centered in
+/// `width`. Tables, code and diagrams may grow to the full width when their
+/// content needs it.
+pub(crate) fn render_markdown_column(
+    markdown: &str,
+    theme: &Theme,
+    width: usize,
+    column: usize,
+    source_path: Option<&Path>,
+    diagrams: Option<&DiagramDocument>,
+) -> RenderedMarkdown {
+    render_markdown_inner(markdown, theme, width, source_path, diagrams, Some(column))
 }
 
 fn render_markdown_inner(
@@ -439,6 +453,7 @@ fn render_markdown_inner(
     width: usize,
     source_path: Option<&Path>,
     diagrams: Option<&DiagramDocument>,
+    column: Option<usize>,
 ) -> RenderedMarkdown {
     let mut options = Options::empty();
     options.insert(Options::ENABLE_TABLES);
@@ -454,6 +469,10 @@ fn render_markdown_inner(
         diagrams.begin_draw();
     }
     renderer.diagram_width = width;
+    if let Some(column) = column {
+        renderer.width = renderer.width.min(column.max(24));
+        renderer.margin = (renderer.full_width - renderer.width) / 2;
+    }
     for event in parser {
         renderer.handle(event);
     }
@@ -462,7 +481,12 @@ fn render_markdown_inner(
 
 struct MarkdownRenderer<'a> {
     theme: &'a Theme,
+    /// Wrap width for prose.
     width: usize,
+    /// Widest a table, code block or diagram may grow.
+    full_width: usize,
+    /// Left padding that centers the prose column.
+    margin: usize,
     #[allow(dead_code)] // set during construction, not read yet
     source_path: Option<&'a Path>,
     lines: Vec<Line<'static>>,
@@ -487,6 +511,8 @@ impl<'a> MarkdownRenderer<'a> {
         Self {
             theme,
             width,
+            full_width: width,
+            margin: 0,
             source_path,
             lines: Vec::new(),
             inline_styles: Vec::new(),
@@ -855,7 +881,25 @@ impl<'a> MarkdownRenderer<'a> {
     fn inline_code_style(&self) -> Style {
         Style::default()
             .fg(self.theme.warning.to_color())
-            .bg(self.theme.effective_header_bg())
+            .bg(inline_code_bg(self.theme))
+    }
+
+    /// Pad the lines emitted since `start` into the centered column. A block
+    /// wider than the column moves left so it still fits, centered.
+    fn center_from(&mut self, start: usize) {
+        if self.margin == 0 {
+            return;
+        }
+        let block = &mut self.lines[start..];
+        let widest = block.iter().map(Line::width).max().unwrap_or(0);
+        let pad = self.margin.min(self.full_width.saturating_sub(widest) / 2);
+        if pad == 0 {
+            return;
+        }
+        // Empty lines stay empty: `begin_block` relies on that.
+        for line in block.iter_mut().filter(|line| !line.spans.is_empty()) {
+            line.spans.insert(0, Span::raw(" ".repeat(pad)));
+        }
     }
 
     fn finish_text_block(&mut self) {
@@ -870,6 +914,7 @@ impl<'a> MarkdownRenderer<'a> {
                 } else {
                     EmittedBlockKind::Paragraph
                 });
+                let start = self.lines.len();
                 let rendered = wrap_inline_nodes(
                     &block.nodes,
                     self.width,
@@ -877,9 +922,11 @@ impl<'a> MarkdownRenderer<'a> {
                     &block.rest_prefix,
                 );
                 self.lines.extend(rendered);
+                self.center_from(start);
             }
             TextBlockKind::Footnote => {
                 self.begin_block(EmittedBlockKind::Footnote);
+                let start = self.lines.len();
                 let rendered = wrap_inline_nodes(
                     &block.nodes,
                     self.width,
@@ -887,9 +934,11 @@ impl<'a> MarkdownRenderer<'a> {
                     &block.rest_prefix,
                 );
                 self.lines.extend(rendered);
+                self.center_from(start);
             }
             TextBlockKind::Heading { level } => {
                 self.begin_block(EmittedBlockKind::Heading);
+                let start = self.lines.len();
                 let style = heading_style(level, self.theme);
                 let heading_nodes = block
                     .nodes
@@ -913,30 +962,41 @@ impl<'a> MarkdownRenderer<'a> {
                     &block.first_prefix,
                     &block.rest_prefix,
                 );
-                let underline_char = if level <= 2 { '━' } else { '─' };
-                let underline_width = plain_inline_width(&heading_nodes)
-                    .min(self.width.saturating_sub(block.first_prefix.width))
-                    .max(6);
-
                 self.lines.extend(rendered);
-                if level <= 3 {
+                // H1 and H2 get a rule across the column, heavy and thin.
+                let rule = match level {
+                    1 => Some(("━", self.theme.primary.to_color())),
+                    2 => Some(("─", self.theme.text_muted.to_color())),
+                    _ => None,
+                };
+                if let Some((glyph, color)) = rule {
+                    let rule_width = self.width.saturating_sub(block.first_prefix.width).max(6);
                     let mut spans = block.first_prefix.spans.clone();
                     spans.push(Span::styled(
-                        underline_char.to_string().repeat(underline_width),
-                        Style::default().fg(self.theme.primary.to_color()),
+                        glyph.repeat(rule_width),
+                        Style::default().fg(color),
                     ));
                     self.lines.push(Line::from(spans));
                 }
+                self.center_from(start);
             }
         }
     }
 
     fn finish_code_block(&mut self) {
+        if self.current_code.is_none() {
+            return;
+        }
+        self.begin_block(EmittedBlockKind::CodeBlock);
+        let start = self.lines.len();
+        self.emit_code_block();
+        self.center_from(start);
+    }
+
+    fn emit_code_block(&mut self) {
         let Some(code) = self.current_code.take() else {
             return;
         };
-
-        self.begin_block(EmittedBlockKind::CodeBlock);
 
         let is_mermaid = code
             .language
@@ -961,7 +1021,16 @@ impl<'a> MarkdownRenderer<'a> {
                     Some(DiagramResult::Rendered(lines)) => {
                         let style = Style::default().fg(self.theme.text.to_color());
                         let border = Style::default().fg(self.theme.border_focus.to_color());
-                        let available = self.diagram_width.saturating_sub(code.prefix.width);
+                        let natural = lines
+                            .iter()
+                            .map(|line| unicode_width::UnicodeWidthStr::width(line.as_str()))
+                            .max()
+                            .unwrap_or(0);
+                        let available = self
+                            .width
+                            .saturating_sub(code.prefix.width)
+                            .max(natural + 2)
+                            .min(self.diagram_width.saturating_sub(code.prefix.width));
                         let label = if available >= 20 {
                             "mermaid · diagram"
                         } else if available >= 11 {
@@ -976,11 +1045,6 @@ impl<'a> MarkdownRenderer<'a> {
                                 border,
                             )],
                         ));
-                        let natural = lines
-                            .iter()
-                            .map(|line| unicode_width::UnicodeWidthStr::width(line.as_str()))
-                            .max()
-                            .unwrap_or(0);
                         if let Some(doc) = self.diagram_document {
                             doc.note_drawn(natural, width);
                         }
@@ -1029,7 +1093,7 @@ impl<'a> MarkdownRenderer<'a> {
                         style: Style::default().fg(self.theme.warning.to_color()),
                         atomic: false,
                     }],
-                    self.diagram_width.max(1),
+                    self.width.min(self.diagram_width).max(1),
                     &prefix,
                     &code.prefix,
                 ));
@@ -1042,7 +1106,13 @@ impl<'a> MarkdownRenderer<'a> {
             .add_modifier(Modifier::BOLD);
         let code_bg = self.theme.effective_header_bg();
 
-        let available = self.width.saturating_sub(code.prefix.width).max(10);
+        // Grow past the prose column only as far as the longest source line.
+        let longest = code.code.lines().map(display_width).max().unwrap_or(0);
+        let block_width = self
+            .width
+            .max(code.prefix.width + longest + 2)
+            .min(self.full_width);
+        let available = block_width.saturating_sub(code.prefix.width).max(10);
         let label = code.language.as_deref().unwrap_or("text");
         let top = format_box_bar("╭─", label, available, '─');
         let bottom = format_box_bar("╰─", "", available, '─');
@@ -1081,7 +1151,7 @@ impl<'a> MarkdownRenderer<'a> {
                 }
             }
             let rendered =
-                wrap_inline_nodes(&nodes, self.width, &first_line_prefix, &rest_line_prefix);
+                wrap_inline_nodes(&nodes, block_width, &first_line_prefix, &rest_line_prefix);
             self.lines.extend(rendered);
         }
 
@@ -1100,6 +1170,7 @@ impl<'a> MarkdownRenderer<'a> {
         }
 
         self.begin_block(EmittedBlockKind::Table);
+        let start = self.lines.len();
 
         let cols = table
             .rows
@@ -1128,7 +1199,7 @@ impl<'a> MarkdownRenderer<'a> {
 
         let border_overhead = cols * 3 + 1;
         let available = self
-            .width
+            .full_width
             .saturating_sub(table.prefix.width)
             .saturating_sub(border_overhead)
             .max(cols * 3);
@@ -1195,6 +1266,7 @@ impl<'a> MarkdownRenderer<'a> {
             &table.prefix,
             vec![Span::styled(bottom, border_style)],
         ));
+        self.center_from(start);
     }
 
     fn render_rule(&mut self) {
@@ -1204,6 +1276,7 @@ impl<'a> MarkdownRenderer<'a> {
         self.begin_block(EmittedBlockKind::Rule);
         let prefix = self.quote_prefix();
         let width = self.width.saturating_sub(prefix.width).max(8);
+        let start = self.lines.len();
         self.lines.push(prefix_line(
             &prefix,
             vec![Span::styled(
@@ -1211,12 +1284,15 @@ impl<'a> MarkdownRenderer<'a> {
                 Style::default().fg(self.theme.text_muted.to_color()),
             )],
         ));
+        self.center_from(start);
     }
 
     fn begin_block(&mut self, kind: EmittedBlockKind) {
-        // No separating blank at the top, after an existing blank, or between
-        // consecutive list items.
+        // No separating blank at the top, after an existing blank, between a
+        // heading and its section, or between consecutive list items.
         let skip_blank = self.lines.is_empty()
+            || (self.last_block_kind == Some(EmittedBlockKind::Heading)
+                && kind != EmittedBlockKind::Heading)
             || matches!(self.lines.last(), Some(line) if line.spans.is_empty())
             || (self.last_block_kind == Some(EmittedBlockKind::ListItem)
                 && kind == EmittedBlockKind::ListItem);
@@ -1528,7 +1604,7 @@ fn heading_style(level: u8, theme: &Theme) -> Style {
     match level {
         1 => Style::default()
             .fg(theme.primary.to_color())
-            .add_modifier(Modifier::BOLD | Modifier::UNDERLINED),
+            .add_modifier(Modifier::BOLD),
         2 => Style::default()
             .fg(theme.primary.to_color())
             .add_modifier(Modifier::BOLD),
@@ -1538,6 +1614,21 @@ fn heading_style(level: u8, theme: &Theme) -> Style {
         _ => Style::default()
             .fg(theme.text.to_color())
             .add_modifier(Modifier::BOLD),
+    }
+}
+
+/// A background that stands out from the page: the page color moved slightly
+/// toward the text color. Transparent themes keep the terminal background.
+fn inline_code_bg(theme: &Theme) -> Color {
+    if theme.transparent {
+        return theme.effective_header_bg();
+    }
+    match (theme.header_background.to_color(), theme.text.to_color()) {
+        (Color::Rgb(r, g, b), Color::Rgb(tr, tg, tb)) => {
+            let mix = |from: u8, to: u8| ((u16::from(from) * 86 + u16::from(to) * 14) / 100) as u8;
+            Color::Rgb(mix(r, tr), mix(g, tg), mix(b, tb))
+        }
+        _ => theme.selection.to_color(),
     }
 }
 
@@ -2457,7 +2548,7 @@ mod tests {
         );
 
         let code = span_for(row, "code");
-        assert_eq!(code.style.bg, Some(theme.effective_header_bg()), "{code:?}");
+        assert_eq!(code.style.bg, Some(inline_code_bg(&theme)), "{code:?}");
         assert_eq!(code.style.fg, Some(theme.warning.to_color()), "{code:?}");
 
         let strike = span_for(row, "gone");

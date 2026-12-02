@@ -17,7 +17,7 @@ pub const ROLE_REVIEWER: &str = "reviewer";
 pub const ROLE_RECORD: &str = "record";
 
 /// Why an approved review refuses every action.
-const READ_ONLY: &str = "This review is approved and read-only";
+pub(super) const READ_ONLY: &str = "This review is approved and read-only";
 
 /// An answer from the question ladder.
 struct LadderAnswer {

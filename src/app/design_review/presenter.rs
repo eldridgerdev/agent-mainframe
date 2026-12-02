@@ -23,7 +23,7 @@ use crate::token_cost::ledger::{LedgerContext, Phase, Task, estimate_tokens_from
 use crate::token_cost::pricing::lookup_with;
 use crate::token_tracking::{TokenPricingConfig, format_dollar_cost, format_token_count};
 
-use super::actions::ROLE_REVIEWER;
+use super::actions::{READ_ONLY, ROLE_REVIEWER};
 use super::packet::{
     Finished, StaffCall, agent_for, effective_reasoning, spawn_staff_run, staff_usage_row,
 };
@@ -222,6 +222,10 @@ impl App {
         let AppMode::DesignReview(room) = &self.mode else {
             return Err("The review room is not open".to_string());
         };
+        // An approved review is shown, not changed: no paid run, no new turn.
+        if room.read_only() {
+            return Err(READ_ONLY.to_string());
+        }
         let item = room
             .selected_item()
             .ok_or_else(|| "Nothing selected".to_string())?;

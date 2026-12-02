@@ -320,6 +320,25 @@ fn escalating_needs_a_question_first() {
 }
 
 #[test]
+fn an_approved_review_refuses_to_escalate() {
+    let mut fx = Fixture::new();
+    let item_id = fx.asked();
+    let before = fx.turns(&item_id).len();
+    if let AppMode::DesignReview(room) = &mut fx.app.mode {
+        room.verdict = Some("approved".into());
+    }
+    for key in ['1', '2'] {
+        fx.press(KeyCode::Char(key));
+        assert!(fx.room().confirm.is_none(), "{key}: nothing to confirm");
+        assert_eq!(fx.last_toast(), "This review is approved and read-only");
+    }
+    fx.settle();
+    assert!(fx.calls_for(Task::QuestionL1).is_empty());
+    assert!(fx.calls_for(Task::QuestionL2).is_empty());
+    assert_eq!(fx.turns(&item_id).len(), before, "no turn written");
+}
+
+#[test]
 fn l1_shows_the_estimate_writes_a_pending_turn_and_one_ledger_row() {
     let mut fx = Fixture::new();
     let item_id = fx.asked();

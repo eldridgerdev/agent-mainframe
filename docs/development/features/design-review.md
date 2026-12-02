@@ -188,8 +188,8 @@ section with `AmfDb::latest_design_review_artifact(feature_id, section)`.
   request id. Preparing again (any round or feature) or
   `cancel_design_review_packet` supersedes it; a result with another id
   still writes its ledger row (the spend happened) but never becomes an
-  artifact or changes the status. Closing the review room cancels. Superseded runs are not killed; they
-  finish and release their leases.
+  artifact or changes the status. Closing the review room cancels.
+  Superseded runs are not killed; they finish and release their leases.
 - **Failures** log `log_warn("design-review", ..)`, leave
   `SectionState::Failed(reason)` and no artifact, so the next preparation
   retries them.
@@ -318,14 +318,22 @@ or `q` returns to the session view. The room creates no session row.
   the row's `usage_id`. Presenter runs are not tied to the active packet:
   the answer is stored after the room closes (it was paid for). It is
   dropped, its turn left pending, only when the item no longer exists; the
-  ledger row is written either way. Both templates tell the model to write
-  "not recorded" rather than invent a motive.
+  ledger row is written either way. `PacketRuntime::presenter_turns` holds
+  the turn ids in flight in this process: only those block a new
+  escalation. Opening the room marks the feature's other pending presenter
+  turns `failed` ("AMF stopped before the answer arrived"), since a run
+  does not survive AMF exiting. A late answer from another AMF process
+  still overwrites the turn by id. Launching moves the thread to its end;
+  an arriving answer keeps the reviewer's scroll position. A room round
+  out of `u32` range logs and launches nothing. Both templates tell the
+  model to write "not recorded" rather than invent a motive.
 - **Usage tab** (`Tab` or `u`): aggregation is pure
-  (`design_review::usage`). Groupings cycle with `g` (phase, task, agent, model,
-  item, round; the item column shows the agenda item's title when the item
-  is in the open round, else its id); `In` is input plus cache read plus
-  cache write; `Eff` is shown
-  only for a group with one model (`-` otherwise, and never for the total);
+  (`design_review::usage`). Groupings cycle with `g` (phase, task, agent,
+  model, item, round). The item grouping keys on the agenda item id; the
+  column shows the item's title (`item_label`) when the item is in the open
+  round, else its id, so items sharing a title stay separate rows. `In` is
+  input plus cache read plus cache write; `Eff` is shown only for a group
+  with one model (`-` otherwise, and never for the total);
   `~` marks estimated rows, `*` an assumed price, `-` an unavailable figure.
   The footer is `Premium $x · Staff $y · Saved by cache $z (n sections
   reused)`, premium being agent `developer`. Enter opens a group's calls, `y`

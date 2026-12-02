@@ -680,7 +680,7 @@ fn draw_usage_tab(frame: &mut Frame, area: Rect, room: &mut DesignReviewRoom, th
             format!(
                 "Calls in {} {}  (Esc for groups)",
                 table.grouping.label(),
-                group.key
+                group.label
             ),
             text_style(theme),
         )));

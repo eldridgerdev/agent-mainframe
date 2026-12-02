@@ -252,16 +252,15 @@ fn unprepared_text(state: Option<&SectionState>) -> String {
     }
 }
 
-/// Show agenda item titles, not ids, in the Usage tab's item column.
+/// Label the Usage tab's item column with agenda item titles. The id stays
+/// in `item`, so items that share a title still group apart.
 pub(crate) fn label_usage_items(rows: &mut [UsageRow], items: &[DesignReviewItem]) {
     for row in rows {
-        if let Some(item) = row
+        row.item_label = row
             .item
             .as_deref()
             .and_then(|id| items.iter().find(|i| i.id == id))
-        {
-            row.item = Some(item.title.clone());
-        }
+            .map(|item| item.title.clone());
     }
 }
 
@@ -491,6 +490,8 @@ impl App {
         };
         self.request_design_review_packet(pi, fi, round.round);
 
+        self.fail_orphaned_presenter_turns(&feature_id);
+
         let Some(db) = self.db.as_ref() else {
             return false;
         };
@@ -644,8 +645,9 @@ impl App {
         }
     }
 
-    /// Re-derive and store the open room's agenda, keeping the selection on
-    /// the same item. Returns whether the selected item changed.
+    /// Re-derive and store the agenda of the room's own round (not the
+    /// newest one), keeping the selection on the same item. Returns whether
+    /// the selected item changed.
     fn design_review_rederive_agenda(&mut self) -> bool {
         let Some(db) = self.db.as_ref() else {
             return false;
@@ -654,9 +656,9 @@ impl App {
             return false;
         };
         let derived = db
-            .design_review_latest_round(&room.feature_id)
+            .design_review_round(&room.round_id)
             .and_then(|round| {
-                let round = round.ok_or_else(|| anyhow::anyhow!("no round"))?;
+                let round = round.ok_or_else(|| anyhow::anyhow!("the room's round is gone"))?;
                 derive_and_store_agenda(db, &round, &room.snapshot)
             });
         match derived {

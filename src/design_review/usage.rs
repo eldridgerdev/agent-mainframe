@@ -17,7 +17,11 @@ pub struct UsageRow {
     pub agent: String,
     pub model: Option<String>,
     pub round: Option<i64>,
+    /// The agenda item id; the item grouping's key.
     pub item: Option<String>,
+    /// What the item column shows for `item`: the agenda item's title when
+    /// the room knows it. Display only; never a grouping key.
+    pub item_label: Option<String>,
     pub input: Option<u64>,
     pub output: Option<u64>,
     pub cache_read: Option<u64>,
@@ -161,6 +165,9 @@ impl UsageStats {
 #[derive(Debug, Clone, PartialEq)]
 pub struct UsageGroup {
     pub key: String,
+    /// What the table shows for the group: the key, or for the item
+    /// grouping the item's title when known.
+    pub label: String,
     pub stats: UsageStats,
     /// Share of the table's cost, 0-100, when the table has any cost.
     pub percent: Option<u32>,
@@ -201,10 +208,18 @@ pub fn group_usage(rows: &[UsageRow], grouping: Grouping) -> UsageTable {
             let indices = members.remove(&key).unwrap_or_default();
             let refs: Vec<&UsageRow> = indices.iter().map(|i| &rows[*i]).collect();
             let stats = UsageStats::of(&refs);
+            let label = match grouping {
+                Grouping::Item => refs
+                    .first()
+                    .and_then(|r| r.item_label.clone())
+                    .unwrap_or_else(|| key.clone()),
+                _ => key.clone(),
+            };
             let percent = (total_cost > 0.0)
                 .then(|| ((stats.cost.unwrap_or(0.0) / total_cost) * 100.0).round() as u32);
             UsageGroup {
                 key,
+                label,
                 stats,
                 percent,
                 rows: indices,
@@ -285,7 +300,7 @@ pub fn table_cells(table: &UsageTable) -> Vec<Vec<String>> {
     let mut out: Vec<Vec<String>> = table
         .groups
         .iter()
-        .map(|g| stats_cells(&g.key, &g.stats, g.percent))
+        .map(|g| stats_cells(&g.label, &g.stats, g.percent))
         .collect();
     out.push(stats_cells("Total", &table.total, None));
     out
@@ -372,7 +387,10 @@ pub fn call_cells(row: &UsageRow) -> Vec<String> {
         tokens_cell,
         cost_cell(row.cost_usd, row.estimated, row.price_assumed),
         duration(row.duration_ms),
-        row.item.clone().unwrap_or_else(|| "-".to_string()),
+        row.item_label
+            .clone()
+            .or_else(|| row.item.clone())
+            .unwrap_or_else(|| "-".to_string()),
     ]
 }
 
@@ -591,5 +609,22 @@ mod tests {
     fn header_total_is_a_dollar_figure_or_a_dash() {
         assert_eq!(header_total(&[]), "—");
         assert_eq!(header_total(&sample()), "$1.04");
+    }
+
+    #[test]
+    fn items_sharing_a_title_group_apart_under_their_label() {
+        let mut a = row("presenter", "question-L1", "sonnet", 10, 1, 0.01);
+        a.item = Some("item-a".into());
+        a.item_label = Some("Unexplained hit".into());
+        let mut b = a.clone();
+        b.item = Some("item-b".into());
+        let table = group_usage(&[a.clone(), b], Grouping::Item);
+        let keys: Vec<_> = table.groups.iter().map(|g| g.key.as_str()).collect();
+        assert_eq!(keys, ["item-a", "item-b"]);
+        assert!(table.groups.iter().all(|g| g.label == "Unexplained hit"));
+        assert_eq!(table_cells(&table)[0][0], "Unexplained hit");
+        assert_eq!(call_cells(&a)[6], "Unexplained hit");
+        let by_task = group_usage(&[a], Grouping::Task);
+        assert_eq!(by_task.groups[0].label, "question-L1");
     }
 }

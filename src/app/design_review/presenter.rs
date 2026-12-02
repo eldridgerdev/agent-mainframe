@@ -36,6 +36,9 @@ pub const ROLE_PRESENTER: &str = "presenter";
 pub const STATUS_PENDING: &str = "pending";
 pub const STATUS_DONE: &str = "done";
 pub const STATUS_FAILED: &str = "failed";
+/// The body of a presenter turn whose run did not survive AMF exiting.
+const ORPHANED_BODY: &str =
+    "The presenter could not answer: AMF stopped before the answer arrived.";
 
 /// Longest failure reason kept on a failed turn.
 const MAX_REASON_CHARS: usize = 160;
@@ -232,7 +235,7 @@ impl App {
         if room
             .turns
             .iter()
-            .any(|t| t.role == ROLE_PRESENTER && t.status == STATUS_PENDING)
+            .any(|t| self.design_review_packet.presenter_turns.contains(&t.id))
         {
             return Err("The presenter is still answering this item".to_string());
         }
@@ -357,9 +360,6 @@ impl App {
                 .cloned(),
             _ => None,
         };
-        let Some(db) = self.db.as_ref() else {
-            return;
-        };
         let Some(item) = item else {
             self.push_toast_warning("That item is no longer on the agenda");
             return;
@@ -390,6 +390,13 @@ impl App {
             self.push_toast_error("Could not save that to the database; nothing was asked");
             return;
         }
+        let Ok(round) = u32::try_from(room_round) else {
+            self.log_warn(
+                "design-review",
+                format!("round {room_round} is out of range; nothing was asked"),
+            );
+            return;
+        };
         let runtime = &mut self.design_review_packet;
         let request = runtime.next_request_id();
         let job = PresenterJob {
@@ -398,13 +405,13 @@ impl App {
             project_id: item.project_id.clone(),
             item_id: item.id.clone(),
             turn_id: turn.id.clone(),
-            round: u32::try_from(room_round).unwrap_or(0),
+            round,
             level: escalation.level,
             staff: escalation.staff,
             workdir,
             prompt: escalation.prompt,
         };
-        runtime.presenter_in_flight += 1;
+        runtime.presenter_turns.insert(turn.id.clone());
         spawn_staff_run(&runtime.runner, &runtime.presenter_tx, job, presenter_call);
         self.log_info(
             "design-review",
@@ -414,7 +421,7 @@ impl App {
                 item.id
             ),
         );
-        self.design_review_reload_thread(&item.id);
+        self.design_review_reload_thread(&item.id, true);
     }
 
     /// Record a finished presenter run and fill in its pending turn. The
@@ -422,8 +429,8 @@ impl App {
     /// answer is dropped only when its item no longer exists.
     pub(super) fn finish_presenter_run(&mut self, outcome: Finished<PresenterJob>) -> bool {
         let runtime = &mut self.design_review_packet;
-        runtime.presenter_in_flight = runtime.presenter_in_flight.saturating_sub(1);
         let job = &outcome.job;
+        runtime.presenter_turns.remove(&job.turn_id);
         let ctx = LedgerContext {
             phase: Phase::Discuss,
             task: job.level.task(),
@@ -501,14 +508,42 @@ impl App {
         let open_here =
             matches!(&self.mode, AppMode::DesignReview(room) if room.feature_id == job.feature_id);
         if open_here {
-            self.design_review_reload_thread(&item_id);
+            self.design_review_reload_thread(&item_id, false);
             self.design_review_reload_usage();
         }
         true
     }
 
-    /// Re-read the thread when `item_id` is the selected item.
-    fn design_review_reload_thread(&mut self, item_id: &str) {
+    /// Fail the feature's presenter turns left pending by an AMF process
+    /// that exited mid-run, so the thread stops showing "answering…" and
+    /// the item can be escalated again. Runs in flight here are kept.
+    pub(super) fn fail_orphaned_presenter_turns(&mut self, feature_id: &str) {
+        let Some(db) = self.db.as_ref() else {
+            return;
+        };
+        let live: Vec<&str> = self
+            .design_review_packet
+            .presenter_turns
+            .iter()
+            .map(String::as_str)
+            .collect();
+        match db.fail_orphaned_design_review_presenter_turns(feature_id, &live, ORPHANED_BODY) {
+            Ok(0) => {}
+            Ok(n) => self.log_info(
+                "design-review",
+                format!("marked {n} interrupted presenter turn(s) failed"),
+            ),
+            Err(err) => self.log_warn(
+                "design-review",
+                format!("cannot clear interrupted presenter turns: {err:#}"),
+            ),
+        }
+    }
+
+    /// Re-read the thread when `item_id` is the selected item. `follow`
+    /// moves the view to the newest turn (the reviewer just asked); a
+    /// background answer keeps the reviewer's scroll position.
+    fn design_review_reload_thread(&mut self, item_id: &str, follow: bool) {
         let Some(db) = self.db.as_ref() else {
             return;
         };
@@ -521,7 +556,9 @@ impl App {
         match db.design_review_turns(item_id) {
             Ok(turns) => {
                 room.turns = turns;
-                room.thread_scroll = 0;
+                if follow {
+                    room.thread_scroll = 0;
+                }
             }
             Err(err) => {
                 let message = format!("cannot read thread: {err}");

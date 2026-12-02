@@ -12,7 +12,7 @@
 //! review closed and reopened) is stale: its spend is still written to the
 //! ledger, but it never becomes an artifact or changes the status.
 
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -371,7 +371,9 @@ pub(crate) struct PacketRuntime {
     /// tied to the active packet: an answer is kept after the room closes.
     pub(super) presenter_tx: Sender<Finished<PresenterJob>>,
     presenter_rx: Receiver<Finished<PresenterJob>>,
-    pub(super) presenter_in_flight: usize,
+    /// Turn ids of the presenter runs in flight in this process. A pending
+    /// turn not listed here was orphaned by an earlier AMF process.
+    pub(super) presenter_turns: HashSet<String>,
 }
 
 impl Default for PacketRuntime {
@@ -390,7 +392,7 @@ impl Default for PacketRuntime {
             runner: headless_runner(),
             presenter_tx,
             presenter_rx,
-            presenter_in_flight: 0,
+            presenter_turns: HashSet::new(),
         }
     }
 }
@@ -399,7 +401,7 @@ impl PacketRuntime {
     /// True while anything is left for `poll_design_review_bg` to collect.
     pub(crate) fn pending(&self) -> bool {
         self.stale_in_flight > 0
-            || self.presenter_in_flight > 0
+            || !self.presenter_turns.is_empty()
             || self
                 .active
                 .as_ref()

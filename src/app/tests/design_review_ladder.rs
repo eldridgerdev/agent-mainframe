@@ -410,9 +410,9 @@ fn l1_shows_the_estimate_writes_a_pending_turn_and_one_ledger_row() {
         .iter()
         .find(|r| r.task == "question-L1")
         .unwrap()
-        .item
         .clone();
-    assert_eq!(labelled.as_deref(), Some("d1 Store module"));
+    assert_eq!(labelled.item_label.as_deref(), Some("d1 Store module"));
+    assert_eq!(labelled.item.as_deref(), Some(item_id.as_str()), "id kept");
 }
 
 #[test]
@@ -533,4 +533,70 @@ fn a_second_escalation_waits_for_the_pending_answer() {
     );
     fx.hold.store(false, Ordering::SeqCst);
     fx.settle();
+}
+
+#[test]
+fn reopening_fails_a_turn_orphaned_by_an_earlier_process_and_allows_escalation() {
+    let mut fx = Fixture::new();
+    let item_id = fx.asked();
+    let mut orphan = fx.turns(&item_id).pop().unwrap();
+    orphan.id = "orphan".into();
+    orphan.role = "presenter".into();
+    orphan.level = Some("L1".into());
+    orphan.status = "pending".into();
+    fx.app
+        .db
+        .as_ref()
+        .unwrap()
+        .append_design_review_turn(&orphan)
+        .unwrap();
+
+    fx.app.mode = AppMode::Viewing(view());
+    fx.open();
+    fx.settle();
+    fx.select_kind("decision");
+    let turn = fx
+        .turns(&item_id)
+        .into_iter()
+        .find(|t| t.id == "orphan")
+        .unwrap();
+    assert_eq!(turn.status, "failed");
+    assert_eq!(
+        turn.body,
+        "The presenter could not answer: AMF stopped before the answer arrived."
+    );
+    fx.press(KeyCode::Char('1'));
+    assert!(fx.room().confirm.is_some(), "{}", fx.last_toast());
+}
+
+#[test]
+fn reopening_keeps_a_turn_still_in_flight_here() {
+    let mut fx = Fixture::new();
+    let item_id = fx.asked();
+    fx.press(KeyCode::Char('1'));
+    fx.hold.store(true, Ordering::SeqCst);
+    fx.press(KeyCode::Char('y'));
+    fx.app.mode = AppMode::Viewing(view());
+    fx.open();
+    let pending = fx.turns(&item_id).pop().unwrap();
+    assert_eq!(pending.status, "pending", "a live run is not orphaned");
+    fx.hold.store(false, Ordering::SeqCst);
+    fx.settle();
+    assert_eq!(fx.turns(&item_id).pop().unwrap().status, "done");
+}
+
+#[test]
+fn an_arriving_answer_keeps_the_thread_scroll() {
+    let mut fx = Fixture::new();
+    fx.asked();
+    fx.press(KeyCode::Char('1'));
+    fx.hold.store(true, Ordering::SeqCst);
+    fx.press(KeyCode::Char('y'));
+    assert_eq!(fx.room().thread_scroll, 0, "launching follows the thread");
+    if let AppMode::DesignReview(room) = &mut fx.app.mode {
+        room.thread_scroll = 3;
+    }
+    fx.hold.store(false, Ordering::SeqCst);
+    fx.settle();
+    assert_eq!(fx.room().thread_scroll, 3);
 }

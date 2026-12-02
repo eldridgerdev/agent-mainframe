@@ -655,12 +655,10 @@ impl App {
         let AppMode::DesignReview(room) = &mut self.mode else {
             return false;
         };
-        let derived = db
-            .design_review_round(&room.round_id)
-            .and_then(|round| {
-                let round = round.ok_or_else(|| anyhow::anyhow!("the room's round is gone"))?;
-                derive_and_store_agenda(db, &round, &room.snapshot)
-            });
+        let derived = db.design_review_round(&room.round_id).and_then(|round| {
+            let round = round.ok_or_else(|| anyhow::anyhow!("the room's round is gone"))?;
+            derive_and_store_agenda(db, &round, &room.snapshot)
+        });
         match derived {
             Ok(items) => {
                 let selected_id = room.selected_item().map(|i| i.id.clone());

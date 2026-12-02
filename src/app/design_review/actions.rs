@@ -17,7 +17,7 @@ pub const ROLE_REVIEWER: &str = "reviewer";
 pub const ROLE_RECORD: &str = "record";
 
 /// Why an approved review refuses every action.
-const READ_ONLY: &str = "This review is approved and read-only";
+pub(super) const READ_ONLY: &str = "This review is approved and read-only";
 
 /// An answer from the question ladder.
 struct LadderAnswer {
@@ -27,10 +27,10 @@ struct LadderAnswer {
 }
 
 /// The question ladder (plan section 4): a question is answered at the lowest
-/// level that can answer it. Only L0, the lookup of the stored record, exists
-/// here; the presenter levels (L1, L2) branch from this function once the
-/// staff runner is merged. A decision's record is quoted as is; an item
-/// with no record says so rather than inventing a motive.
+/// level that can answer it. Ask answers at L0, the lookup of the stored
+/// record; the reviewer escalates the same question to the presenter (L1,
+/// L2) with `1`/`2` (`presenter.rs`). A decision's record is quoted as is;
+/// an item with no record says so rather than inventing a motive.
 fn answer_question(room: &DesignReviewRoom, item: &DesignReviewItem) -> LadderAnswer {
     let body = match room.decision_for(item) {
         Some(decision) => record_answer(decision),

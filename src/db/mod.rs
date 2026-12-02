@@ -926,6 +926,13 @@ impl AmfDb {
         design_review::latest_round(&self.conn, feature_id)
     }
 
+    pub fn design_review_round(
+        &self,
+        round_id: &str,
+    ) -> Result<Option<design_review::DesignReviewRound>> {
+        design_review::round_by_id(&self.conn, round_id)
+    }
+
     pub fn insert_design_review_round(
         &self,
         round: &design_review::DesignReviewRound,
@@ -1018,6 +1025,29 @@ impl AmfDb {
 
     pub fn append_design_review_turn(&self, turn: &design_review::DesignReviewTurn) -> Result<()> {
         design_review::append_turn(&self.conn, turn)
+    }
+
+    pub fn complete_design_review_turn(
+        &self,
+        turn_id: &str,
+        body: &str,
+        status: &str,
+        usage_id: Option<i64>,
+    ) -> Result<bool> {
+        design_review::complete_turn(&self.conn, turn_id, body, status, usage_id)
+    }
+
+    pub fn fail_orphaned_design_review_presenter_turns(
+        &self,
+        feature_id: &str,
+        live: &[&str],
+        body: &str,
+    ) -> Result<usize> {
+        design_review::fail_orphaned_presenter_turns(&self.conn, feature_id, live, body)
+    }
+
+    pub fn design_review_item_exists(&self, item_id: &str) -> Result<bool> {
+        design_review::item_exists(&self.conn, item_id)
     }
 
     /// The newest packet section artifact (by id) of `section`.

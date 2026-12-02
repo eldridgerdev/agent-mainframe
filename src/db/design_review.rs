@@ -218,28 +218,44 @@ pub struct DesignReviewRound {
     pub created_at: String,
 }
 
+const ROUND_COLUMNS: &str = "id, feature_id, project_id, round, base_commit, head_commit,
+    diff_fingerprint, verdict, created_at";
+
+fn round_from_row(row: &rusqlite::Row) -> rusqlite::Result<DesignReviewRound> {
+    Ok(DesignReviewRound {
+        id: row.get(0)?,
+        feature_id: row.get(1)?,
+        project_id: row.get(2)?,
+        round: row.get(3)?,
+        base_commit: row.get(4)?,
+        head_commit: row.get(5)?,
+        diff_fingerprint: row.get(6)?,
+        verdict: row.get(7)?,
+        created_at: row.get(8)?,
+    })
+}
+
 /// The feature's newest round, if it has one.
 pub fn latest_round(conn: &Connection, feature_id: &str) -> Result<Option<DesignReviewRound>> {
     Ok(conn
         .query_row(
-            "SELECT id, feature_id, project_id, round, base_commit, head_commit,
-                    diff_fingerprint, verdict, created_at
-             FROM design_review_rounds WHERE feature_id = ?1
-             ORDER BY round DESC LIMIT 1",
+            &format!(
+                "SELECT {ROUND_COLUMNS} FROM design_review_rounds WHERE feature_id = ?1
+                 ORDER BY round DESC LIMIT 1"
+            ),
             params![feature_id],
-            |row| {
-                Ok(DesignReviewRound {
-                    id: row.get(0)?,
-                    feature_id: row.get(1)?,
-                    project_id: row.get(2)?,
-                    round: row.get(3)?,
-                    base_commit: row.get(4)?,
-                    head_commit: row.get(5)?,
-                    diff_fingerprint: row.get(6)?,
-                    verdict: row.get(7)?,
-                    created_at: row.get(8)?,
-                })
-            },
+            round_from_row,
+        )
+        .optional()?)
+}
+
+/// One round by id, if it still exists.
+pub fn round_by_id(conn: &Connection, round_id: &str) -> Result<Option<DesignReviewRound>> {
+    Ok(conn
+        .query_row(
+            &format!("SELECT {ROUND_COLUMNS} FROM design_review_rounds WHERE id = ?1"),
+            params![round_id],
+            round_from_row,
         )
         .optional()?)
 }
@@ -561,6 +577,63 @@ pub fn append_turn(conn: &Connection, turn: &DesignReviewTurn) -> Result<()> {
     Ok(())
 }
 
+/// Fill in a pending turn once its answer arrives: the body, the final
+/// status (`done` or `failed`) and the ledger row that paid for it. Returns
+/// false when the turn no longer exists.
+pub fn complete_turn(
+    conn: &Connection,
+    turn_id: &str,
+    body: &str,
+    status: &str,
+    usage_id: Option<i64>,
+) -> Result<bool> {
+    let changed = conn.execute(
+        "UPDATE design_review_turns SET body = ?2, status = ?3, usage_id = ?4 WHERE id = ?1",
+        params![turn_id, body, status, usage_id],
+    )?;
+    Ok(changed > 0)
+}
+
+/// Mark a feature's pending presenter turns failed with `body`, except those
+/// in `live` (runs still in flight in this process). A turn left pending by an
+/// AMF process that exited mid-run would otherwise show "answering…" forever.
+/// Returns how many turns were marked.
+pub fn fail_orphaned_presenter_turns(
+    conn: &Connection,
+    feature_id: &str,
+    live: &[&str],
+    body: &str,
+) -> Result<usize> {
+    let mut stmt = conn.prepare(
+        "SELECT id FROM design_review_turns
+         WHERE feature_id = ?1 AND role = 'presenter' AND status = 'pending'",
+    )?;
+    let pending = stmt
+        .query_map(params![feature_id], |row| row.get::<_, String>(0))?
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut marked = 0;
+    for id in pending.iter().filter(|id| !live.contains(&id.as_str())) {
+        marked += conn.execute(
+            "UPDATE design_review_turns SET body = ?2, status = 'failed'
+             WHERE id = ?1 AND status = 'pending'",
+            params![id, body],
+        )?;
+    }
+    Ok(marked)
+}
+
+/// Whether an agenda item still exists.
+pub fn item_exists(conn: &Connection, item_id: &str) -> Result<bool> {
+    Ok(conn
+        .query_row(
+            "SELECT 1 FROM design_review_items WHERE id = ?1",
+            params![item_id],
+            |_| Ok(()),
+        )
+        .optional()?
+        .is_some())
+}
+
 /// One cached packet section (`design_review_artifacts`). `section` is a
 /// `token_cost::ledger::Task` string (`brief`, `architecture`, `key-flow`,
 /// `fit`, `unexplained`, `plan-drift`); `format` is `markdown`.
@@ -727,6 +800,7 @@ pub fn list_usage(
                 model: row.get(4)?,
                 round: row.get(5)?,
                 item: row.get(6)?,
+                item_label: None,
                 input: count(row, 7)?,
                 output: count(row, 8)?,
                 cache_read: count(row, 9)?,

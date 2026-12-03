@@ -16,6 +16,7 @@
 pub mod agenda;
 pub mod brief;
 pub mod capture;
+pub mod developer;
 pub mod outbox;
 pub mod record;
 pub mod support;

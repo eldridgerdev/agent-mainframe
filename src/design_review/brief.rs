@@ -127,6 +127,49 @@ fn counted(n: usize, one: &str, many: &str) -> String {
     format!("{n} {}", if n == 1 { one } else { many })
 }
 
+/// Number one group of items of `kind`, in order. An item keeps its
+/// `existing` label when that is a valid label of this kind and unused; the
+/// rest take the lowest free number. `reserved` holds labels held by items
+/// outside the group, which stay theirs. Shared by the brief and the L3
+/// question batch, so both number the same way.
+pub fn assign_labels(
+    kind: RequestKind,
+    existing: &[Option<&str>],
+    reserved: &[String],
+) -> Vec<String> {
+    let mut taken: Vec<u32> = reserved
+        .iter()
+        .filter_map(|label| parse_label(label))
+        .filter(|(_, k)| *k == kind)
+        .map(|(label, _)| number_of(&label))
+        .collect();
+    let mut keep: Vec<Option<u32>> = Vec::new();
+    for label in existing {
+        let kept = label
+            .and_then(parse_label)
+            .filter(|(_, k)| *k == kind)
+            .map(|(label, _)| number_of(&label))
+            .filter(|n| !taken.contains(n));
+        if let Some(n) = kept {
+            taken.push(n);
+        }
+        keep.push(kept);
+    }
+    let mut next = 1;
+    keep.into_iter()
+        .map(|kept| {
+            let n = kept.unwrap_or_else(|| {
+                while taken.contains(&next) {
+                    next += 1;
+                }
+                taken.push(next);
+                next
+            });
+            format!("{}{n}", kind.prefix())
+        })
+        .collect()
+}
+
 /// Label every input and render the brief. Changes come first, then
 /// questions, each in the order given. An input keeps its existing label
 /// when that is a valid label of its kind and unused; the rest take the
@@ -137,37 +180,10 @@ pub fn build_brief(round: i64, inputs: &[BriefInput], reserved: &[String]) -> Br
     let mut labelled: Vec<(&BriefInput, String)> = Vec::new();
     for kind in [RequestKind::Change, RequestKind::Question] {
         let group: Vec<&BriefInput> = inputs.iter().filter(|i| i.kind == kind).collect();
-        let mut taken: Vec<u32> = reserved
-            .iter()
-            .filter_map(|label| parse_label(label))
-            .filter(|(_, k)| *k == kind)
-            .map(|(label, _)| number_of(&label))
-            .collect();
-        let mut keep: Vec<Option<u32>> = Vec::new();
-        for input in &group {
-            let existing = input
-                .existing_label
-                .as_deref()
-                .and_then(parse_label)
-                .filter(|(_, k)| *k == kind)
-                .map(|(label, _)| number_of(&label))
-                .filter(|n| !taken.contains(n));
-            if let Some(n) = existing {
-                taken.push(n);
-            }
-            keep.push(existing);
-        }
-        let mut next = 1;
-        for (input, kept) in group.into_iter().zip(keep) {
-            let n = kept.unwrap_or_else(|| {
-                while taken.contains(&next) {
-                    next += 1;
-                }
-                taken.push(next);
-                next
-            });
-            labelled.push((input, format!("{}{n}", kind.prefix())));
-        }
+        let existing: Vec<Option<&str>> =
+            group.iter().map(|i| i.existing_label.as_deref()).collect();
+        let labels = assign_labels(kind, &existing, reserved);
+        labelled.extend(group.into_iter().zip(labels));
     }
 
     let changes: Vec<&(&BriefInput, String)> = labelled

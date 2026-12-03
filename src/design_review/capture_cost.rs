@@ -7,10 +7,11 @@
 use chrono::{DateTime, Utc};
 
 use crate::token_cost::claude_usage::UsageEntry;
-use crate::token_cost::cost::TokenCounts;
+use crate::token_cost::cost::{TokenCounts, price};
 use crate::token_cost::ledger::{
     Agent, LedgerContext, LedgerRow, Phase, Provenance, Task, estimate_tokens_from_bytes,
 };
+use crate::token_cost::pricing::{ModelRates, lookup_with};
 use crate::token_tracking::TokenPricingConfig;
 
 /// Bytes of the `amf decision add` call around the record's own text:
@@ -43,24 +44,53 @@ pub fn decision_record_bytes(
 }
 
 /// Token counts per model, in first-seen order.
-struct PerModel {
-    models: Vec<(String, TokenCounts, DateTime<Utc>)>,
+/// Per-model totals. The cost is summed per call, not priced from the
+/// summed counts: a long-prompt tier is chosen by the real call's prompt
+/// size, which the summed estimate says nothing about.
+struct PerModel<'a> {
+    fallback: &'a TokenPricingConfig,
+    models: Vec<(String, TokenCounts, DateTime<Utc>, f64)>,
 }
 
-impl PerModel {
-    fn new() -> Self {
-        Self { models: Vec::new() }
-    }
-
-    fn add(&mut self, model: &str, counts: TokenCounts, at: DateTime<Utc>) {
-        match self.models.iter_mut().find(|(m, _, _)| m == model) {
-            Some((_, total, first)) => {
-                *total = total.plus(&counts);
-                *first = (*first).min(at);
-            }
-            None => self.models.push((model.to_string(), counts, at)),
+impl<'a> PerModel<'a> {
+    fn new(fallback: &'a TokenPricingConfig) -> Self {
+        Self {
+            fallback,
+            models: Vec::new(),
         }
     }
+
+    /// Add `counts` carried (or written) by the call `entry`, priced at the
+    /// tier `entry`'s own prompt selects.
+    fn add(&mut self, entry: &UsageEntry, counts: TokenCounts, at: DateTime<Utc>) {
+        let cost = call_cost(
+            &counts,
+            entry,
+            &lookup_with(&entry.model, self.fallback).rates,
+        );
+        match self.models.iter_mut().find(|(m, ..)| *m == entry.model) {
+            Some((_, total, first, sum)) => {
+                *total = total.plus(&counts);
+                *first = (*first).min(at);
+                *sum += cost;
+            }
+            None => self.models.push((entry.model.clone(), counts, at, cost)),
+        }
+    }
+}
+
+/// The cost of `counts` inside the call `entry`: base rates, times the
+/// long-prompt multiplier when the call's real prompt was over the tier.
+fn call_cost(counts: &TokenCounts, entry: &UsageEntry, rates: &ModelRates) -> f64 {
+    let base = ModelRates {
+        long_prompt: None,
+        ..*rates
+    };
+    let multiplier = rates
+        .long_prompt
+        .filter(|tier| entry.counts.prompt_tokens() > tier.threshold_tokens)
+        .map_or(1.0, |tier| tier.multiplier);
+    price(counts, &base).cost_usd * multiplier
 }
 
 /// `tokens` carried in a call's prompt: cache-read priced when the call
@@ -88,9 +118,9 @@ fn rows_for(
     per_model
         .models
         .into_iter()
-        .filter(|(_, counts, _)| !counts.is_zero())
-        .map(|(model, counts, started_at)| {
-            LedgerRow::from_counts(
+        .filter(|(_, counts, ..)| !counts.is_zero())
+        .map(|(model, counts, started_at, cost)| {
+            let mut row = LedgerRow::from_counts(
                 LedgerContext {
                     phase: Phase::Capture,
                     task,
@@ -106,7 +136,15 @@ fn rows_for(
                 None,
                 started_at,
                 fallback,
-            )
+            );
+            // The per-call sum, not the summed counts' price; rates_applied
+            // shows the base rates.
+            let base = lookup_with(&row.model, fallback).rates;
+            row.cost_usd = cost;
+            row.effective_tokens =
+                (base.input > 0.0).then(|| (cost * 1_000_000.0 / base.input).round() as u64);
+            row.rates_applied = base;
+            row
         })
         .collect()
 }
@@ -134,18 +172,14 @@ pub fn capture_rows(
     }
 
     let instruction_tokens = estimate_tokens_from_bytes(instruction_bytes);
-    let mut instruction = PerModel::new();
+    let mut instruction = PerModel::new(fallback);
     if instruction_tokens > 0 {
         for entry in &calls {
-            instruction.add(
-                &entry.model,
-                carried(instruction_tokens, entry),
-                entry.timestamp,
-            );
+            instruction.add(entry, carried(instruction_tokens, entry), entry.timestamp);
         }
     }
 
-    let mut records = PerModel::new();
+    let mut records = PerModel::new(fallback);
     for (created_at, bytes) in decisions {
         let tokens = estimate_tokens_from_bytes(*bytes);
         if tokens == 0 {
@@ -159,7 +193,7 @@ pub fn capture_rows(
             .find(|e| e.timestamp <= *created_at)
             .unwrap_or(&calls[0]);
         records.add(
-            &writer.model,
+            writer,
             TokenCounts {
                 output: Some(tokens),
                 ..Default::default()
@@ -167,7 +201,7 @@ pub fn capture_rows(
             *created_at,
         );
         for entry in calls.iter().filter(|e| e.timestamp > *created_at) {
-            records.add(&entry.model, carried(tokens, entry), entry.timestamp);
+            records.add(entry, carried(tokens, entry), entry.timestamp);
         }
     }
 
@@ -223,6 +257,26 @@ mod tests {
             ctx(),
             &TokenPricingConfig::default(),
         )
+    }
+
+    #[test]
+    fn long_prompt_tier_follows_each_calls_own_prompt() {
+        // Haiku's tier starts above 100K prompt tokens. 1_000 short calls
+        // carry 160K instruction tokens in total, yet none is long.
+        let short: Vec<UsageEntry> = (0..1_000).map(|m| call(HAIKU, m, 500, false)).collect();
+        let carry = rows(&short, 640, &[]);
+        let haiku = of(&carry, Task::InstructionCarry)[0];
+        let base = lookup_with(HAIKU, &TokenPricingConfig::default()).rates;
+        let expected = 160_000.0 * base.cache_read / 1_000_000.0;
+        assert!((haiku.cost_usd - expected).abs() < 1e-9);
+
+        // One long call carries its few tokens at the tier's rate.
+        let mut long = call(HAIKU, 1, 0, false);
+        long.counts.cache_read = Some(150_000);
+        let carry = rows(&[long], 640, &[]);
+        let tier = base.long_prompt.expect("haiku has a long-prompt tier");
+        let expected = 160.0 * base.cache_read * tier.multiplier / 1_000_000.0;
+        assert!((of(&carry, Task::InstructionCarry)[0].cost_usd - expected).abs() < 1e-12);
     }
 
     fn of(rows: &[LedgerRow], task: Task) -> Vec<&LedgerRow> {

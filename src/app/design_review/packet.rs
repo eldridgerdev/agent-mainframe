@@ -374,6 +374,8 @@ pub(crate) struct PacketRuntime {
     /// Turn ids of the presenter runs in flight in this process. A pending
     /// turn not listed here was orphaned by an earlier AMF process.
     pub(super) presenter_turns: HashSet<String>,
+    /// L3 pricing reads and developer-window transcript reads in flight.
+    pub(super) developer: super::developer::DeveloperRuntime,
 }
 
 impl Default for PacketRuntime {
@@ -393,6 +395,7 @@ impl Default for PacketRuntime {
             presenter_tx,
             presenter_rx,
             presenter_turns: HashSet::new(),
+            developer: Default::default(),
         }
     }
 }
@@ -402,6 +405,7 @@ impl PacketRuntime {
     pub(crate) fn pending(&self) -> bool {
         self.stale_in_flight > 0
             || !self.presenter_turns.is_empty()
+            || self.developer.pending()
             || self
                 .active
                 .as_ref()
@@ -574,6 +578,7 @@ impl App {
         while let Ok(outcome) = self.design_review_packet.presenter_rx.try_recv() {
             changed |= self.finish_presenter_run(outcome);
         }
+        changed |= self.poll_design_review_developer();
         if changed {
             self.design_review_sync_packet();
         }

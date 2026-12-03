@@ -280,6 +280,10 @@ pub(super) fn run(conn: &Connection) -> Result<()> {
             "Design Review: fingerprint the outbox bytes before the ingest offset",
             MIGRATION_050,
         ),
+        (
+            "Design Review: developer windows for measured L3 and refinement spend",
+            MIGRATION_051,
+        ),
     ];
 
     check_for_migration_drift(conn, migrations)?;
@@ -1385,8 +1389,33 @@ const MIGRATION_050: &str = "
 ALTER TABLE design_review_outbox_offsets ADD COLUMN tail_sha256 TEXT;
 ";
 
+/// One row per span of the developer's session whose spend the ledger measures
+/// from its transcript (an L3 ask, or a refinement brief). `labels`,
+/// `turn_ids` and `claude_session_ids` are JSON arrays; times are RFC3339 UTC.
+/// No foreign keys, like the other Design Review tables.
+const MIGRATION_051: &str = "
+CREATE TABLE design_review_windows (
+    id TEXT PRIMARY KEY,
+    feature_id TEXT NOT NULL,
+    project_id TEXT NOT NULL,
+    round INTEGER NOT NULL,
+    phase TEXT NOT NULL,
+    task TEXT NOT NULL,
+    agenda_item TEXT,
+    labels TEXT NOT NULL,
+    turn_ids TEXT NOT NULL DEFAULT '[]',
+    amf_session_id TEXT NOT NULL,
+    claude_session_ids TEXT NOT NULL DEFAULT '[]',
+    workdir TEXT NOT NULL,
+    started_at TEXT NOT NULL,
+    closed_at TEXT,
+    close_reason TEXT
+);
+CREATE INDEX idx_design_review_windows_open ON design_review_windows (feature_id, closed_at);
+";
+
 /// Reverses `MIGRATION_049` (and `MIGRATION_050`, which only adds a column to
-/// a table this drops), for tests that rebuild an older schema by peeling
+/// a table this drops), and `MIGRATION_051`, for tests that rebuild an older schema by peeling
 /// later migrations off a fully migrated database.
 #[cfg(test)]
 pub(super) const UNDO_MIGRATION_049: &str = "
@@ -1397,6 +1426,7 @@ DROP TABLE design_review_turns;
 DROP TABLE design_review_artifacts;
 DROP TABLE design_review_usage;
 DROP TABLE design_review_outbox_offsets;
+DROP TABLE design_review_windows;
 ALTER TABLE features DROP COLUMN design_review;
 ";
 
@@ -1446,7 +1476,7 @@ mod tests {
                 row.get(0)
             })
             .unwrap();
-        assert_eq!(version, 50);
+        assert_eq!(version, 51);
     }
 
     /// The tables a DB last touched around v018 actually has: 001's base schema,
@@ -1485,7 +1515,7 @@ mod tests {
             .unwrap();
         // `run` doesn't stop at 019 — it carries on through every later
         // migration, so the DB lands at the newest version, not at 19.
-        assert_eq!(version, 50);
+        assert_eq!(version, 51);
         for table in ["learning_sessions", "learning_qa"] {
             let found: i64 = conn
                 .query_row(
@@ -1580,7 +1610,7 @@ mod tests {
         let version: i64 = conn
             .query_row("SELECT MAX(version) FROM schema_version", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(version, 50);
+        assert_eq!(version, 51);
     }
 
     #[test]
@@ -2007,7 +2037,7 @@ mod tests {
         let version: i64 = conn
             .query_row("SELECT MAX(version) FROM schema_version", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(version, 50);
+        assert_eq!(version, 51);
     }
 
     /// Replaying `run` over an already-migrated DB is a no-op, so a rollback to
@@ -2020,7 +2050,7 @@ mod tests {
         let rows: i64 = conn
             .query_row("SELECT COUNT(*) FROM schema_version", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(rows, 50);
+        assert_eq!(rows, 51);
     }
 
     /// `amf.db` is shared by every checkout on the machine, keyed only by
@@ -2189,7 +2219,7 @@ mod tests {
                 row.get(0)
             })
             .unwrap();
-        assert_eq!(version, 50);
+        assert_eq!(version, 51);
     }
 
     /// Migration 010 re-keys triage on `PR# + comment id`: rows that the old
@@ -2360,7 +2390,8 @@ mod tests {
         let conn = Connection::open_in_memory().unwrap();
         super::run(&conn).unwrap();
         conn.execute_batch(
-            "ALTER TABLE design_review_outbox_offsets DROP COLUMN tail_sha256;
+            "DROP TABLE design_review_windows;
+             ALTER TABLE design_review_outbox_offsets DROP COLUMN tail_sha256;
              DELETE FROM schema_version WHERE version >= 50;
              INSERT INTO design_review_outbox_offsets
                 (feature_id, project_id, byte_offset, updated_at)
@@ -2376,6 +2407,50 @@ mod tests {
             )
             .unwrap();
         assert_eq!((offset, sha), (120, None));
+    }
+
+    /// An existing v50 database gains the empty windows table, and the
+    /// shared reversal peels it off again.
+    #[test]
+    fn migration_051_adds_the_developer_windows_table_and_reverses() {
+        let conn = Connection::open_in_memory().unwrap();
+        super::run(&conn).unwrap();
+        conn.execute_batch(
+            "DROP TABLE design_review_windows;
+             DELETE FROM schema_version WHERE version >= 51;",
+        )
+        .unwrap();
+        super::run(&conn).unwrap();
+        conn.execute(
+            "INSERT INTO design_review_windows
+                (id, feature_id, project_id, round, phase, task, labels, amf_session_id,
+                 workdir, started_at)
+             VALUES ('w1', 'f', 'p', 1, 'discuss', 'question-L3', '[\"Q1\"]', 's',
+                     '/tmp', '2026-11-13T00:00:00Z')",
+            params![],
+        )
+        .unwrap();
+        let (turns, sessions, closed): (String, String, Option<String>) = conn
+            .query_row(
+                "SELECT turn_ids, claude_session_ids, closed_at FROM design_review_windows",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(
+            (turns.as_str(), sessions.as_str(), closed),
+            ("[]", "[]", None)
+        );
+
+        conn.execute_batch(super::UNDO_MIGRATION_049).unwrap();
+        let left: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE name = 'design_review_windows'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(left, 0);
     }
 
     /// An existing v48 database keeps its features, each defaulting to

@@ -10,8 +10,9 @@ agent record the choices a reviewer would question while it works. The
 (Phase 2, built) that staff models prepare. Phase 3 built the room (agenda,
 content, thread, Usage tab), wired it to the packet and added the question
 ladder's L0-L2. Phase 4 added refinement: the brief, developer replies,
-re-review and approval. L3 escalation and round-two packet regeneration come
-later.
+re-review and approval, the ladder's L3 (ask the developer) and the developer
+windows that measure the developer's spend. Round-two packet regeneration
+comes later.
 
 ```text
 src/design_review/          # pure, no App
@@ -22,6 +23,7 @@ src/design_review/          # pure, no App
 src/design_review/agenda.rs # pure: agenda derivation, merge, item states
 src/design_review/brief.rs  # pure: labels, brief text, inline-or-file delivery
 src/design_review/usage.rs  # pure: Usage tab aggregation and Markdown copy
+src/design_review/developer.rs # pure: L3 cost preview and pasted text
 src/design_packet/          # pure: staff roles, context builders, input
                             # hash, Mermaid vetting, detectors
 src/app/design_review/      # App glue
@@ -33,6 +35,7 @@ src/app/design_review/      # App glue
 ├── presenter.rs # question ladder L1/L2: estimate, confirm, run, fill turn
 ├── usage_tab.rs # ledger reload, grouping, drill-down, copy
 ├── finish.rs    # `f`: brief + destination + dispatch, or approval
+├── developer.rs # question ladder L3 and developer windows (measured spend)
 ├── replies.rs   # ingest of `amf review reply` lines
 └── snapshot.rs  # base/head commit, diff fingerprint, changed files
 src/handlers/design_review.rs, src/ui/dialogs/design_review.rs  # keys, draw
@@ -204,9 +207,11 @@ phases need: `design_decisions`, `design_review_rounds`,
 `design_review_items`, `design_review_turns`, `design_review_artifacts`,
 `design_review_usage` (the token ledger) and
 `design_review_outbox_offsets`. `MIGRATION_050` adds the cursor's
-`tail_sha256`; a NULL fingerprint re-reads the outbox from 0. Each table
-carries `project_id` for cleanup. Ledger token counts are nullable: absent
-means unavailable, not zero.
+`tail_sha256`; a NULL fingerprint re-reads the outbox from 0. `MIGRATION_051`
+adds `design_review_windows` (see Developer windows); it has no FK either and
+is removed with the project like the other tables. Each table carries
+`project_id` for cleanup. Ledger token counts are nullable: absent means
+unavailable, not zero.
 
 ## Review room
 
@@ -327,6 +332,47 @@ or `q` returns to the session view. The room creates no session row.
   an arriving answer keeps the reviewer's scroll position. A room round
   out of `u32` range logs and launches nothing. Both templates tell the
   model to write "not recorded" rather than invent a motive.
+- **Question ladder L3, ask the developer** (`app/design_review/developer.rs`,
+  pure parts in `design_review/developer.rs`). The developer is the feature's
+  own live agent session, resolved as the brief's `live` destination does
+  (`fix_session_index(.., ExistingLive, ..)`); its tmux window, AMF session id
+  and `claude_session_id` come from there.
+  - **Keys.** `3` marks the selected item for the room's developer batch
+    (`DesignReviewRoom::developer_batch`, in memory, at most 10, cleared on
+    close and after a send); the agenda shows ` → dev` on marked rows. `D`
+    prices and confirms the batch, or just the selected item when the batch is
+    empty. `y`/Enter sends, Esc/`n`/`q` drops, other keys wait.
+  - **Refusals** (warning toast, nothing written): approved room; no answered
+    question on the item (`latest_question`); a pending developer L3 turn on
+    the item; an eleventh item; no live session at `D` or at send ("The
+    developer's session is not running. Start it, or leave the question for the
+    brief (f)").
+  - **Preview.** The transcript paths are resolved on the UI thread
+    (`claude_usage::session_paths`) and `read_window` runs on a worker
+    (`DeveloperRuntime`, a request id per result; Esc, a new `D` or closing the
+    room drops a stale one; `PacketRuntime::pending` counts it, so `cli.rs`
+    keeps polling). `estimate_developer_ask` takes the latest main-thread
+    entry (subagents ignored): context = input + cache read + cache writes,
+    warm when under 5 minutes old (60 when it wrote a 1-hour cache). Warm is
+    priced as `cache_read = context`, cold as a cache write of the context (1h
+    rate if that is what it used), both with the pasted prompt as input and 800
+    reply tokens, through `price` and `lookup_with`, so long-prompt tiers
+    apply. No transcript is "cost unknown" and still sendable; an unknown model
+    adds "(price assumed)".
+  - **Labels** use `brief::assign_labels`, the rule `build_brief` uses: an
+    item's `Q<n>` label is kept, the others take the lowest numbers no other
+    item of the round holds.
+  - **Send** (one `design_review_transaction`): labels; `Ask` transition when
+    valid (an item already `question-open` stays); one `developer` turn per
+    item at level `L3`, status `pending`; the window row. Then `paste_text` and
+    `Enter`, always submitted (the reviewer confirmed a priced send);
+    `AwaitingReviewFix` is not registered, since this is not a fix. A paste
+    failure closes the window `not-sent`, fails its turns and returns each
+    item to the state it had before the send, in one transaction; the labels
+    stay. The text is always inline (10 questions of
+    400 chars at most). Replies are ordinary `amf review reply Q<n> --answer`
+    lines (no change to ingest): the answer becomes a `review` decision and
+    the item returns to pending.
 - **Usage tab** (`Tab` or `u`): aggregation is pure
   (`design_review::usage`). Groupings cycle with `g` (phase, task, agent,
   model, item, round). The item grouping keys on the agenda item id; the
@@ -410,5 +456,62 @@ or `q` returns to the session view. The room creates no session row.
   in one transaction. The header shows the verdict; an approved room is
   read-only (accept, note, change, ask and finish refuse with a toast) when it
   is reopened. Decisions stay in `amf.db` as project memory.
-- **Still open:** L3 escalation with a cost preview, developer ledger rows,
+- **Still open:** estimated capture rows (the always-on instruction),
   round-two regeneration, ADR export.
+
+## Developer windows
+
+The developer is the user's own session, so its spend is read from its
+transcript, never estimated. A window (`design_review_windows`,
+`MIGRATION_051`) is a span of that session: phase/task (`discuss`/`question-L3`
+or `refine`/`refinement`), the labels it asked about, the pending turn ids
+(L3), the AMF session id, the Claude session ids seen, the workdir and RFC3339
+UTC start, close time and reason.
+
+- **Open.** An L3 send, or a refinement brief sent to `live` or
+  `feature:<id>` (resolved with `fix_session_index` on that feature, after
+  the verdict commits and before the dispatch). A failure to store it logs a
+  warning and never blocks the dispatch. A refinement window supersedes
+  nothing until the brief reaches an existing agent window
+  (`dispatch_review_feedback` returns whether it did); otherwise it closes
+  `not-sent`. A new window supersedes every open one on the same AMF
+  session, whichever feature opened it: the check reads the feature's own
+  windows plus every open window on their sessions
+  (`open_design_review_windows_for_session`), and closes another feature's
+  window only as superseded. The L3 window's agenda item is set when it
+  asked one item, NULL for a batch; a refinement window's is NULL. Its
+  `project_id` is the batch items' own.
+- **Close** (`App::check_design_review_windows`, `developer.rs`):
+  - `replied`: every label has a developer reply on its item (role
+    `developer`, level NULL, created since the window opened). Checked only at
+    agent turn end, right after the outbox ingest in
+    `notifications::after_agent_turn`. The span ends at that moment.
+  - `expired`: still open 24 hours after it started; checked at turn end and
+    when the room opens. The span ends at start + 24 h.
+  - `superseded`: a newer window on the same AMF session is open; the span
+    ends at its start.
+  - `not-sent`: the L3 paste or the refinement dispatch failed; nothing is
+    read.
+- **Measuring.** Closing resolves the stored Claude session ids plus the
+  session's current `claude_session_id` (appended when new), collects each
+  transcript with its subagents and reads the span on a worker thread
+  (`read_window`); window ids in flight are tracked so none is dispatched
+  twice. The result is written in ONE transaction: one `design_review_usage`
+  row per API call (agent `developer`, harness `claude`, the call's own model
+  so a Haiku subagent is priced as Haiku, provenance `measured`, the window's
+  phase, task, round and item), `closed_at`/`close_reason`, and each pending
+  turn completed `done` with `usage_id` the first row (NULL with none) and a
+  line `Measured: <n> call(s), <$x> from <HH:MM> to <HH:MM> UTC (includes
+  anything else the session did then).` or `No usage was found in the session
+  transcript for this window.` If AMF exits mid-read the window stays open and
+  is re-checked later.
+- **Not measured.** A dedicated destination (its session is not the
+  developer's), a session with no transcript, and anything after AMF was closed
+  during the closing turn: that window waits and closes as `expired`, so its
+  span is the first 24 hours. A `feature:<id>` brief's replies are written to
+  that feature's outbox, which this feature does not ingest, so its window
+  closes by expiry.
+- **Limit.** The span includes anything else the session did in it; the
+  Measured line says so. A superseded window left open by an AMF exit is
+  re-closed by the same rule, but one whose successor already closed expires
+  at 24 hours and may overlap it.

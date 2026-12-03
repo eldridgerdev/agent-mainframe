@@ -1067,7 +1067,9 @@ impl App {
     ///   reported as saved and nothing is dispatched — it is never redirected
     ///   into the reviewed feature (that would defeat the isolation guarantee).
     ///
-    /// Sets `self.message` and `self.mode`.
+    /// Sets `self.message` and `self.mode`. Returns whether the prompt
+    /// reached an agent window that already existed; a session created here,
+    /// the harness pick and a failed paste return false.
     ///
     /// `prompt_override` replaces the standard "address the feedback" prompt
     /// (Design Review pastes its refinement brief this way); the routing is
@@ -1080,7 +1082,7 @@ impl App {
         fix_target_feature_id: Option<String>,
         review_harness: Option<crate::project::AgentKind>,
         prompt_override: Option<String>,
-    ) {
+    ) -> bool {
         let source_indices = self.store.projects.iter().enumerate().find_map(|(pi, p)| {
             if p.name != from_view.project_name {
                 return None;
@@ -1112,7 +1114,7 @@ impl App {
                 "{summary} (feedback saved; the companion review feature is gone — nothing dispatched)"
             ));
             self.mode = AppMode::Viewing(from_view);
-            return;
+            return false;
         }
 
         // A stale `ExistingFeature` id (the picked feature was deleted between
@@ -1125,7 +1127,7 @@ impl App {
         let Some((pi, fi)) = indices else {
             self.message = Some(summary);
             self.mode = AppMode::Viewing(from_view);
-            return;
+            return false;
         };
 
         let feature = &self.store.projects[pi].features[fi];
@@ -1148,10 +1150,11 @@ impl App {
         .map(|si| feature.sessions[si].tmux_window.clone());
 
         if let Some(window) = target_window {
-            let suffix = self.paste_review_prompt_text(&tmux_session, &window, &prompt);
+            let (suffix, reached) =
+                self.paste_review_prompt_reached(&tmux_session, &window, &prompt);
             self.message = Some(format!("{summary}{suffix}"));
             self.mode = AppMode::Viewing(from_view);
-            return;
+            return reached;
         }
 
         match fix_target {
@@ -1214,6 +1217,7 @@ impl App {
                 });
             }
         }
+        false
     }
 
     /// Paste the address-feedback prompt into a resolved agent window,
@@ -1228,11 +1232,22 @@ impl App {
         self.paste_review_prompt_text(session, window, REVIEW_FEEDBACK_PROMPT)
     }
     fn paste_review_prompt_text(&mut self, session: &str, window: &str, prompt: &str) -> String {
+        self.paste_review_prompt_reached(session, window, prompt).0
+    }
+
+    /// [`Self::paste_review_prompt_text`], plus whether the prompt reached
+    /// the agent's window.
+    fn paste_review_prompt_reached(
+        &mut self,
+        session: &str,
+        window: &str,
+        prompt: &str,
+    ) -> (String, bool) {
         let submit = self.config.final_review_submit_prompt;
         match self.deliver_review_prompt_text(session, window, submit, prompt) {
-            Ok(true) => " — sent to agent".to_string(),
-            Ok(false) => " — pasted to agent (not submitted)".to_string(),
-            Err(e) => format!(" (couldn't prompt agent: {e})"),
+            Ok(true) => (" — sent to agent".to_string(), true),
+            Ok(false) => (" — pasted to agent (not submitted)".to_string(), true),
+            Err(e) => (format!(" (couldn't prompt agent: {e})"), false),
         }
     }
 

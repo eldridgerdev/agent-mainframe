@@ -295,9 +295,16 @@ fn draw_agenda(frame: &mut Frame, area: Rect, room: &mut DesignReviewRoom, theme
                 .section_state(item)
                 .and_then(section_badge)
                 .unwrap_or("");
+            let dev = if room.developer_batch.contains(&item.id) {
+                " → dev"
+            } else {
+                ""
+            };
             let body = truncate(
                 &item.title,
-                width.saturating_sub(3 + stale.chars().count() + badge.chars().count()),
+                width.saturating_sub(
+                    3 + stale.chars().count() + badge.chars().count() + dev.chars().count(),
+                ),
             );
             let mut line = Line::from(vec![
                 Span::styled(
@@ -306,6 +313,7 @@ fn draw_agenda(frame: &mut Frame, area: Rect, room: &mut DesignReviewRoom, theme
                 ),
                 Span::styled(body, text_style(theme)),
                 Span::styled(badge, muted(theme)),
+                Span::styled(dev, Style::default().fg(theme.info.to_color())),
                 Span::styled(stale, Style::default().fg(theme.warning.to_color())),
             ]);
             if index == room.selected {
@@ -486,6 +494,31 @@ fn draw_footer(frame: &mut Frame, area: Rect, room: &DesignReviewRoom, theme: &T
         );
         return;
     }
+    if room.developer_pricing || room.developer_confirm.is_some() {
+        let mut spans = Vec::new();
+        match &room.developer_confirm {
+            Some(ask) => {
+                spans.push(Span::styled(
+                    format!(" {} ", ask.summary),
+                    Style::default().fg(theme.warning.to_color()),
+                ));
+                spans.extend(key_hint("y/Enter", "send", theme));
+            }
+            None => spans.push(Span::styled(
+                " Pricing the developer's context… ",
+                Style::default().fg(theme.warning.to_color()),
+            )),
+        }
+        spans.extend(key_hint("Esc", "cancel", theme));
+        frame.render_widget(
+            Paragraph::new(Line::from(spans))
+                .wrap(Wrap { trim: true })
+                .style(Style::default().bg(theme.effective_header_bg())),
+            area,
+        );
+        return;
+    }
+    let ask_label = format!("ask developer ({})", room.developer_batch.len());
     let hints: Vec<(&str, &str)> = if room.input.is_some() {
         vec![("Enter", "send"), ("Esc", "cancel"), ("Ctrl+U", "clear")]
     } else if room.finish.is_some() {
@@ -525,6 +558,8 @@ fn draw_footer(frame: &mut Frame, area: Rect, room: &DesignReviewRoom, theme: &T
             ("s", "ask"),
             ("f", "finish"),
             ("1/2", "ask presenter"),
+            ("3", "mark for developer"),
+            ("D", &ask_label),
             ("o", "open files"),
             ("Tab", "usage"),
             ("?", "help"),
@@ -588,6 +623,18 @@ fn draw_help(frame: &mut Frame, theme: &Theme) {
             "Escalate it to the presenter's read-only deep dive (L2)",
         ),
         entry("", "Both show the estimated cost first; y or Enter runs it"),
+        entry(
+            "3",
+            "Mark the item's latest question for the developer (up to 10)",
+        ),
+        entry(
+            "D",
+            "Ask the developer the marked questions (L3), or this item's",
+        ),
+        entry(
+            "",
+            "Shows the estimated cost from its transcript first; y or Enter sends",
+        ),
         entry("o / Enter", "Open the item's files in the diff viewer"),
         entry("Tab / u", "Open the Usage tab"),
         entry("Esc / q", "Close the room"),
@@ -848,6 +895,9 @@ mod tests {
             cost_total: "—".into(),
             packet: Default::default(),
             confirm: None,
+            developer_batch: Vec::new(),
+            developer_pricing: false,
+            developer_confirm: None,
             snapshot: Default::default(),
         }
     }

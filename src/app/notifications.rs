@@ -510,6 +510,7 @@ impl App {
         }
         if design_review {
             self.ingest_design_review_outbox(pi, fi);
+            self.check_design_review_windows(pi, fi, chrono::Utc::now());
         }
     }
 

@@ -22,6 +22,7 @@ use crate::design_review::brief::Brief;
 use crate::design_review::usage::{self, Grouping, UsageRow};
 use crate::design_review::{DESIGN_REVIEW_CLAUDE_ONLY, design_review_unavailable_reason};
 
+use super::developer::DeveloperAsk;
 use super::packet::{PacketStatus, SectionState};
 use super::presenter::Escalation;
 use super::snapshot::{RoomSnapshot, load_room_snapshot};
@@ -168,6 +169,13 @@ pub struct DesignReviewRoom {
     pub packet: PacketStatus,
     /// A priced presenter escalation waiting for its confirm key.
     pub confirm: Option<Escalation>,
+    /// Items marked for the developer (`3`), in marking order. Cleared when
+    /// the room closes and after a send.
+    pub developer_batch: Vec<String>,
+    /// `D` is pricing the developer's context on a worker thread.
+    pub developer_pricing: bool,
+    /// A priced developer ask waiting for its confirm key.
+    pub developer_confirm: Option<DeveloperAsk>,
     /// The git snapshot the room opened with: re-deriving the agenda and the
     /// presenter's linked hunks read it.
     pub(crate) snapshot: RoomSnapshot,
@@ -478,6 +486,7 @@ impl App {
         let workdir = feature.workdir.clone();
 
         self.ingest_design_review_outbox(pi, fi);
+        self.expire_design_review_windows(pi, fi, chrono::Utc::now());
         let snapshot = snapshot.unwrap_or_else(|| load_room_snapshot(&workdir));
 
         let round = match self.ensure_design_review_round(&project_id, &feature_id, &snapshot) {
@@ -547,6 +556,9 @@ impl App {
             cost_total,
             packet,
             confirm: None,
+            developer_batch: Vec::new(),
+            developer_pricing: false,
+            developer_confirm: None,
             snapshot,
         };
         // Resume at the first item still waiting on the reviewer.
@@ -597,6 +609,7 @@ impl App {
         match mode {
             AppMode::DesignReview(room) => {
                 self.cancel_design_review_packet(&room.feature_id);
+                self.design_review_packet.developer.cancel_pricing();
                 self.mode = AppMode::Viewing(room.from_view);
             }
             other => self.mode = other,

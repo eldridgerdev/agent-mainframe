@@ -1,4 +1,4 @@
-//! SQLite persistence for Design Review (`MIGRATION_049`, `MIGRATION_050`,
+//! SQLite persistence for Design Review (`MIGRATION_049` to `MIGRATION_051`,
 //! `docs/development/features/design-review.md`).
 //!
 //! Like Learning Mode, these tables sit outside the store's full-replace save
@@ -24,7 +24,7 @@ use crate::token_cost::ledger::{Agent, LedgerRow, Phase, Provenance, Task};
 use crate::token_cost::pricing::{LongPromptTier, ModelRates};
 
 /// Every Design Review table, for project-wide cleanup.
-const TABLES: [&str; 7] = [
+const TABLES: [&str; 8] = [
     "design_decisions",
     "design_review_rounds",
     "design_review_items",
@@ -32,6 +32,7 @@ const TABLES: [&str; 7] = [
     "design_review_artifacts",
     "design_review_usage",
     "design_review_outbox_offsets",
+    "design_review_windows",
 ];
 
 /// One `design_decisions` row.
@@ -1008,6 +1009,206 @@ pub fn usage(conn: &Connection, id: i64) -> Result<Option<UsageRecord>> {
             usage_from_row,
         )
         .optional()?)
+}
+
+/// One `design_review_windows` row: a span of the developer's session whose
+/// spend is measured from its transcript when the window closes.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DesignReviewWindow {
+    pub id: String,
+    pub feature_id: String,
+    pub project_id: String,
+    pub round: i64,
+    pub phase: String,
+    pub task: String,
+    pub agenda_item: Option<String>,
+    pub labels: Vec<String>,
+    pub turn_ids: Vec<String>,
+    pub amf_session_id: String,
+    pub claude_session_ids: Vec<String>,
+    pub workdir: String,
+    pub started_at: DateTime<Utc>,
+    pub closed_at: Option<DateTime<Utc>>,
+    pub close_reason: Option<String>,
+}
+
+const WINDOW_COLUMNS: &str = "id, feature_id, project_id, round, phase, task, agenda_item,
+    labels, turn_ids, amf_session_id, claude_session_ids, workdir, started_at, closed_at,
+    close_reason";
+
+fn parse_time(text: String, column: usize) -> rusqlite::Result<DateTime<Utc>> {
+    DateTime::parse_from_rfc3339(&text)
+        .map(|t| t.with_timezone(&Utc))
+        .map_err(|err| {
+            rusqlite::Error::FromSqlConversionFailure(
+                column,
+                rusqlite::types::Type::Text,
+                Box::new(err),
+            )
+        })
+}
+
+fn window_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<DesignReviewWindow> {
+    let closed_at: Option<String> = row.get(13)?;
+    Ok(DesignReviewWindow {
+        id: row.get(0)?,
+        feature_id: row.get(1)?,
+        project_id: row.get(2)?,
+        round: row.get(3)?,
+        phase: row.get(4)?,
+        task: row.get(5)?,
+        agenda_item: row.get(6)?,
+        labels: parse_list(row.get(7)?),
+        turn_ids: parse_list(row.get(8)?),
+        amf_session_id: row.get(9)?,
+        claude_session_ids: parse_list(row.get(10)?),
+        workdir: row.get(11)?,
+        started_at: parse_time(row.get(12)?, 12)?,
+        closed_at: closed_at.map(|t| parse_time(t, 13)).transpose()?,
+        close_reason: row.get(14)?,
+    })
+}
+
+pub fn insert_window(conn: &Connection, window: &DesignReviewWindow) -> Result<()> {
+    conn.execute(
+        "INSERT INTO design_review_windows (
+            id, feature_id, project_id, round, phase, task, agenda_item, labels, turn_ids,
+            amf_session_id, claude_session_ids, workdir, started_at, closed_at, close_reason
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
+        params![
+            window.id,
+            window.feature_id,
+            window.project_id,
+            window.round,
+            window.phase,
+            window.task,
+            window.agenda_item,
+            json_list(&window.labels),
+            json_list(&window.turn_ids),
+            window.amf_session_id,
+            json_list(&window.claude_session_ids),
+            window.workdir,
+            window.started_at.to_rfc3339(),
+            window.closed_at.map(|t| t.to_rfc3339()),
+            window.close_reason,
+        ],
+    )?;
+    Ok(())
+}
+
+/// The feature's windows that have not closed, oldest first.
+pub fn open_windows_for_feature(
+    conn: &Connection,
+    feature_id: &str,
+) -> Result<Vec<DesignReviewWindow>> {
+    let mut stmt = conn.prepare(&format!(
+        "SELECT {WINDOW_COLUMNS} FROM design_review_windows
+         WHERE feature_id = ?1 AND closed_at IS NULL ORDER BY started_at ASC, rowid ASC"
+    ))?;
+    let rows = stmt
+        .query_map(params![feature_id], window_from_row)?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(rows)
+}
+
+/// The windows on one AMF session that have not closed, oldest first.
+pub fn open_windows_for_session(
+    conn: &Connection,
+    amf_session_id: &str,
+) -> Result<Vec<DesignReviewWindow>> {
+    let mut stmt = conn.prepare(&format!(
+        "SELECT {WINDOW_COLUMNS} FROM design_review_windows
+         WHERE amf_session_id = ?1 AND closed_at IS NULL ORDER BY started_at ASC, rowid ASC"
+    ))?;
+    let rows = stmt
+        .query_map(params![amf_session_id], window_from_row)?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(rows)
+}
+
+pub fn window_by_id(conn: &Connection, id: &str) -> Result<Option<DesignReviewWindow>> {
+    Ok(conn
+        .query_row(
+            &format!("SELECT {WINDOW_COLUMNS} FROM design_review_windows WHERE id = ?1"),
+            params![id],
+            window_from_row,
+        )
+        .optional()?)
+}
+
+/// Remember another Claude session id the AMF session has used, so the
+/// window reads every transcript the developer wrote into. No-op when known.
+pub fn append_window_claude_session(
+    conn: &Connection,
+    id: &str,
+    claude_session_id: &str,
+) -> Result<()> {
+    let Some(window) = window_by_id(conn, id)? else {
+        return Ok(());
+    };
+    if window
+        .claude_session_ids
+        .iter()
+        .any(|known| known == claude_session_id)
+    {
+        return Ok(());
+    }
+    let mut ids = window.claude_session_ids;
+    ids.push(claude_session_id.to_string());
+    conn.execute(
+        "UPDATE design_review_windows SET claude_session_ids = ?2 WHERE id = ?1",
+        params![id, json_list(&ids)],
+    )?;
+    Ok(())
+}
+
+/// Close an open window. Returns false when it was already closed (or is
+/// gone), so a caller can skip the writes that go with closing.
+pub fn close_window(
+    conn: &Connection,
+    id: &str,
+    closed_at: DateTime<Utc>,
+    reason: &str,
+) -> Result<bool> {
+    let changed = conn.execute(
+        "UPDATE design_review_windows SET closed_at = ?2, close_reason = ?3
+         WHERE id = ?1 AND closed_at IS NULL",
+        params![id, closed_at.to_rfc3339(), reason],
+    )?;
+    Ok(changed > 0)
+}
+
+/// Settle a window's pending turns: each gets `status`, its body followed by
+/// `note` (a new line) and `usage_id`. Turns no longer pending are left.
+pub fn settle_window_turns(
+    conn: &Connection,
+    turn_ids: &[String],
+    status: &str,
+    note: &str,
+    usage_id: Option<i64>,
+) -> Result<()> {
+    for turn_id in turn_ids {
+        conn.execute(
+            "UPDATE design_review_turns
+             SET body = body || char(10) || ?2, status = ?3, usage_id = ?4
+             WHERE id = ?1 AND status = 'pending'",
+            params![turn_id, note, status, usage_id],
+        )?;
+    }
+    Ok(())
+}
+
+/// Mark a window's pending turns failed with `body` (the ask never reached
+/// the developer).
+pub fn fail_window_turns(conn: &Connection, turn_ids: &[String], body: &str) -> Result<()> {
+    for turn_id in turn_ids {
+        conn.execute(
+            "UPDATE design_review_turns SET body = ?2, status = 'failed'
+             WHERE id = ?1 AND status = 'pending'",
+            params![turn_id, body],
+        )?;
+    }
+    Ok(())
 }
 
 /// Remove every Design Review row of a deleted project.

@@ -1111,6 +1111,101 @@ impl AmfDb {
         design_review::usage(&self.conn, id)
     }
 
+    pub fn insert_design_review_window(
+        &self,
+        window: &design_review::DesignReviewWindow,
+    ) -> Result<()> {
+        design_review::insert_window(&self.conn, window)
+    }
+
+    pub fn open_design_review_windows(
+        &self,
+        feature_id: &str,
+    ) -> Result<Vec<design_review::DesignReviewWindow>> {
+        design_review::open_windows_for_feature(&self.conn, feature_id)
+    }
+
+    pub fn open_design_review_windows_for_session(
+        &self,
+        amf_session_id: &str,
+    ) -> Result<Vec<design_review::DesignReviewWindow>> {
+        design_review::open_windows_for_session(&self.conn, amf_session_id)
+    }
+
+    pub fn design_review_window(
+        &self,
+        id: &str,
+    ) -> Result<Option<design_review::DesignReviewWindow>> {
+        design_review::window_by_id(&self.conn, id)
+    }
+
+    pub fn append_design_review_window_claude_session(
+        &self,
+        id: &str,
+        claude_session_id: &str,
+    ) -> Result<()> {
+        design_review::append_window_claude_session(&self.conn, id, claude_session_id)
+    }
+
+    /// Close a window that never reached the developer (`not-sent`): its
+    /// pending turns fail with `body`, and each `(item id, state)` in
+    /// `restore` gets that state back (stamped `closed_at`), in one
+    /// transaction.
+    pub fn abort_design_review_window(
+        &self,
+        window: &design_review::DesignReviewWindow,
+        closed_at: chrono::DateTime<chrono::Utc>,
+        body: &str,
+        restore: &[(String, String)],
+    ) -> Result<()> {
+        self.design_review_transaction(|db| {
+            design_review::close_window(&db.conn, &window.id, closed_at, "not-sent")?;
+            design_review::fail_window_turns(&db.conn, &window.turn_ids, body)?;
+            let now = closed_at.format("%Y-%m-%d %H:%M:%S%.3f").to_string();
+            for (item_id, state) in restore {
+                design_review::set_item_state(&db.conn, item_id, state, &now)?;
+            }
+            Ok(())
+        })
+    }
+
+    /// Close a window with the ledger rows measured for it, in one
+    /// transaction: insert every row, set `closed_at` and `close_reason`, and
+    /// complete the window's pending turns (`done`, `usage_id` the first
+    /// inserted row, body followed by `note`). Returns the inserted row ids,
+    /// or `None` (nothing written) when the window was already closed.
+    pub fn close_design_review_window(
+        &self,
+        window: &design_review::DesignReviewWindow,
+        closed_at: chrono::DateTime<chrono::Utc>,
+        reason: &str,
+        rows: &[crate::token_cost::ledger::LedgerRow],
+        note: &str,
+    ) -> Result<Option<Vec<i64>>> {
+        self.design_review_transaction(|db| {
+            if !design_review::close_window(&db.conn, &window.id, closed_at, reason)? {
+                return Ok(None);
+            }
+            let mut ids = Vec::with_capacity(rows.len());
+            for row in rows {
+                ids.push(design_review::insert_usage(
+                    &db.conn,
+                    row,
+                    &window.feature_id,
+                    &window.project_id,
+                )?);
+            }
+            design_review::settle_window_turns(
+                &db.conn,
+                &window.turn_ids,
+                "done",
+                note,
+                ids.first().copied(),
+            )?;
+            Ok(Some(ids))
+        })
+    }
+
     /// Drop a deleted project's Design Review history. Feature deletion keeps
     /// it: accepted decisions are project memory.
     pub fn delete_design_review_for_project(&self, project_id: &str) -> Result<()> {

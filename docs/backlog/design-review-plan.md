@@ -1,6 +1,6 @@
 # Design Review: the developer explains their work
 
-- **Status:** Designing
+- **Status:** In progress (Phases 0–4 mostly built; see Progress)
 - **Owner:** unassigned
 - **Relates to:** Review Mode and Final Review (`src/app/review/`),
   review questions (`src/app/review_questions/`),
@@ -739,7 +739,7 @@ uses the same ledger to check this table against a real feature.
       timestamp, subagents included
 - [x] `model_pricing` table with built-in Claude rows, the long-prompt
       tier, and fallback to `TokenPricingConfig`
-- [ ] Instruction byte-cap test
+- [x] Instruction byte-cap test
 - [ ] Dogfood the capture instruction by hand on one feature and count records
 - [ ] From that count, decide whether the transcript-mining scribe moves
       ahead of Phase 5
@@ -792,9 +792,9 @@ uses the same ledger to check this table against a real feature.
 ### Phase 4 — Refinement
 
 - [x] Brief builder and dispatch through `review_destination`
-- [x] `amf review reply` (L3 escalation with a cost preview still open)
-- [ ] Developer rows from the windowed transcript reader for an escalation
-      or a refinement; estimated capture rows
+- [x] `amf review reply` and L3 escalation with a cost preview
+- [x] Developer rows for L3 and refinement from measured transcript windows
+- [ ] Estimated capture rows
 - [ ] Round two: incremental packet, delta agenda
 - [x] Approval and decision status
 

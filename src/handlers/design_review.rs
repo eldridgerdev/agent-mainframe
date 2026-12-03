@@ -1,5 +1,5 @@
 //! Key handling for the Design Review room. Layers swallow keys in the order
-//! help, text prompt, escalation confirm, then the active tab, so a stray `q`
+//! help, text prompt, escalation confirm (presenter, then developer), then the active tab, so a stray `q`
 //! cannot close the room while a note is half typed.
 
 use anyhow::Result;
@@ -13,13 +13,15 @@ use crate::app::{App, AppMode};
 const PAGE_STEP: isize = 10;
 
 pub fn handle_design_review_key(app: &mut App, key: KeyEvent) -> Result<()> {
-    let (help_open, typing, confirming, tab, drilled) = match &app.mode {
+    let (help_open, typing, confirming, tab, drilled, pricing, asking) = match &app.mode {
         AppMode::DesignReview(room) => (
             room.help_open,
             room.input.is_some(),
             room.confirm.is_some(),
             room.tab,
             room.usage.drill.is_some(),
+            room.developer_pricing,
+            room.developer_confirm.is_some(),
         ),
         _ => return Ok(()),
     };
@@ -51,6 +53,26 @@ pub fn handle_design_review_key(app: &mut App, key: KeyEvent) -> Result<()> {
             KeyCode::Char('y') | KeyCode::Enter => app.design_review_confirm_escalation(),
             KeyCode::Esc | KeyCode::Char('n') | KeyCode::Char('q') => {
                 app.design_review_cancel_escalation()
+            }
+            _ => {}
+        }
+        return Ok(());
+    }
+
+    // Pricing the developer's context: Esc cancels, the rest wait.
+    if pricing {
+        if key.code == KeyCode::Esc {
+            app.design_review_cancel_developer_pricing();
+        }
+        return Ok(());
+    }
+
+    // A priced developer ask: one key sends it, Esc/n/q drops it.
+    if asking {
+        match key.code {
+            KeyCode::Char('y') | KeyCode::Enter => app.design_review_confirm_developer_ask(),
+            KeyCode::Esc | KeyCode::Char('n') | KeyCode::Char('q') => {
+                app.design_review_cancel_developer_ask()
             }
             _ => {}
         }
@@ -96,6 +118,8 @@ pub fn handle_design_review_key(app: &mut App, key: KeyEvent) -> Result<()> {
         (RoomTab::Agenda, KeyCode::Char('2')) => {
             app.design_review_begin_escalation(LadderLevel::L2)
         }
+        (RoomTab::Agenda, KeyCode::Char('3')) => app.design_review_toggle_developer_mark(),
+        (RoomTab::Agenda, KeyCode::Char('D')) => app.design_review_begin_developer_ask(),
         (RoomTab::Agenda, KeyCode::Char('o') | KeyCode::Enter) => app.design_review_open_files(),
 
         (RoomTab::Usage, KeyCode::Esc) => {

@@ -543,7 +543,7 @@ impl App {
     /// Re-read the thread when `item_id` is the selected item. `follow`
     /// moves the view to the newest turn (the reviewer just asked); a
     /// background answer keeps the reviewer's scroll position.
-    fn design_review_reload_thread(&mut self, item_id: &str, follow: bool) {
+    pub(super) fn design_review_reload_thread(&mut self, item_id: &str, follow: bool) {
         let Some(db) = self.db.as_ref() else {
             return;
         };

@@ -219,11 +219,12 @@ impl App {
                         room.round_id.clone(),
                         room.workdir.clone(),
                         room.from_view.clone(),
+                        room.feature_id.clone(),
                     )
                 }),
             _ => None,
         };
-        let Some((brief, round_id, workdir, from_view)) = prepared else {
+        let Some((brief, round_id, workdir, from_view, feature_id)) = prepared else {
             return;
         };
 
@@ -289,6 +290,20 @@ impl App {
             room.verdict = Some(VERDICT_CHANGES_REQUESTED.to_string());
             room.finish = None;
         }
+        // The developer's spend on this brief is measured when the session
+        // is the live one; a dedicated session is not. The window never
+        // blocks the dispatch.
+        self.open_refinement_window(
+            &feature_id,
+            brief.round,
+            brief
+                .labels
+                .iter()
+                .map(|(_, label)| label.clone())
+                .collect(),
+            fix_target,
+            target_feature.as_deref(),
+        );
         let summary = format!(
             "Design review round {}: brief sent ({changes} change(s), {questions} question(s))",
             brief.round

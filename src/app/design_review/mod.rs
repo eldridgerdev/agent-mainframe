@@ -8,6 +8,7 @@
 //! caps, outbox format, CLI, context builders) live in `crate::design_review`
 //! and `crate::design_packet`.
 
+pub(crate) mod developer;
 pub(crate) mod packet;
 mod packet_inputs;
 pub(crate) mod presenter;

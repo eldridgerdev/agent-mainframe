@@ -23,6 +23,7 @@ src/design_review/          # pure, no App
 src/design_review/agenda.rs # pure: agenda derivation, merge, item states
 src/design_review/brief.rs  # pure: labels, brief text, inline-or-file delivery
 src/design_review/usage.rs  # pure: Usage tab aggregation and Markdown copy
+src/design_review/capture_cost.rs # pure: estimated capture ledger rows
 src/design_review/developer.rs # pure: L3 cost preview and pasted text
 src/design_packet/          # pure: staff roles, context builders, input
                             # hash, Mermaid vetting, detectors
@@ -33,6 +34,8 @@ src/app/design_review/      # App glue
 ├── room.rs      # AppMode::DesignReview state, open/close, agenda storage
 ├── actions.rs   # accept / note / request change / ask, open files
 ├── presenter.rs # question ladder L1/L2: estimate, confirm, run, fill turn
+├── capture_cost.rs # estimated capture rows: worker read, replace, poll
+├── capture_cost.rs  # estimated capture rows: worker read, replace, poll
 ├── usage_tab.rs # ledger reload, grouping, drill-down, copy
 ├── finish.rs    # `f`: brief + destination + dispatch, or approval
 ├── developer.rs # question ladder L3 and developer windows (measured spend)
@@ -211,7 +214,8 @@ phases need: `design_decisions`, `design_review_rounds`,
 adds `design_review_windows` (see Developer windows); it has no FK either and
 is removed with the project like the other tables. Each table carries
 `project_id` for cleanup. Ledger token counts are nullable: absent means
-unavailable, not zero.
+unavailable, not zero. The ledger is append-only except estimated capture
+rows, which a recompute replaces (see Capture estimates).
 
 ## Review room
 
@@ -456,8 +460,49 @@ or `q` returns to the session view. The room creates no session row.
   in one transaction. The header shows the verdict; an approved room is
   read-only (accept, note, change, ask and finish refuse with a toast) when it
   is reopened. Decisions stay in `amf.db` as project memory.
-- **Still open:** estimated capture rows (the always-on instruction),
-  round-two regeneration, ADR export.
+- **Still open:** round-two regeneration, ADR export.
+
+## Capture estimates
+
+The agent's capture work is not measurable per turn, so its cost is
+estimated (`design_review::capture_cost`, pure; glue in
+`app/design_review/capture_cost.rs`). Rows have phase `capture`, agent
+`developer`, provenance `estimated`, the room's current round and no agenda
+item.
+
+- **Source.** Main-session Claude transcript entries (`!from_subagent`) at or
+  after `feature.created_at`, from every Claude session id AMF knows for the
+  feature: each session's current `claude_session_id` plus every id stored on
+  its `design_review_windows` (open or closed), deduplicated and resolved with
+  `session_paths`. The project's transcript directory is not scanned, since
+  AMF's headless staff runs may write there. Subagent entries are excluded,
+  because the instruction is not in a subagent's context. The mode can be set
+  only at feature creation, so the instruction has been in `CLAUDE.local.md`
+  since `created_at`, which is the start of the span.
+- **`instruction-carry`.** `estimate_tokens_from_bytes(DESIGN_REVIEW_BLOCK)`
+  tokens ride in every call's prompt. Each call is priced as cache reads at
+  its own model when it read cache itself, else as input.
+- **`decision-record`.** For each agent-source decision (`source = 'agent'`,
+  any status): its record bytes (command overhead, kind, title, why, rejected,
+  ask, paths as stored) / 4 are written as output at the model of the last
+  call at or before its `created_at` (the first call's model when none), and
+  carried by every later call, priced like the instruction.
+- **One row per model.** Counts of a model's calls are summed into one row
+  with `started_at` the first such call, so the Usage tab's call count for a
+  capture group is the number of models, not of API calls.
+- **No calls, no rows.** Without a transcript the Usage tab shows no capture
+  rows.
+- **Replaced on recompute.** The ledger's one exception to append-only:
+  `AmfDb::replace_design_review_capture_rows` deletes the feature's rows with
+  phase `capture` and provenance `estimated`, then inserts the new ones, in
+  one transaction. Measured rows and every other phase are untouched.
+- **When.** On room open and on the Usage tab's `r`, for a feature with the
+  mode on and a Claude agent. Paths, decisions and the instruction length are
+  gathered on the UI thread; the transcripts are read and the rows computed on
+  a worker (`CaptureRuntime`, counted by `PacketRuntime::pending`). Results
+  carry a request id and only the latest is written; the poll reloads the
+  Usage tab when the room is open on that feature. A failed write logs a
+  warning and shows nothing.
 
 ## Developer windows
 

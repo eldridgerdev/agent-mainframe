@@ -292,8 +292,8 @@ impl App {
         }
         // The developer's spend on this brief is measured when the session
         // is the live one; a dedicated session is not. The window never
-        // blocks the dispatch.
-        self.open_refinement_window(
+        // blocks the dispatch, and is kept only if the brief reached it.
+        let window = self.open_refinement_window(
             &feature_id,
             brief.round,
             brief
@@ -308,7 +308,7 @@ impl App {
             "Design review round {}: brief sent ({changes} change(s), {questions} question(s))",
             brief.round
         );
-        self.dispatch_review_feedback(
+        let reached = self.dispatch_review_feedback(
             from_view,
             summary,
             fix_target,
@@ -316,6 +316,9 @@ impl App {
             harness,
             Some(delivery.inline),
         );
+        if let Some(window) = window {
+            self.settle_refinement_window(window, reached);
+        }
     }
 
     /// Approve: the round's verdict becomes `approved` and every open decision

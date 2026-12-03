@@ -367,8 +367,9 @@ or `q` returns to the session view. The room creates no session row.
     item at level `L3`, status `pending`; the window row. Then `paste_text` and
     `Enter`, always submitted (the reviewer confirmed a priced send);
     `AwaitingReviewFix` is not registered, since this is not a fix. A paste
-    failure closes the window `not-sent` and fails its turns in one
-    transaction; the labels stay. The text is always inline (10 questions of
+    failure closes the window `not-sent`, fails its turns and returns each
+    item to the state it had before the send, in one transaction; the labels
+    stay. The text is always inline (10 questions of
     400 chars at most). Replies are ordinary `amf review reply Q<n> --answer`
     lines (no change to ingest): the answer becomes a `review` decision and
     the item returns to pending.
@@ -470,9 +471,16 @@ UTC start, close time and reason.
 - **Open.** An L3 send, or a refinement brief sent to `live` or
   `feature:<id>` (resolved with `fix_session_index` on that feature, after
   the verdict commits and before the dispatch). A failure to store it logs a
-  warning and never blocks the dispatch. A new window supersedes every open
-  one on the same AMF session. The L3 window's agenda item is set when it
-  asked one item, NULL for a batch; a refinement window's is NULL.
+  warning and never blocks the dispatch. A refinement window supersedes
+  nothing until the brief reaches an existing agent window
+  (`dispatch_review_feedback` returns whether it did); otherwise it closes
+  `not-sent`. A new window supersedes every open one on the same AMF
+  session, whichever feature opened it: the check reads the feature's own
+  windows plus every open window on their sessions
+  (`open_design_review_windows_for_session`), and closes another feature's
+  window only as superseded. The L3 window's agenda item is set when it
+  asked one item, NULL for a batch; a refinement window's is NULL. Its
+  `project_id` is the batch items' own.
 - **Close** (`App::check_design_review_windows`, `developer.rs`):
   - `replied`: every label has a developer reply on its item (role
     `developer`, level NULL, created since the window opened). Checked only at
@@ -482,7 +490,8 @@ UTC start, close time and reason.
     when the room opens. The span ends at start + 24 h.
   - `superseded`: a newer window on the same AMF session is open; the span
     ends at its start.
-  - `not-sent`: the L3 paste failed; nothing is read.
+  - `not-sent`: the L3 paste or the refinement dispatch failed; nothing is
+    read.
 - **Measuring.** Closing resolves the stored Claude session ids plus the
   session's current `claude_session_id` (appended when new), collects each
   transcript with its subagents and reads the span on a worker thread

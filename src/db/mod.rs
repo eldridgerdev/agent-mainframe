@@ -1148,16 +1148,24 @@ impl AmfDb {
     }
 
     /// Close a window that never reached the developer (`not-sent`): its
-    /// pending turns fail with `body`, in one transaction.
+    /// pending turns fail with `body`, and each `(item id, state)` in
+    /// `restore` gets that state back (stamped `closed_at`), in one
+    /// transaction.
     pub fn abort_design_review_window(
         &self,
         window: &design_review::DesignReviewWindow,
         closed_at: chrono::DateTime<chrono::Utc>,
         body: &str,
+        restore: &[(String, String)],
     ) -> Result<()> {
         self.design_review_transaction(|db| {
             design_review::close_window(&db.conn, &window.id, closed_at, "not-sent")?;
-            design_review::fail_window_turns(&db.conn, &window.turn_ids, body)
+            design_review::fail_window_turns(&db.conn, &window.turn_ids, body)?;
+            let now = closed_at.format("%Y-%m-%d %H:%M:%S%.3f").to_string();
+            for (item_id, state) in restore {
+                design_review::set_item_state(&db.conn, item_id, state, &now)?;
+            }
+            Ok(())
         })
     }
 

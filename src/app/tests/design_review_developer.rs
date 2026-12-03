@@ -608,8 +608,11 @@ fn a_failed_paste_marks_the_window_not_sent_and_the_turns_failed() {
     let mut f = Fixture::new();
     f.open();
     f.ask("d1 decision 1", "Why a table?");
+    let state_before = f.item("d1 decision 1").state;
     f.paste_fails.store(true, Ordering::SeqCst);
     f.send();
+    // Nobody was asked: the item keeps waiting on the reviewer.
+    assert_eq!(f.item("d1 decision 1").state, state_before);
     assert!(
         f.toast()
             .starts_with("Could not reach the developer's session: tmux is down"),
@@ -826,6 +829,29 @@ fn request_change(f: &mut Fixture, title: &str, text: &str) {
     f.press(KeyCode::Char('c'));
     f.type_text(text);
     f.press(KeyCode::Enter);
+}
+
+#[test]
+fn a_brief_that_does_not_reach_the_live_session_closes_its_window_unsent() {
+    let mut f = Fixture::new();
+    f.open();
+    f.ask("d2 decision 2", "Why two?");
+    f.select("d2 decision 2");
+    f.send();
+    let l3 = f.windows()[0].id.clone();
+    request_change(&mut f, "d1 decision 1", "use a table");
+    f.paste_fails.store(true, Ordering::SeqCst);
+    f.press(KeyCode::Char('f'));
+    f.press(KeyCode::Enter); // the live session
+    f.press(KeyCode::Enter); // confirm
+    f.settle();
+    let windows = f.windows();
+    assert_eq!(windows.len(), 2);
+    let refine = windows.iter().find(|w| w.id != l3).unwrap();
+    assert_eq!(refine.close_reason.as_deref(), Some("not-sent"));
+    // The L3 window was not superseded by a brief that never arrived.
+    let open = windows.iter().find(|w| w.id == l3).unwrap();
+    assert!(open.closed_at.is_none());
 }
 
 #[test]

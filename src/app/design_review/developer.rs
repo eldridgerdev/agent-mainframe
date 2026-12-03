@@ -448,7 +448,6 @@ impl App {
         let stamp = crate::db::learning::now_timestamp();
         let model_note = ask.model.as_deref().unwrap_or("model unknown");
         let (feature_id, round) = (room.feature_id.clone(), room.round);
-        let project_id = self.project_id_of(&feature_id).unwrap_or_default();
 
         let mut turn_ids = Vec::new();
         let mut turns = Vec::new();
@@ -479,6 +478,12 @@ impl App {
                 label.clone(),
             ));
         }
+        // The batch's items carry the project id; the window is deleted with
+        // them when the project goes.
+        let project_id = turns
+            .first()
+            .map(|(item, _, _)| item.project_id.clone())
+            .ok_or_else(|| "Nothing to ask: no question is selected".to_string())?;
         let labels: Vec<String> = batch
             .iter()
             .map(|(_, (label, _, _))| label.clone())
@@ -538,8 +543,15 @@ impl App {
                 let reason = err.to_string();
                 let one_line = reason.lines().next().unwrap_or("").trim();
                 let body = format!("Could not reach the developer's session: {one_line}");
+                // Nobody was asked: the items return to the state they had
+                // before the send, so they keep waiting on the reviewer.
+                let restore: Vec<(String, String)> = turns
+                    .iter()
+                    .map(|(item, _, _)| (item.id.clone(), item.state.clone()))
+                    .collect();
                 if let Some(db) = self.db.as_ref()
-                    && let Err(err) = db.abort_design_review_window(&window, Utc::now(), &body)
+                    && let Err(err) =
+                        db.abort_design_review_window(&window, Utc::now(), &body, &restore)
                 {
                     self.log_error(
                         "design-review",
@@ -601,10 +613,11 @@ impl WindowClose {
 }
 
 impl App {
-    /// Open a window for a refinement brief pasted into the developer's
-    /// session (`live`, or the chosen feature), superseding what was open on
-    /// it. A dedicated destination is not measured. A failure to store the
-    /// window logs a warning and never blocks the dispatch.
+    /// Store a window for a refinement brief about to be pasted into the
+    /// developer's session (`live`, or the chosen feature). It supersedes
+    /// nothing yet: [`Self::settle_refinement_window`] does that once the
+    /// paste is known. A dedicated destination is not measured. A failure to
+    /// store the window logs a warning and never blocks the dispatch.
     pub(super) fn open_refinement_window(
         &mut self,
         reviewed_feature_id: &str,
@@ -612,7 +625,7 @@ impl App {
         labels: Vec<String>,
         target: FixTarget,
         target_feature_id: Option<&str>,
-    ) {
+    ) -> Option<DesignReviewWindow> {
         let target_indices = match target {
             FixTarget::ExistingLive => self.feature_indices_by_id(reviewed_feature_id),
             FixTarget::ExistingFeature => {
@@ -627,11 +640,9 @@ impl App {
                 "refinement brief not measured: its destination is not the developer's live session"
                     .to_string(),
             );
-            return;
+            return None;
         };
-        let Some(project_id) = self.project_id_of(reviewed_feature_id) else {
-            return;
-        };
+        let project_id = self.project_id_of(reviewed_feature_id)?;
         let window = DesignReviewWindow {
             id: uuid::Uuid::new_v4().to_string(),
             feature_id: reviewed_feature_id.to_string(),
@@ -649,15 +660,38 @@ impl App {
             closed_at: None,
             close_reason: None,
         };
+        let db = self.db.as_ref()?;
+        match db.insert_design_review_window(&window) {
+            Ok(()) => Some(window),
+            Err(err) => {
+                self.log_warn(
+                    "design-review",
+                    format!("cannot store the refinement window: {err:#}"),
+                );
+                None
+            }
+        }
+    }
+
+    /// After the dispatch: a brief that reached the session supersedes what
+    /// was open on it; one that did not closes its window `not-sent`, so it
+    /// neither measures unrelated spend nor ends another window.
+    pub(super) fn settle_refinement_window(&mut self, window: DesignReviewWindow, reached: bool) {
+        if reached {
+            self.close_superseded_windows(&window.feature_id);
+            return;
+        }
         let Some(db) = self.db.as_ref() else {
             return;
         };
-        match db.insert_design_review_window(&window) {
-            Ok(()) => self.close_superseded_windows(reviewed_feature_id),
-            Err(err) => self.log_warn(
+        let body = "The refinement brief did not reach the developer's session";
+        if let Err(err) = db.abort_design_review_window(&window, Utc::now(), body, &[]) {
+            self.log_warn(
                 "design-review",
-                format!("cannot store the refinement window: {err:#}"),
-            ),
+                format!("cannot close the unsent refinement window: {err:#}"),
+            );
+        } else {
+            self.log_info("design-review", format!("{body}; not measured"));
         }
     }
 
@@ -707,7 +741,21 @@ impl App {
         let Some(db) = self.db.as_ref() else {
             return;
         };
-        let open = match db.open_design_review_windows(&feature_id) {
+        // The feature's own windows, plus every open window on the sessions
+        // they use: another feature's refinement brief can land on this
+        // feature's session (`feature:<id>`), and a window supersedes every
+        // open one on its AMF session whoever opened it.
+        let open = db.open_design_review_windows(&feature_id).and_then(|own| {
+            let mut sessions: Vec<&str> = own.iter().map(|w| w.amf_session_id.as_str()).collect();
+            sessions.sort_unstable();
+            sessions.dedup();
+            let mut on_sessions = Vec::new();
+            for session in sessions {
+                on_sessions.extend(db.open_design_review_windows_for_session(session)?);
+            }
+            Ok((own, on_sessions))
+        });
+        let (own, on_sessions) = match open {
             Ok(open) => open,
             Err(err) => {
                 self.log_warn(
@@ -717,8 +765,14 @@ impl App {
                 return;
             }
         };
+        let mut candidates = own;
+        for window in &on_sessions {
+            if !candidates.iter().any(|w| w.id == window.id) {
+                candidates.push(window.clone());
+            }
+        }
         let mut due = Vec::new();
-        for window in &open {
+        for window in &candidates {
             if self
                 .design_review_packet
                 .developer
@@ -728,7 +782,7 @@ impl App {
                 continue;
             }
             // A newer window on the same session ends this one where it began.
-            let next = open
+            let next = candidates
                 .iter()
                 .filter(|other| {
                     other.amf_session_id == window.amf_session_id
@@ -737,8 +791,13 @@ impl App {
                 .map(|other| other.started_at)
                 .min();
             let expires = window.started_at + Duration::hours(WINDOW_TTL_HOURS);
+            // Another feature's window is only superseded here; its replies
+            // and expiry are checked with that feature.
+            let mine = window.feature_id == feature_id;
             let verdict = if let Some(next) = next {
                 Some((WindowClose::Superseded, next))
+            } else if !mine {
+                None
             } else if replies && window_replied(db, window) {
                 Some((WindowClose::Replied, now))
             } else if expiry && now >= expires {

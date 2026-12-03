@@ -644,6 +644,10 @@ fn draw_help(frame: &mut Frame, theme: &Theme) {
         entry("Enter", "Open a group's calls"),
         entry("y", "Copy the table as Markdown"),
         entry("r", "Reload the ledger"),
+        entry(
+            "",
+            "Capture rows are estimated from the transcript's call count; refreshed on open and r",
+        ),
         Line::raw(""),
         Line::from(Span::styled(
             "~ estimated   * price assumed   - unavailable",

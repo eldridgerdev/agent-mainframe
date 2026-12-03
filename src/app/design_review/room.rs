@@ -498,6 +498,7 @@ impl App {
             }
         };
         self.request_design_review_packet(pi, fi, round.round);
+        self.refresh_design_review_capture(pi, fi, u32::try_from(round.round).unwrap_or(0));
 
         self.fail_orphaned_presenter_turns(&feature_id);
 

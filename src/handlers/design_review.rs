@@ -1,6 +1,7 @@
 //! Key handling for the Design Review room. Layers swallow keys in the order
-//! help, text prompt, escalation confirm (presenter, then developer), then the active tab, so a stray `q`
-//! cannot close the room while a note is half typed.
+//! help, text prompt, escalation confirm (presenter, then developer), then
+//! the active tab, so a stray `q` cannot close the room while a note is half
+//! typed.
 
 use anyhow::Result;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};

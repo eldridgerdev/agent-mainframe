@@ -407,7 +407,9 @@ fn reopening_rewrites_titles_stored_in_the_old_short_form() {
     let dir = TempDir::new().unwrap();
     let (db_file, mut app) = setup(&dir);
     open(&mut app);
+    select(&mut app, "Decision 1: decision 1");
     press(&mut app, KeyCode::Char('a'));
+    assert_eq!(state_of(&app, "Decision 1: decision 1"), "accepted");
     press(&mut app, KeyCode::Esc);
     // A room saved before the rename: `d4 <title>` and `d4? <ask>` titles.
     let conn = rusqlite::Connection::open(db_file.path()).unwrap();
@@ -446,8 +448,10 @@ fn reopening_rewrites_titles_stored_in_the_old_short_form() {
             .iter()
             .any(|t| t.starts_with("d1") || t.starts_with("d2"))
     );
-    // Rewriting the title keeps the item's state.
-    assert_eq!(state_of(&app, "Brief"), "accepted");
+    // Rewriting the title keeps the item's state: a merge that dropped the
+    // old item and made a new one would leave it `pending`.
+    assert_eq!(state_of(&app, "Decision 1: decision 1"), "accepted");
+    assert_eq!(state_of(&app, "Decision 2: decision 2"), "pending");
 }
 
 // ── Diff viewer round trip ────────────────────────────────

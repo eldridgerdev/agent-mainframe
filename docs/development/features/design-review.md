@@ -413,8 +413,9 @@ or `q` returns to the session view. The room creates no session row.
   including the content pane headings and the L0 answer.
 - **Brief shape** is plan section 5: a counts line, one line per item
   (`C1 [Decision 4: <title>] <request>`, `C2 [unexplained: <summary>] ...`,
-  `Q1 [Decision 7] <question>`; the request is the item's newest reviewer turn, on one
-  line), then the reply instructions and the `--supersedes 4` line. Under
+  `Q1 [Decision 7] <question>`; the request is the item's newest reviewer
+  turn, on one line), then the reply instructions and the supersedes line
+  (`--supersedes 4 (the number of the decision it replaces)`). Under
   2_000 estimated tokens (`estimate_tokens_from_bytes`, so 7_996 bytes is
   inline and 8_000 is not) the text is pasted; otherwise it is written to
   `<workdir>/.amf/design-review/round-N.md` (beside the outbox, so the same

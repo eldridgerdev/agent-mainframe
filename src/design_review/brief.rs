@@ -223,7 +223,7 @@ pub fn build_brief(round: i64, inputs: &[BriefInput], reserved: &[String]) -> Br
             "  amf review reply {first} --answer \"<answer>\"\n"
         ));
     }
-    text.push_str("If a change replaces a recorded decision, add one with --supersedes <number of the decision it replaces>.\n");
+    text.push_str("If a change replaces a recorded decision, add one with --supersedes 4 (the number of the decision it replaces).\n");
 
     let labels = labelled
         .iter()
@@ -316,7 +316,7 @@ mod tests {
              \x20 amf review reply C1 --done \"<what changed>\"\n\
              \x20 amf review reply C2 --pushback \"<why not>\"\n\
              \x20 amf review reply Q1 --answer \"<answer>\"\n\
-             If a change replaces a recorded decision, add one with --supersedes <number of the decision it replaces>.\n"
+             If a change replaces a recorded decision, add one with --supersedes 4 (the number of the decision it replaces).\n"
         );
         assert_eq!(
             brief.labels,

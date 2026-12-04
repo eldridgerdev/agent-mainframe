@@ -150,8 +150,19 @@ pub fn round_delta(items: &[DeltaItem], replied_items: &[&str]) -> RoundDelta {
 
 /// Whether the delta agenda hides an item: round two or later, it arrived
 /// accepted, and the reviewer has not asked to see those.
-pub fn hidden_in_delta(round: i64, carried_as: Option<&str>, show_accepted: bool) -> bool {
-    round >= 2 && !show_accepted && CarriedAs::parse(carried_as) == Some(CarriedAs::Accepted)
+pub fn hidden_in_delta(
+    round: i64,
+    carried_as: Option<&str>,
+    state: ItemState,
+    show_accepted: bool,
+) -> bool {
+    round >= 2 && !show_accepted && arrived_accepted(carried_as, state)
+}
+
+/// Carried in accepted and still accepted: an item the reviewer has since
+/// reopened in this round (a change, a question) stays visible.
+pub fn arrived_accepted(carried_as: Option<&str>, state: ItemState) -> bool {
+    CarriedAs::parse(carried_as) == Some(CarriedAs::Accepted) && state == ItemState::Accepted
 }
 
 #[cfg(test)]
@@ -277,10 +288,14 @@ mod tests {
 
     #[test]
     fn only_items_that_arrived_accepted_hide_and_only_after_round_one() {
-        assert!(hidden_in_delta(2, Some("accepted"), false));
-        assert!(!hidden_in_delta(2, Some("accepted"), true));
-        assert!(!hidden_in_delta(2, Some("reopened"), false));
-        assert!(!hidden_in_delta(2, None, false));
-        assert!(!hidden_in_delta(1, Some("accepted"), false));
+        let accepted = ItemState::Accepted;
+        assert!(hidden_in_delta(2, Some("accepted"), accepted, false));
+        assert!(!hidden_in_delta(2, Some("accepted"), accepted, true));
+        assert!(!hidden_in_delta(2, Some("reopened"), accepted, false));
+        assert!(!hidden_in_delta(2, None, accepted, false));
+        assert!(!hidden_in_delta(1, Some("accepted"), accepted, false));
+        // Reopened by the reviewer in this round: shown even when collapsed.
+        let changed = ItemState::ChangeRequested;
+        assert!(!hidden_in_delta(2, Some("accepted"), changed, false));
     }
 }

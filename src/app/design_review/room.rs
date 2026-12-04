@@ -20,7 +20,7 @@ use crate::design_review::agenda::{
     merge_agenda,
 };
 use crate::design_review::brief::Brief;
-use crate::design_review::rounds::{self, CarriedAs, DeltaItem, RoundDelta};
+use crate::design_review::rounds::{self, DeltaItem, RoundDelta};
 use crate::design_review::usage::{self, Grouping, UsageRow};
 use crate::design_review::{DESIGN_REVIEW_CLAUDE_ONLY, design_review_unavailable_reason};
 
@@ -202,6 +202,7 @@ impl DesignReviewRoom {
         rounds::hidden_in_delta(
             self.round,
             item.carried_as.as_deref(),
+            ItemState::parse(&item.state),
             self.show_earlier_accepted,
         )
     }
@@ -214,7 +215,9 @@ impl DesignReviewRoom {
         }
         self.items
             .iter()
-            .filter(|i| CarriedAs::parse(i.carried_as.as_deref()) == Some(CarriedAs::Accepted))
+            .filter(|i| {
+                rounds::arrived_accepted(i.carried_as.as_deref(), ItemState::parse(&i.state))
+            })
             .count()
     }
 

@@ -207,12 +207,17 @@ impl App {
         match outcome {
             Ok(state) => {
                 let mut warning = None;
+                let mut moved = false;
                 if let AppMode::DesignReview(room) = &mut self.mode {
                     if let Some(item) = room.items.get_mut(room.selected) {
                         item.state = state.as_str().to_string();
                     }
-                    match self.db.as_ref().map(|db| db.design_review_turns(&item.id)) {
-                        Some(Ok(turns)) => room.turns = turns,
+                    // The new state may hide the row behind the delta
+                    // agenda's summary; never leave the selection on it.
+                    room.ensure_selected_visible();
+                    moved = room.selected_item().is_none_or(|i| i.id != item.id);
+                    match self.db.as_ref().map(|db| db.design_review_thread(&item.id)) {
+                        Some(Ok(chain)) => room.set_thread(chain),
                         Some(Err(err)) => warning = Some(format!("cannot read thread: {err}")),
                         None => {}
                     }
@@ -220,6 +225,9 @@ impl App {
                 }
                 if let Some(warning) = warning {
                     self.log_warn("design-review", warning);
+                }
+                if moved {
+                    self.design_review_load_selected();
                 }
                 true
             }

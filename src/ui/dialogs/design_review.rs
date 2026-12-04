@@ -195,6 +195,12 @@ fn draw_header(frame: &mut Frame, area: Rect, room: &DesignReviewRoom, theme: &T
         ),
         Span::styled(format!("  ·  Round {}", room.round), text_style(theme)),
         Span::styled(
+            room.delta
+                .map(|delta| format!("  {}", delta.header(room.round)))
+                .unwrap_or_default(),
+            muted(theme),
+        ),
+        Span::styled(
             verdict_label(room.verdict.as_deref())
                 .map(|label| format!("  ·  {label}"))
                 .unwrap_or_default(),
@@ -276,20 +282,52 @@ fn draw_agenda(frame: &mut Frame, area: Rect, room: &mut DesignReviewRoom, theme
     if visible == 0 {
         return;
     }
-    if room.selected < room.list_scroll {
-        room.list_scroll = room.selected;
-    } else if room.selected >= room.list_scroll + visible {
-        room.list_scroll = room.selected + 1 - visible;
+    // Round two and later fold the items that arrived accepted behind one
+    // summary row (`None`); round 1 lists every item, as before.
+    let earlier = room.earlier_accepted_count();
+    let mut rows: Vec<Option<usize>> = Vec::with_capacity(room.items.len() + 1);
+    if earlier > 0 {
+        rows.push(None);
+    }
+    rows.extend(
+        room.items
+            .iter()
+            .enumerate()
+            .filter(|(_, item)| !room.is_hidden(item))
+            .map(|(index, _)| Some(index)),
+    );
+    let selected_row = rows
+        .iter()
+        .position(|row| *row == Some(room.selected))
+        .unwrap_or(0);
+    if selected_row < room.list_scroll {
+        room.list_scroll = selected_row;
+    } else if selected_row >= room.list_scroll + visible {
+        room.list_scroll = selected_row + 1 - visible;
     }
     let width = inner.width as usize;
-    let lines: Vec<Line> = room
-        .items
+    let lines: Vec<Line> = rows
         .iter()
-        .enumerate()
         .skip(room.list_scroll)
         .take(visible)
-        .map(|(index, item)| {
+        .map(|row| {
+            let Some(index) = *row else {
+                let (glyph, hint) = if room.show_earlier_accepted {
+                    ("▾", "z to hide")
+                } else {
+                    ("▸", "z to show")
+                };
+                return Line::from(Span::styled(
+                    truncate(
+                        &format!("{glyph} {earlier} accepted in earlier rounds ({hint})"),
+                        width,
+                    ),
+                    muted(theme),
+                ));
+            };
+            let item = &room.items[index];
             let state = ItemState::parse(&item.state);
+            let marker = delta_marker(room.round, item);
             let stale = item.stale.tag();
             let badge = room
                 .section_state(item)
@@ -303,7 +341,10 @@ fn draw_agenda(frame: &mut Frame, area: Rect, room: &mut DesignReviewRoom, theme
             let body = truncate(
                 &item.title,
                 width.saturating_sub(
-                    3 + stale.chars().count() + badge.chars().count() + dev.chars().count(),
+                    3 + stale.chars().count()
+                        + badge.chars().count()
+                        + dev.chars().count()
+                        + marker.chars().count(),
                 ),
             );
             let mut line = Line::from(vec![
@@ -312,6 +353,7 @@ fn draw_agenda(frame: &mut Frame, area: Rect, room: &mut DesignReviewRoom, theme
                     Style::default().fg(state_color(state, theme)),
                 ),
                 Span::styled(body, text_style(theme)),
+                Span::styled(marker, Style::default().fg(theme.info.to_color())),
                 Span::styled(badge, muted(theme)),
                 Span::styled(dev, Style::default().fg(theme.info.to_color())),
                 Span::styled(stale, Style::default().fg(theme.warning.to_color())),
@@ -327,6 +369,24 @@ fn draw_agenda(frame: &mut Frame, area: Rect, room: &mut DesignReviewRoom, theme
         })
         .collect();
     frame.render_widget(Paragraph::new(lines), inner);
+}
+
+/// The delta agenda's marker on a row: `new` for an item first derived in a
+/// later round, `reopened` for an accepted one that is pending again. Empty
+/// in round 1.
+fn delta_marker(round: i64, item: &crate::db::design_review::DesignReviewItem) -> &'static str {
+    use crate::design_review::rounds::CarriedAs;
+    if round < 2 {
+        return "";
+    }
+    if item.carried_from.is_none() {
+        return " · new";
+    }
+    let pending = ItemState::parse(&item.state) == ItemState::Pending;
+    if pending && CarriedAs::parse(item.carried_as.as_deref()) == Some(CarriedAs::Reopened) {
+        return " · reopened";
+    }
+    ""
 }
 
 fn draw_content(frame: &mut Frame, area: Rect, room: &mut DesignReviewRoom, theme: &Theme) {
@@ -378,7 +438,21 @@ fn draw_content(frame: &mut Frame, area: Rect, room: &mut DesignReviewRoom, them
 /// Lines of a thread, oldest first: a speaker line, the body, a blank line.
 fn thread_lines<'a>(room: &DesignReviewRoom, theme: &Theme) -> Vec<Line<'a>> {
     let mut lines = Vec::new();
+    let mut round_of_last = None;
     for turn in &room.turns {
+        let round = room.turn_rounds.get(&turn.item_id).copied();
+        if let (Some(last), Some(now)) = (round_of_last, round)
+            && last != now
+        {
+            lines.push(Line::from(Span::styled(
+                format!("── round {now} ──"),
+                muted(theme),
+            )));
+            lines.push(Line::raw(""));
+        }
+        if round.is_some() {
+            round_of_last = round;
+        }
         let (speaker, color) = match turn.role.as_str() {
             "reviewer" => ("You".to_string(), theme.primary.to_color()),
             "developer" => ("Developer".to_string(), theme.success.to_color()),
@@ -524,13 +598,12 @@ fn draw_footer(frame: &mut Frame, area: Rect, room: &DesignReviewRoom, theme: &T
     } else if room.finish.is_some() {
         vec![("j/k", "choose"), ("Enter", "next"), ("Esc", "back")]
     } else if room.read_only() && room.tab == RoomTab::Agenda {
-        vec![
-            ("j/k", "move"),
-            ("o", "open files"),
-            ("Tab", "usage"),
-            ("?", "help"),
-            ("Esc", "close"),
-        ]
+        let mut hints = vec![("j/k", "move"), ("o", "open files")];
+        if room.earlier_accepted_count() > 0 {
+            hints.push(("z", "earlier accepted"));
+        }
+        hints.extend([("Tab", "usage"), ("?", "help"), ("Esc", "close")]);
+        hints
     } else if room.tab == RoomTab::Usage {
         if room.usage.drill.is_some() {
             vec![
@@ -550,7 +623,7 @@ fn draw_footer(frame: &mut Frame, area: Rect, room: &DesignReviewRoom, theme: &T
             ]
         }
     } else {
-        vec![
+        let mut hints = vec![
             ("j/k", "move"),
             ("a", "accept"),
             ("n", "note"),
@@ -561,10 +634,12 @@ fn draw_footer(frame: &mut Frame, area: Rect, room: &DesignReviewRoom, theme: &T
             ("3", "mark for developer"),
             ("D", &ask_label),
             ("o", "open files"),
-            ("Tab", "usage"),
-            ("?", "help"),
-            ("Esc", "close"),
-        ]
+        ];
+        if room.earlier_accepted_count() > 0 {
+            hints.push(("z", "earlier accepted"));
+        }
+        hints.extend([("Tab", "usage"), ("?", "help"), ("Esc", "close")]);
+        hints
     };
     let mut spans = Vec::new();
     for (key, label) in hints {
@@ -634,6 +709,10 @@ fn draw_help(frame: &mut Frame, theme: &Theme) {
         entry(
             "",
             "Shows the estimated cost from its transcript first; y or Enter sends",
+        ),
+        entry(
+            "z",
+            "Round two and later: show or hide items accepted in earlier rounds",
         ),
         entry("o / Enter", "Open the item's files in the diff viewer"),
         entry("Tab / u", "Open the Usage tab"),
@@ -839,6 +918,8 @@ mod tests {
                 reply: None,
                 created_at: "t".into(),
                 updated_at: "t".into(),
+                carried_from: None,
+                carried_as: None,
             }
         };
         let view = crate::app::ViewState::new(
@@ -882,6 +963,9 @@ mod tests {
             list_scroll: 0,
             decisions: vec![],
             turns: vec![],
+            turn_rounds: Default::default(),
+            show_earlier_accepted: false,
+            delta: None,
             content: "# d1 Outbox file\n\n## Why\n\nappend only\n".into(),
             content_scroll: 0,
             content_width: 0,
@@ -1040,5 +1124,94 @@ mod tests {
         assert!(screen.contains("y/Enter run"), "{screen}");
         room.confirm = None;
         assert!(render(&mut room, 160, 36).contains("ask presenter"));
+    }
+
+    fn round_two_room() -> DesignReviewRoom {
+        let mut room = blank_room();
+        room.round = 2;
+        room.items[0].carried_from = Some("old-0".into());
+        room.items[0].carried_as = Some("accepted".into());
+        room.items[1].carried_from = Some("old-1".into());
+        room.items[1].carried_as = Some("reopened".into());
+        room.items[2].stale = Staleness::Current;
+        room.items[2].carried_from = None;
+        room.delta = Some(crate::design_review::rounds::RoundDelta {
+            new: 1,
+            reopened: 1,
+            replied: 2,
+        });
+        room.selected = 1;
+        room
+    }
+
+    #[test]
+    fn round_two_folds_earlier_accepted_items_behind_a_summary_row() {
+        let mut room = round_two_room();
+        let screen = render(&mut room, 200, 36);
+        for want in [
+            "Round 2",
+            "(since round 1: 1 new, 1 reopened, 2 replied)",
+            "▸ 1 accepted in earlier rounds (z to show)",
+            "○ d1 Outbox file · reopened",
+            "○ Cargo.toml · new",
+            "z earlier accepted",
+        ] {
+            assert!(screen.contains(want), "missing {want:?}:\n{screen}");
+        }
+        assert!(!screen.contains("✓ Brief"), "{screen}");
+
+        room.show_earlier_accepted = true;
+        let screen = render(&mut room, 200, 36);
+        assert!(
+            screen.contains("▾ 1 accepted in earlier rounds (z to hide)"),
+            "{screen}"
+        );
+        assert!(screen.contains("✓ Brief"), "{screen}");
+    }
+
+    #[test]
+    fn round_one_draws_no_delta_chrome() {
+        let mut room = blank_room();
+        let screen = render(&mut room, 120, 36);
+        for absent in [
+            "since round",
+            "earlier rounds",
+            " · new",
+            "reopened",
+            "z earlier",
+        ] {
+            assert!(!screen.contains(absent), "unexpected {absent:?}:\n{screen}");
+        }
+    }
+
+    #[test]
+    fn the_thread_marks_where_the_round_changes() {
+        let mut room = round_two_room();
+        let turn = |id: &str, item: &str, body: &str| crate::db::design_review::DesignReviewTurn {
+            id: id.into(),
+            item_id: item.into(),
+            round_id: None,
+            feature_id: "f".into(),
+            project_id: "p".into(),
+            seq: 1,
+            role: "reviewer".into(),
+            level: None,
+            body: body.into(),
+            status: "done".into(),
+            usage_id: None,
+            created_at: "t".into(),
+        };
+        room.turns = vec![
+            turn("a", "old-1", "first round words"),
+            turn("b", "i1", "second round words"),
+        ];
+        room.turn_rounds = [("old-1".to_string(), 1), ("i1".to_string(), 2)].into();
+        let screen = render(&mut room, 120, 40);
+        assert!(screen.contains("── round 2 ──"), "{screen}");
+        assert!(!screen.contains("── round 1 ──"), "{screen}");
+        let first = screen.find("first round words").unwrap();
+        let sep = screen.find("── round 2 ──").unwrap();
+        let second = screen.find("second round words").unwrap();
+        assert!(first < sep && sep < second, "{screen}");
     }
 }

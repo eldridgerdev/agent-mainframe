@@ -141,12 +141,18 @@ fn presenter_call(job: &PresenterJob) -> StaffCall<'_> {
     }
 }
 
-/// The reviewer's latest question in a thread: the last reviewer turn that a
-/// ladder answer (a turn with a level) follows. Notes and change requests
-/// have no answer after them, so they are never picked.
-pub fn latest_question(turns: &[DesignReviewTurn]) -> Option<&str> {
+/// The reviewer's latest question on `item_id`: the last reviewer turn of
+/// that item that a ladder answer (a turn with a level) of the same item
+/// follows. Notes and change requests have no answer after them, so they are
+/// never picked. A carried item's thread also holds its ancestors' turns;
+/// those were asked against an earlier diff and never count.
+pub fn latest_question<'a>(turns: &'a [DesignReviewTurn], item_id: &str) -> Option<&'a str> {
     turns.windows(2).rev().find_map(|pair| {
-        (pair[0].role == ROLE_REVIEWER && pair[1].level.is_some()).then_some(pair[0].body.as_str())
+        (pair[0].item_id == item_id
+            && pair[1].item_id == item_id
+            && pair[0].role == ROLE_REVIEWER
+            && pair[1].level.is_some())
+        .then_some(pair[0].body.as_str())
     })
 }
 
@@ -240,7 +246,7 @@ impl App {
         {
             return Err("The presenter is still answering this item".to_string());
         }
-        let question = latest_question(&room.turns)
+        let question = latest_question(&room.turns, &item.id)
             .ok_or_else(|| "Ask a question first (s), then escalate it".to_string())?;
         let (repo, agent) = self
             .store
@@ -554,9 +560,9 @@ impl App {
         if room.selected_item().map(|i| i.id.as_str()) != Some(item_id) {
             return;
         }
-        match db.design_review_turns(item_id) {
-            Ok(turns) => {
-                room.turns = turns;
+        match db.design_review_thread(item_id) {
+            Ok(chain) => {
+                room.set_thread(chain);
                 if follow {
                     room.thread_scroll = 0;
                 }
@@ -611,9 +617,27 @@ mod tests {
             turn("presenter", Some("L1"), "answer"),
             turn("reviewer", None, "a note, unanswered"),
         ];
-        assert_eq!(latest_question(&turns), Some("second?"));
-        assert_eq!(latest_question(&turns[..1]), None);
-        assert_eq!(latest_question(&[]), None);
+        assert_eq!(latest_question(&turns, "i"), Some("second?"));
+        assert_eq!(latest_question(&turns[..1], "i"), None);
+        assert_eq!(latest_question(&[], "i"), None);
+    }
+
+    #[test]
+    fn an_ancestors_question_is_not_the_carried_items() {
+        let on = |item: &str, mut t: DesignReviewTurn| {
+            t.item_id = item.into();
+            t
+        };
+        // Round 1's question and answer, then round 2's item's first turn is
+        // a ladder answer: neither pairs with the carried item.
+        let turns = vec![
+            on("old", turn("reviewer", None, "round one?")),
+            on("old", turn("record", Some("L0"), "record")),
+            on("old", turn("reviewer", None, "a note")),
+            on("new", turn("presenter", Some("L1"), "answer")),
+        ];
+        assert_eq!(latest_question(&turns, "new"), None);
+        assert_eq!(latest_question(&turns, "old"), Some("round one?"));
     }
 
     #[test]

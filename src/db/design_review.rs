@@ -1,4 +1,4 @@
-//! SQLite persistence for Design Review (`MIGRATION_049` to `MIGRATION_051`,
+//! SQLite persistence for Design Review (`MIGRATION_049` to `MIGRATION_052`,
 //! `docs/development/features/design-review.md`).
 //!
 //! Like Learning Mode, these tables sit outside the store's full-replace save
@@ -314,6 +314,12 @@ pub struct DesignReviewItem {
     pub reply: Option<String>,
     pub created_at: String,
     pub updated_at: String,
+    /// The item's id in the previous round; `None` for an item first derived
+    /// in its own round.
+    pub carried_from: Option<String>,
+    /// How a carried item arrived (`accepted` or `reopened`); see
+    /// [`crate::design_review::rounds::CarriedAs`].
+    pub carried_as: Option<String>,
 }
 
 /// A round's items in agenda order.
@@ -330,7 +336,8 @@ pub fn list_items(conn: &Connection, round_id: &str) -> Result<Vec<DesignReviewI
 }
 
 const ITEM_COLUMNS: &str = "id, round_id, feature_id, project_id, position, kind, ref_key, label,
-                title, paths, state, stale, reply_kind, reply, created_at, updated_at";
+                title, paths, state, stale, reply_kind, reply, created_at, updated_at,
+                carried_from, carried_as";
 
 fn item_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<DesignReviewItem> {
     Ok(DesignReviewItem {
@@ -350,6 +357,8 @@ fn item_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<DesignReviewItem> 
         reply: row.get(13)?,
         created_at: row.get(14)?,
         updated_at: row.get(15)?,
+        carried_from: row.get(16)?,
+        carried_as: row.get(17)?,
     })
 }
 
@@ -357,8 +366,10 @@ pub fn insert_item(conn: &Connection, item: &DesignReviewItem) -> Result<()> {
     conn.execute(
         "INSERT INTO design_review_items
             (id, round_id, feature_id, project_id, position, kind, ref_key, label,
-             title, paths, state, stale, reply_kind, reply, created_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
+             title, paths, state, stale, reply_kind, reply, created_at, updated_at,
+             carried_from, carried_as)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16,
+                 ?17, ?18)",
         params![
             item.id,
             item.round_id,
@@ -376,6 +387,8 @@ pub fn insert_item(conn: &Connection, item: &DesignReviewItem) -> Result<()> {
             item.reply,
             item.created_at,
             item.updated_at,
+            item.carried_from,
+            item.carried_as,
         ],
     )?;
     Ok(())
@@ -508,12 +521,104 @@ pub fn finish_round(
     Ok(())
 }
 
+/// Record what the reviewer saw when the round finished: the head commit and
+/// diff fingerprint of the room's snapshot. A `None` keeps the stored value,
+/// so a snapshot git could not read never erases the round's.
+pub fn set_round_snapshot(
+    conn: &Connection,
+    round_id: &str,
+    head_commit: Option<&str>,
+    diff_fingerprint: Option<&str>,
+) -> Result<()> {
+    conn.execute(
+        "UPDATE design_review_rounds
+         SET head_commit = COALESCE(?2, head_commit),
+             diff_fingerprint = COALESCE(?3, diff_fingerprint)
+         WHERE id = ?1",
+        params![round_id, head_commit, diff_fingerprint],
+    )?;
+    Ok(())
+}
+
 pub fn set_item_state(conn: &Connection, item_id: &str, state: &str, now: &str) -> Result<()> {
     conn.execute(
         "UPDATE design_review_items SET state = ?2, updated_at = ?3 WHERE id = ?1",
         params![item_id, state, now],
     )?;
     Ok(())
+}
+
+/// The finish time of a round (`None` while it is open).
+pub fn round_finished_at(conn: &Connection, round_id: &str) -> Result<Option<String>> {
+    Ok(conn
+        .query_row(
+            "SELECT finished_at FROM design_review_rounds WHERE id = ?1",
+            params![round_id],
+            |row| row.get::<_, Option<String>>(0),
+        )
+        .optional()?
+        .flatten())
+}
+
+/// The developer's reply turns (role `developer`, no ladder level) on a
+/// round's items, as `(item id, created_at)`.
+pub fn developer_reply_turns(conn: &Connection, round_id: &str) -> Result<Vec<(String, String)>> {
+    let mut stmt = conn.prepare(
+        "SELECT t.item_id, t.created_at FROM design_review_turns t
+         JOIN design_review_items i ON i.id = t.item_id
+         WHERE i.round_id = ?1 AND t.role = 'developer' AND t.level IS NULL",
+    )?;
+    let rows = stmt
+        .query_map(params![round_id], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(rows)
+}
+
+/// The most carry hops a thread follows; a chain this long is a bug or
+/// corruption, not a review.
+pub const MAX_CARRY_HOPS: usize = 50;
+
+/// An item's thread with those of the items it was carried from.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ThreadChain {
+    /// Oldest ancestor's turns first, the item's own last.
+    pub turns: Vec<DesignReviewTurn>,
+    /// The round number of every item in the chain, by item id.
+    pub rounds: std::collections::HashMap<String, i64>,
+}
+
+/// The item's thread, following `carried_from` through earlier rounds
+/// (at most [`MAX_CARRY_HOPS`], and never an item twice).
+pub fn thread_chain(conn: &Connection, item_id: &str) -> Result<ThreadChain> {
+    let mut chain = Vec::new();
+    let mut rounds = std::collections::HashMap::new();
+    let mut next = Some(item_id.to_string());
+    while let Some(id) = next.take() {
+        if chain.len() > MAX_CARRY_HOPS || rounds.contains_key(&id) {
+            break;
+        }
+        let row = conn
+            .query_row(
+                "SELECT i.carried_from, COALESCE(r.round, 0)
+                 FROM design_review_items i
+                 LEFT JOIN design_review_rounds r ON r.id = i.round_id
+                 WHERE i.id = ?1",
+                params![id],
+                |row| Ok((row.get::<_, Option<String>>(0)?, row.get::<_, i64>(1)?)),
+            )
+            .optional()?;
+        let Some((parent, round)) = row else {
+            break;
+        };
+        rounds.insert(id.clone(), round);
+        chain.push(id);
+        next = parent;
+    }
+    let mut turns = Vec::new();
+    for id in chain.iter().rev() {
+        turns.extend(list_turns(conn, id)?);
+    }
+    Ok(ThreadChain { turns, rounds })
 }
 
 /// One `design_review_turns` row.
@@ -1310,6 +1415,8 @@ mod tests {
             reply: None,
             created_at: "t".into(),
             updated_at: "t".into(),
+            carried_from: None,
+            carried_as: None,
         };
         db.insert_design_review_item(&item).unwrap();
         let result = db.design_review_transaction(|db| {

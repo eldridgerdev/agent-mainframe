@@ -220,11 +220,14 @@ impl App {
                         room.workdir.clone(),
                         room.from_view.clone(),
                         room.feature_id.clone(),
+                        room.snapshot.head_commit.clone(),
+                        room.snapshot.fingerprint.clone(),
                     )
                 }),
             _ => None,
         };
-        let Some((brief, round_id, workdir, from_view, feature_id)) = prepared else {
+        let Some((brief, round_id, workdir, from_view, feature_id, head, fingerprint)) = prepared
+        else {
             return;
         };
 
@@ -260,6 +263,14 @@ impl App {
             for (item_id, label) in &brief.labels {
                 db.set_design_review_item_label(item_id, label)?;
             }
+            // The next open compares against what the reviewer saw, not
+            // what the round was created with: the developer may have kept
+            // working while it was under review.
+            db.set_design_review_round_snapshot(
+                &round_id,
+                head.as_deref(),
+                fingerprint.as_deref(),
+            )?;
             db.finish_design_review_round(
                 &round_id,
                 VERDICT_CHANGES_REQUESTED,

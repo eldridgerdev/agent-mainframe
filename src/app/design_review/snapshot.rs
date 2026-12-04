@@ -19,6 +19,10 @@ pub(crate) struct RoomSnapshot {
     pub files: Option<Vec<DiffFile>>,
     /// Directories that exist at the base commit, for the new-module detector.
     pub base_dirs: Vec<String>,
+    /// Files whose working-tree content differs from the previous round's
+    /// head commit, for reopening accepted items. `None` when unknown: there
+    /// was no previous head, git could not resolve it, or git failed.
+    pub changed_since: Option<Vec<String>>,
 }
 
 impl RoomSnapshot {
@@ -59,15 +63,55 @@ fn git(workdir: &Path, args: &[&str]) -> Option<String> {
         .then(|| String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
-/// Read the snapshot from `workdir`. Never fails: anything git cannot answer
-/// stays `None`.
-pub(crate) fn load_room_snapshot(workdir: &Path) -> RoomSnapshot {
+/// Files that differ between `commit` and the working tree (so uncommitted
+/// edits count), from `git diff --name-only -z --no-renames`, plus untracked
+/// files that are not ignored (`git ls-files --others --exclude-standard`),
+/// which `git diff` never lists. Without rename detection a rename lists
+/// both its old and its new path. `None` when either git call fails, for
+/// example because the commit is unreachable.
+fn files_changed_since(workdir: &Path, commit: &str) -> Option<Vec<String>> {
+    let tracked = git(
+        workdir,
+        &["diff", "--name-only", "-z", "--no-renames", commit, "--"],
+    )?;
+    let untracked = git(
+        workdir,
+        &[
+            "ls-files",
+            "--others",
+            "--exclude-standard",
+            "--full-name",
+            "-z",
+        ],
+    )?;
+    let mut paths = parse_name_list(&tracked);
+    paths.extend(parse_name_list(&untracked));
+    Some(paths)
+}
+
+/// Split `git ... -z` output (NUL-terminated paths).
+fn parse_name_list(output: &str) -> Vec<String> {
+    output
+        .split('\0')
+        .filter(|p| !p.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+/// Read the snapshot from `workdir`. `previous_head` is the last round's head
+/// commit, when a new round may start. Never fails: anything git cannot
+/// answer stays `None`.
+pub(crate) fn load_room_snapshot(workdir: &Path, previous_head: Option<&str>) -> RoomSnapshot {
+    let changed_since = previous_head
+        .filter(|head| !head.is_empty() && !head.starts_with('-'))
+        .and_then(|head| files_changed_since(workdir, head));
     let head_commit = git(workdir, &["rev-parse", "--verify", "--quiet", "HEAD"])
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty());
     let Ok(snapshot) = crate::diff::load_snapshot(workdir, None, false) else {
         return RoomSnapshot {
             head_commit,
+            changed_since,
             ..Default::default()
         };
     };
@@ -83,6 +127,7 @@ pub(crate) fn load_room_snapshot(workdir: &Path) -> RoomSnapshot {
         fingerprint: Some(diff_fingerprint(&snapshot.files)),
         files: Some(snapshot.files),
         base_dirs,
+        changed_since,
     }
 }
 
@@ -104,6 +149,15 @@ mod tests {
             patch: patch.into(),
             hunks: vec![],
         }
+    }
+
+    #[test]
+    fn name_lists_split_on_nul() {
+        assert_eq!(
+            parse_name_list("a.rs\0dir/b c.rs\0"),
+            vec!["a.rs".to_string(), "dir/b c.rs".to_string()]
+        );
+        assert!(parse_name_list("").is_empty());
     }
 
     #[test]

@@ -148,10 +148,16 @@ fn eligibility(room: &DesignReviewRoom, item_id: &str) -> Result<(), String> {
     if !is_selected {
         return Ok(());
     }
-    if latest_question(&room.turns).is_none() {
+    if latest_question(&room.turns, item_id).is_none() {
         return Err("Ask a question first (s), then send it to the developer".to_string());
     }
-    if room.turns.iter().any(is_pending_developer_turn) {
+    // Only the item's own turns count: a pending ask on an ancestor from an
+    // earlier round was never going to be answered for this item.
+    if room
+        .turns
+        .iter()
+        .any(|t| t.item_id == item_id && is_pending_developer_turn(t))
+    {
         return Err("The developer has not answered this item yet".to_string());
     }
     Ok(())
@@ -258,7 +264,7 @@ impl App {
             let turns = db
                 .design_review_turns(&item.id)
                 .map_err(|err| format!("Cannot read the thread of {}: {err}", item.title))?;
-            let Some(question) = latest_question(&turns) else {
+            let Some(question) = latest_question(&turns, &item.id) else {
                 return Err(format!("{}: ask a question first (s)", item.title));
             };
             if turns.iter().any(is_pending_developer_turn) {

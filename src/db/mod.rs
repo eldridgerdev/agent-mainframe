@@ -1023,6 +1023,31 @@ impl AmfDb {
         design_review::finish_round(&self.conn, round_id, verdict, brief, destination, now)
     }
 
+    pub fn set_design_review_round_snapshot(
+        &self,
+        round_id: &str,
+        head_commit: Option<&str>,
+        diff_fingerprint: Option<&str>,
+    ) -> Result<()> {
+        design_review::set_round_snapshot(&self.conn, round_id, head_commit, diff_fingerprint)
+    }
+
+    pub fn design_review_round_finished_at(&self, round_id: &str) -> Result<Option<String>> {
+        design_review::round_finished_at(&self.conn, round_id)
+    }
+
+    pub fn design_review_developer_reply_turns(
+        &self,
+        round_id: &str,
+    ) -> Result<Vec<(String, String)>> {
+        design_review::developer_reply_turns(&self.conn, round_id)
+    }
+
+    /// The item's thread with those of the items it was carried from.
+    pub fn design_review_thread(&self, item_id: &str) -> Result<design_review::ThreadChain> {
+        design_review::thread_chain(&self.conn, item_id)
+    }
+
     pub fn design_review_turns(
         &self,
         item_id: &str,

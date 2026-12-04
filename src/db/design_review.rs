@@ -250,6 +250,18 @@ pub fn latest_round(conn: &Connection, feature_id: &str) -> Result<Option<Design
         .optional()?)
 }
 
+/// The feature's rounds, oldest first.
+pub fn rounds_for_feature(conn: &Connection, feature_id: &str) -> Result<Vec<DesignReviewRound>> {
+    let mut stmt = conn.prepare(&format!(
+        "SELECT {ROUND_COLUMNS} FROM design_review_rounds WHERE feature_id = ?1
+         ORDER BY round ASC"
+    ))?;
+    let rounds = stmt
+        .query_map(params![feature_id], round_from_row)?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rounds)
+}
+
 /// One round by id, if it still exists.
 pub fn round_by_id(conn: &Connection, round_id: &str) -> Result<Option<DesignReviewRound>> {
     Ok(conn
@@ -1000,6 +1012,16 @@ pub fn list_usage_records(conn: &Connection, feature_id: &str) -> Result<Vec<Usa
     Ok(rows)
 }
 
+/// Delete the feature's estimated capture rows. The one place ledger rows are
+/// removed: capture estimates are recomputed, not appended.
+pub fn delete_estimated_capture_usage(conn: &Connection, feature_id: &str) -> Result<usize> {
+    Ok(conn.execute(
+        "DELETE FROM design_review_usage
+         WHERE feature_id = ?1 AND phase = 'capture' AND provenance = 'estimated'",
+        params![feature_id],
+    )?)
+}
+
 /// One ledger row by id.
 pub fn usage(conn: &Connection, id: i64) -> Result<Option<UsageRecord>> {
     Ok(conn
@@ -1104,6 +1126,18 @@ pub fn open_windows_for_feature(
     let mut stmt = conn.prepare(&format!(
         "SELECT {WINDOW_COLUMNS} FROM design_review_windows
          WHERE feature_id = ?1 AND closed_at IS NULL ORDER BY started_at ASC, rowid ASC"
+    ))?;
+    let rows = stmt
+        .query_map(params![feature_id], window_from_row)?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(rows)
+}
+
+/// Every window of the feature, open or closed, oldest first.
+pub fn windows_for_feature(conn: &Connection, feature_id: &str) -> Result<Vec<DesignReviewWindow>> {
+    let mut stmt = conn.prepare(&format!(
+        "SELECT {WINDOW_COLUMNS} FROM design_review_windows
+         WHERE feature_id = ?1 ORDER BY started_at ASC, rowid ASC"
     ))?;
     let rows = stmt
         .query_map(params![feature_id], window_from_row)?

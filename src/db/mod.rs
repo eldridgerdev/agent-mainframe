@@ -926,6 +926,13 @@ impl AmfDb {
         design_review::latest_round(&self.conn, feature_id)
     }
 
+    pub fn design_review_rounds(
+        &self,
+        feature_id: &str,
+    ) -> Result<Vec<design_review::DesignReviewRound>> {
+        design_review::rounds_for_feature(&self.conn, feature_id)
+    }
+
     pub fn design_review_round(
         &self,
         round_id: &str,
@@ -1104,6 +1111,25 @@ impl AmfDb {
         design_review::list_usage_records(&self.conn, feature_id)
     }
 
+    /// Replace the feature's estimated capture rows with `rows`, in one
+    /// transaction. Capture estimates are recomputed, so this is the ledger's
+    /// one exception to append-only. Measured rows and every other phase are
+    /// untouched.
+    pub fn replace_design_review_capture_rows(
+        &self,
+        rows: &[crate::token_cost::ledger::LedgerRow],
+        feature_id: &str,
+        project_id: &str,
+    ) -> Result<()> {
+        self.design_review_transaction(|db| {
+            design_review::delete_estimated_capture_usage(&db.conn, feature_id)?;
+            for row in rows {
+                design_review::insert_usage(&db.conn, row, feature_id, project_id)?;
+            }
+            Ok(())
+        })
+    }
+
     pub fn design_review_usage_record(
         &self,
         id: i64,
@@ -1123,6 +1149,13 @@ impl AmfDb {
         feature_id: &str,
     ) -> Result<Vec<design_review::DesignReviewWindow>> {
         design_review::open_windows_for_feature(&self.conn, feature_id)
+    }
+
+    pub fn design_review_windows_for_feature(
+        &self,
+        feature_id: &str,
+    ) -> Result<Vec<design_review::DesignReviewWindow>> {
+        design_review::windows_for_feature(&self.conn, feature_id)
     }
 
     pub fn open_design_review_windows_for_session(

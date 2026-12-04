@@ -526,8 +526,8 @@ session. The Usage tab is the accurate one, and its help text says so.
 | Staff runs | `HeadlessUsage` from the run | `measured`; `estimated` at bytes/4 when the harness reports nothing |
 | Developer answering an L3 question | Transcript usage entries, each with its model, between the paste and the next turn end | `measured` for the window |
 | Developer acting on a refinement brief | Same, from dispatch until the session reports the fixes ready | `measured` for the window |
-| Decision records | Record bytes / 4 as output, plus those tokens carried for each later turn | `estimated` |
-| The always-on instruction | Instruction bytes / 4 × turns while the mode was on | `estimated` |
+| Decision records | Record bytes / 4 as output at the writing call's model, plus those tokens carried by each later main-session call (cache-read priced when that call read cache, else input) | `estimated` |
+| The always-on instruction | Instruction bytes / 4 carried by every main-session call since the feature began (cache-read priced when that call read cache, else input) | `estimated` |
 
 A developer row is exact for its time window, but the window includes
 anything else the user asked that session to do meanwhile. The row shows its
@@ -794,7 +794,7 @@ uses the same ledger to check this table against a real feature.
 - [x] Brief builder and dispatch through `review_destination`
 - [x] `amf review reply` and L3 escalation with a cost preview
 - [x] Developer rows for L3 and refinement from measured transcript windows
-- [ ] Estimated capture rows
+- [x] Estimated capture rows
 - [ ] Round two: incremental packet, delta agenda
 - [x] Approval and decision status
 

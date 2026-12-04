@@ -140,7 +140,7 @@ pub fn handle_design_review_key(app: &mut App, key: KeyEvent) -> Result<()> {
         (RoomTab::Usage, KeyCode::Char('k') | KeyCode::Up) => app.design_review_usage_move(-1),
         (RoomTab::Usage, KeyCode::Enter) => app.design_review_usage_drill(),
         (RoomTab::Usage, KeyCode::Char('y')) => app.design_review_usage_copy(),
-        (RoomTab::Usage, KeyCode::Char('r')) => app.design_review_reload_usage(),
+        (RoomTab::Usage, KeyCode::Char('r')) => app.design_review_refresh_usage(),
         _ => {}
     }
     Ok(())

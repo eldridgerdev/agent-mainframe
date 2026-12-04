@@ -376,6 +376,8 @@ pub(crate) struct PacketRuntime {
     pub(super) presenter_turns: HashSet<String>,
     /// L3 pricing reads and developer-window transcript reads in flight.
     pub(super) developer: super::developer::DeveloperRuntime,
+    /// The estimated capture rows' recompute in flight.
+    pub(super) capture: super::capture_cost::CaptureRuntime,
 }
 
 impl Default for PacketRuntime {
@@ -396,6 +398,7 @@ impl Default for PacketRuntime {
             presenter_rx,
             presenter_turns: HashSet::new(),
             developer: Default::default(),
+            capture: Default::default(),
         }
     }
 }
@@ -406,6 +409,7 @@ impl PacketRuntime {
         self.stale_in_flight > 0
             || !self.presenter_turns.is_empty()
             || self.developer.pending()
+            || self.capture.pending()
             || self
                 .active
                 .as_ref()
@@ -579,6 +583,7 @@ impl App {
             changed |= self.finish_presenter_run(outcome);
         }
         changed |= self.poll_design_review_developer();
+        changed |= self.poll_design_review_capture();
         if changed {
             self.design_review_sync_packet();
         }

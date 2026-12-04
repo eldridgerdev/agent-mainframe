@@ -8,6 +8,8 @@
 //! - [`agenda`] and [`usage`]: the review room's agenda derivation and item
 //!   state machine, and the Usage tab's ledger aggregation.
 //! - [`brief`]: the refinement brief a finished round sends the developer.
+//! - [`capture_cost`]: the estimated ledger rows for the always-on instruction
+//!   and the decision records.
 //! - [`capture`]: `amf decision add` and `amf review reply`, which run outside the TUI, never opens
 //!   `amf.db`, and derives the mechanical fields from git.
 //!
@@ -16,6 +18,7 @@
 pub mod agenda;
 pub mod brief;
 pub mod capture;
+pub mod capture_cost;
 pub mod developer;
 pub mod outbox;
 pub mod record;

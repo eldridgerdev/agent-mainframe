@@ -13,6 +13,7 @@ use crate::token_cost::ledger::estimate_tokens_from_bytes;
 
 use super::detectors::{DetectorHit, paths_intersect, uncovered};
 use super::staff::{StaffModel, StaffRole};
+use crate::design_review::record::decision_name;
 
 /// A decision record reduced to what a prompt needs.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -149,7 +150,7 @@ fn decision_lines(decisions: &[&DecisionSummary], with_paths: bool) -> Vec<Strin
     decisions
         .iter()
         .map(|d| {
-            let mut line = format!("d{} [{}] {}", d.seq, d.kind, d.title);
+            let mut line = format!("{} [{}] {}", decision_name(d.seq), d.kind, d.title);
             if with_paths && !d.paths.is_empty() {
                 line.push_str(&format!(" ({})", d.paths.join(", ")));
             }
@@ -347,11 +348,11 @@ pub fn plan_drift_context(inputs: &PacketInputs) -> (String, u64) {
 pub struct PresenterInputs<'a> {
     /// The reviewer's question, verbatim.
     pub question: &'a str,
-    /// The agenda item's title (`d4 Outbox file`, `Brief`, a detector hit).
+    /// The agenda item's title (`Decision 4: Outbox file`, `Brief`, a detector hit).
     pub item_title: &'a str,
     /// The decision record as Markdown, when the item has one.
     pub record: Option<&'a str>,
-    /// Titles of the other recorded decisions (`d3 [data] Title`).
+    /// Titles of the other recorded decisions (`Decision 3 [data] Title`).
     pub neighbours: &'a [String],
     /// The item's linked paths; hunks are taken from `files` under them.
     pub item_paths: &'a [String],
@@ -594,7 +595,7 @@ mod tests {
             ..Default::default()
         };
         let (text, tokens) = brief_context(&inputs);
-        assert!(text.contains("d1 [architecture] Use a queue"));
+        assert!(text.contains("Decision 1 [architecture] Use a queue"));
         assert!(text.contains("add queue"));
         assert!(text.contains("added src/a.rs (+3 -0)"));
         assert!(text.contains("### src/a.rs"));
@@ -790,14 +791,16 @@ mod tests {
     #[test]
     fn presenter_context_stays_under_both_caps_and_keeps_the_question() {
         let b = big();
-        let neighbours: Vec<String> = (0..2_000).map(|i| format!("d{i} [data] title")).collect();
+        let neighbours: Vec<String> = (0..2_000)
+            .map(|i| format!("Decision {i} [data] title"))
+            .collect();
         let paths = vec!["src".to_owned()];
         let question = "Why a queue and not a channel?";
         let record = "Why: append-only\n".repeat(2_000);
         for (deep, cap) in [(false, PRESENTER_CAP), (true, PRESENTER_DEEP_CAP)] {
             let inputs = PresenterInputs {
                 question,
-                item_title: "d4 Outbox file",
+                item_title: "Decision 4: Outbox file",
                 record: Some(&record),
                 neighbours: &neighbours,
                 item_paths: &paths,
@@ -810,7 +813,7 @@ mod tests {
                 "deep={deep}: {tokens}"
             );
             assert!(text.starts_with("## Question\nWhy a queue"), "{deep}");
-            assert!(text.contains("d4 Outbox file") && text.contains("omitted"));
+            assert!(text.contains("Decision 4: Outbox file") && text.contains("omitted"));
         }
         let deep = presenter_context(
             &PresenterInputs {

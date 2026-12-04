@@ -17,6 +17,7 @@ use crate::db::design_review::DesignReviewTurn;
 use crate::design_packet::context::{PresenterInputs, presenter_context};
 use crate::design_packet::staff::{self, StaffModel, StaffRole};
 use crate::design_review::agenda::{self, ItemKind};
+use crate::design_review::record::decision_name;
 use crate::prompts::{PromptContext, PromptId};
 use crate::token_cost::cost::{TokenCounts, price};
 use crate::token_cost::ledger::{LedgerContext, Phase, Task, estimate_tokens_from_bytes};
@@ -307,7 +308,7 @@ impl App {
             .decisions
             .iter()
             .filter(|d| d.status != "superseded" && Some(d.uid.as_str()) != item.ref_key.as_deref())
-            .map(|d| format!("d{} [{}] {}", d.seq, d.kind, d.title))
+            .map(|d| format!("{} [{}] {}", decision_name(d.seq), d.kind, d.title))
             .collect();
         let files = room.snapshot.files.as_deref().unwrap_or(&[]);
         presenter_context(
@@ -658,7 +659,7 @@ mod tests {
                 hunks: vec![],
             })
             .collect();
-        let neighbours: Vec<String> = (0..500).map(|i| format!("d{i} [data] t")).collect();
+        let neighbours: Vec<String> = (0..500).map(|i| format!("Decision {i} [data] t")).collect();
         let paths = vec!["src/m".to_string()];
         let record = "Why: x\n".repeat(3_000);
         let excerpt = "- brief\n".repeat(5_000);
@@ -666,7 +667,7 @@ mod tests {
             let (context_text, _) = presenter_context(
                 &PresenterInputs {
                     question: &"why? ".repeat(2_000),
-                    item_title: "d1 t",
+                    item_title: "Decision 1: t",
                     record: Some(&record),
                     neighbours: &neighbours,
                     item_paths: &paths,

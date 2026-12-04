@@ -28,7 +28,7 @@ const HARNESS: &str = "claude";
 pub const SESSION_ENV: &str = "AMF_FEATURE_SESSION_ID";
 
 /// Record a decision for the checkout containing `cwd` and return the line to
-/// print, e.g. `d3 recorded` or `d3 recorded (truncated)`.
+/// print, e.g. `Decision 3 recorded` or `Decision 3 recorded (truncated)`.
 pub fn decision_add(
     cwd: &Path,
     kind: DecisionKind,
@@ -121,9 +121,9 @@ pub fn reply_add(
 /// The one-line acknowledgement the agent sees.
 pub fn ack(seq: u32, truncated: bool) -> String {
     if truncated {
-        format!("d{seq} recorded (truncated)")
+        format!("{} recorded (truncated)", super::record::decision_name(seq))
     } else {
-        format!("d{seq} recorded")
+        format!("{} recorded", super::record::decision_name(seq))
     }
 }
 
@@ -396,7 +396,7 @@ mod tests {
             Some("sess-1".into()),
         )
         .unwrap();
-        assert_eq!(ack, "d1 recorded");
+        assert_eq!(ack, "Decision 1 recorded");
 
         run(root, &["add", "src/a.rs"]);
         run(root, &["commit", "-q", "-m", "a"]);
@@ -411,7 +411,7 @@ mod tests {
             None,
         )
         .unwrap();
-        assert_eq!(ack, "d2 recorded (truncated)");
+        assert_eq!(ack, "Decision 2 recorded (truncated)");
 
         let records = outbox::decisions(&outbox::outbox_path(root)).unwrap();
         assert_eq!(records.len(), 2);
@@ -635,6 +635,6 @@ mod tests {
         decision_add(root, DecisionKind::Data, text("one"), None).unwrap();
         reply_add(root, "C1", ReplyKind::Done, "x", None).unwrap();
         let ack = decision_add(root, DecisionKind::Data, text("two"), None).unwrap();
-        assert_eq!(ack, "d2 recorded");
+        assert_eq!(ack, "Decision 2 recorded");
     }
 }

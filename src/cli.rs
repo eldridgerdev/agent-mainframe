@@ -184,7 +184,7 @@ enum ReviewCommands {
 
 #[derive(Subcommand, Debug)]
 enum DecisionCommands {
-    /// Record one decision a teammate would question. Prints `d<N> recorded`.
+    /// Record one decision a teammate would question. Prints `Decision <N> recorded`.
     ///
     /// Oversized text is truncated, never rejected; the reply then ends in
     /// `(truncated)`. The commit, changed files and session are filled in
@@ -207,7 +207,7 @@ enum DecisionCommands {
         /// characters).
         #[arg(long)]
         ask: Option<String>,
-        /// The earlier record this one replaces, e.g. `d4`.
+        /// The earlier record this one replaces, e.g. `4`.
         #[arg(long)]
         supersedes: Option<String>,
     },

@@ -345,9 +345,9 @@ impl Fixture {
 fn three_toggles_an_item_with_an_answered_question_into_the_batch() {
     let mut f = Fixture::new();
     f.open();
-    f.ask("d1 decision 1", "Why a table?");
+    f.ask("Decision 1: decision 1", "Why a table?");
     f.press(KeyCode::Char('3'));
-    let id = f.item("d1 decision 1").id;
+    let id = f.item("Decision 1: decision 1").id;
     assert_eq!(f.room().developer_batch, [id]);
     f.press(KeyCode::Char('3'));
     assert!(f.room().developer_batch.is_empty());
@@ -357,7 +357,7 @@ fn three_toggles_an_item_with_an_answered_question_into_the_batch() {
 fn marking_refuses_without_a_question_and_changes_nothing() {
     let mut f = Fixture::new();
     f.open();
-    f.select("d1 decision 1");
+    f.select("Decision 1: decision 1");
     f.press(KeyCode::Char('3'));
     assert!(f.room().developer_batch.is_empty());
     assert_eq!(
@@ -372,7 +372,7 @@ fn marking_refuses_without_a_question_and_changes_nothing() {
 fn marking_refuses_while_the_developer_has_a_pending_turn() {
     let mut f = Fixture::new();
     f.open();
-    f.ask("d1 decision 1", "Why a table?");
+    f.ask("Decision 1: decision 1", "Why a table?");
     f.send();
     f.press(KeyCode::Char('3'));
     assert!(f.room().developer_batch.is_empty());
@@ -383,7 +383,7 @@ fn marking_refuses_while_the_developer_has_a_pending_turn() {
 fn marking_refuses_an_eleventh_item() {
     let mut f = Fixture::new();
     f.open();
-    f.ask("d1 decision 1", "Why a table?");
+    f.ask("Decision 1: decision 1", "Why a table?");
     f.press(KeyCode::Char('3'));
     // Fill the batch with ten entries (the cap counts ids, not validity).
     let id = f.room().developer_batch[0].clone();
@@ -394,7 +394,7 @@ fn marking_refuses_an_eleventh_item() {
         };
         room.developer_batch.push(format!("other-{n}-{id}"));
     }
-    f.ask("d2 decision 2", "Why two?");
+    f.ask("Decision 2: decision 2", "Why two?");
     f.press(KeyCode::Char('3'));
     assert_eq!(f.room().developer_batch.len(), 10);
     assert_eq!(
@@ -407,7 +407,7 @@ fn marking_refuses_an_eleventh_item() {
 fn an_approved_room_refuses_to_mark_or_ask() {
     let mut f = Fixture::new();
     f.open();
-    f.ask("d1 decision 1", "Why a table?");
+    f.ask("Decision 1: decision 1", "Why a table?");
     match &mut f.app.mode {
         AppMode::DesignReview(room) => room.verdict = Some("approved".into()),
         _ => unreachable!(),
@@ -431,7 +431,7 @@ fn d_prices_a_warm_cache_from_the_transcript_and_esc_drops_it() {
         BIG_USAGE,
     )]);
     f.open();
-    f.ask("d1 decision 1", "Why a table?");
+    f.ask("Decision 1: decision 1", "Why a table?");
     let summary = f.price();
     assert!(
         summary.starts_with(
@@ -444,7 +444,7 @@ fn d_prices_a_warm_cache_from_the_transcript_and_esc_drops_it() {
     assert!(f.windows().is_empty());
     assert!(f.pastes.lock().unwrap().is_empty());
     assert!(
-        f.turns("d1 decision 1")
+        f.turns("Decision 1: decision 1")
             .iter()
             .all(|t| t.role != "developer")
     );
@@ -465,14 +465,14 @@ fn d_prices_an_expired_cache_and_an_unknown_transcript() {
         BIG_USAGE,
     )]);
     f.open();
-    f.ask("d1 decision 1", "Why a table?");
+    f.ask("Decision 1: decision 1", "Why a table?");
     let summary = f.price();
     assert!(summary.contains("(cache expired)"), "{summary}");
     f.press(KeyCode::Esc);
 
     let mut f = Fixture::new();
     f.open();
-    f.ask("d1 decision 1", "Why a table?");
+    f.ask("Decision 1: decision 1", "Why a table?");
     let summary = f.price();
     assert_eq!(
         summary,
@@ -485,7 +485,7 @@ fn esc_while_pricing_cancels_and_a_stale_result_is_dropped() {
     let mut f = Fixture::new();
     f.write_transcript(&[line("r1", FABLE, Utc::now(), BIG_USAGE)]);
     f.open();
-    f.ask("d1 decision 1", "Why a table?");
+    f.ask("Decision 1: decision 1", "Why a table?");
     f.press_shift('D');
     assert!(f.room().developer_pricing);
     f.press(KeyCode::Char('j')); // waits
@@ -499,7 +499,7 @@ fn esc_while_pricing_cancels_and_a_stale_result_is_dropped() {
 fn no_live_session_refuses_and_writes_nothing() {
     let mut f = Fixture::without_session();
     f.open();
-    f.ask("d1 decision 1", "Why a table?");
+    f.ask("Decision 1: decision 1", "Why a table?");
     f.press_shift('D');
     assert_eq!(
         f.toast(),
@@ -508,7 +508,7 @@ fn no_live_session_refuses_and_writes_nothing() {
     assert!(f.room().developer_confirm.is_none() && !f.room().developer_pricing);
     assert!(f.windows().is_empty());
     assert!(
-        f.turns("d1 decision 1")
+        f.turns("Decision 1: decision 1")
             .iter()
             .all(|t| t.role != "developer")
     );
@@ -520,17 +520,17 @@ fn no_live_session_refuses_and_writes_nothing() {
 fn sending_labels_the_questions_writes_turns_and_a_window_and_pastes() {
     let mut f = Fixture::new();
     f.open();
-    f.ask("d1 decision 1", "Why a table?");
-    f.ask("d2 decision 2", "Why two\nlines?");
+    f.ask("Decision 1: decision 1", "Why a table?");
+    f.ask("Decision 2: decision 2", "Why two\nlines?");
     // A label another item holds, and one the batched item already has.
     let plan = f.item("Plan drift").id;
-    let d2 = f.item("d2 decision 2").id;
+    let d2 = f.item("Decision 2: decision 2").id;
     f.db().set_design_review_item_label(&plan, "Q1").unwrap();
     f.db().set_design_review_item_label(&d2, "Q2").unwrap();
     f.open();
-    f.select("d1 decision 1");
+    f.select("Decision 1: decision 1");
     f.press(KeyCode::Char('3'));
-    f.select("d2 decision 2");
+    f.select("Decision 2: decision 2");
     f.press(KeyCode::Char('3'));
     f.press_shift('D');
     f.settle();
@@ -545,9 +545,15 @@ fn sending_labels_the_questions_writes_turns_and_a_window_and_pastes() {
     );
     f.press(KeyCode::Enter);
 
-    assert_eq!(f.item("d1 decision 1").label.as_deref(), Some("Q3"));
-    assert_eq!(f.item("d2 decision 2").label.as_deref(), Some("Q2"));
-    assert_eq!(f.item("d1 decision 1").state, "question-open");
+    assert_eq!(
+        f.item("Decision 1: decision 1").label.as_deref(),
+        Some("Q3")
+    );
+    assert_eq!(
+        f.item("Decision 2: decision 2").label.as_deref(),
+        Some("Q2")
+    );
+    assert_eq!(f.item("Decision 1: decision 1").state, "question-open");
     assert!(f.room().developer_batch.is_empty());
     assert_eq!(f.toast(), "Asked the developer 2 question(s) as Q3, Q2");
 
@@ -560,7 +566,8 @@ fn sending_labels_the_questions_writes_turns_and_a_window_and_pastes() {
     let text = &pastes[0].text;
     assert!(text.starts_with("Design review round 1: the reviewer has 2 question(s) for you."));
     assert!(
-        text.contains("Q3 [d1 decision 1] Why a table?") || text.contains("Q3 [d1]"),
+        text.contains("Q3 [Decision 1: decision 1] Why a table?")
+            || text.contains("Q3 [Decision 1]"),
         "{text}"
     );
     assert!(text.contains("Why two lines?"), "{text}");
@@ -569,7 +576,7 @@ fn sending_labels_the_questions_writes_turns_and_a_window_and_pastes() {
     assert_eq!(*f.keys.lock().unwrap(), ["Enter"]);
     assert!(f.app.awaiting_review_fixes.is_empty());
 
-    for title in ["d1 decision 1", "d2 decision 2"] {
+    for title in ["Decision 1: decision 1", "Decision 2: decision 2"] {
         let dev: Vec<_> = f
             .turns(title)
             .into_iter()
@@ -607,12 +614,12 @@ fn sending_labels_the_questions_writes_turns_and_a_window_and_pastes() {
 fn a_failed_paste_marks_the_window_not_sent_and_the_turns_failed() {
     let mut f = Fixture::new();
     f.open();
-    f.ask("d1 decision 1", "Why a table?");
-    let state_before = f.item("d1 decision 1").state;
+    f.ask("Decision 1: decision 1", "Why a table?");
+    let state_before = f.item("Decision 1: decision 1").state;
     f.paste_fails.store(true, Ordering::SeqCst);
     f.send();
     // Nobody was asked: the item keeps waiting on the reviewer.
-    assert_eq!(f.item("d1 decision 1").state, state_before);
+    assert_eq!(f.item("Decision 1: decision 1").state, state_before);
     assert!(
         f.toast()
             .starts_with("Could not reach the developer's session: tmux is down"),
@@ -625,7 +632,7 @@ fn a_failed_paste_marks_the_window_not_sent_and_the_turns_failed() {
     assert_eq!(windows[0].close_reason.as_deref(), Some("not-sent"));
     assert!(windows[0].closed_at.is_some());
     let dev: Vec<_> = f
-        .turns("d1 decision 1")
+        .turns("Decision 1: decision 1")
         .into_iter()
         .filter(|t| t.role == "developer")
         .collect();
@@ -636,7 +643,10 @@ fn a_failed_paste_marks_the_window_not_sent_and_the_turns_failed() {
             .starts_with("Could not reach the developer's session: tmux is down")
     );
     // The label stays; the question can be asked again.
-    assert_eq!(f.item("d1 decision 1").label.as_deref(), Some("Q1"));
+    assert_eq!(
+        f.item("Decision 1: decision 1").label.as_deref(),
+        Some("Q1")
+    );
     assert!(f.keys.lock().unwrap().is_empty());
 }
 
@@ -650,7 +660,7 @@ fn started(f: &Fixture) -> DateTime<Utc> {
 fn a_reply_and_a_turn_end_close_the_window_with_measured_rows() {
     let mut f = Fixture::new();
     f.open();
-    f.ask("d1 decision 1", "Why a table?");
+    f.ask("Decision 1: decision 1", "Why a table?");
     f.send();
     let t0 = started(&f);
     f.write_transcript(&[
@@ -682,7 +692,7 @@ fn a_reply_and_a_turn_end_close_the_window_with_measured_rows() {
         assert_eq!(r.row.harness, "claude");
         assert_eq!(
             r.row.agenda_item.as_deref(),
-            Some(f.item("d1 decision 1").id.as_str())
+            Some(f.item("Decision 1: decision 1").id.as_str())
         );
     }
     // 10k in at $8, 290k read at $0.80, 500 out at $40 (per million).
@@ -698,7 +708,7 @@ fn a_reply_and_a_turn_end_close_the_window_with_measured_rows() {
         haiku.row.cost_usd
     );
 
-    let turns = f.turns("d1 decision 1");
+    let turns = f.turns("Decision 1: decision 1");
     let l3 = turns
         .iter()
         .find(|t| t.level.as_deref() == Some("L3"))
@@ -719,7 +729,10 @@ fn a_reply_and_a_turn_end_close_the_window_with_measured_rows() {
             .any(|t| t.role == "developer" && t.level.is_none())
     );
     let stored = f.db().design_review_items(&f.room().round_id).unwrap();
-    let d1 = stored.iter().find(|i| i.title == "d1 decision 1").unwrap();
+    let d1 = stored
+        .iter()
+        .find(|i| i.title == "Decision 1: decision 1")
+        .unwrap();
     assert_eq!(d1.state, "pending");
 }
 
@@ -727,13 +740,13 @@ fn a_reply_and_a_turn_end_close_the_window_with_measured_rows() {
 fn a_window_without_transcript_entries_says_so() {
     let mut f = Fixture::new();
     f.open();
-    f.ask("d1 decision 1", "Why a table?");
+    f.ask("Decision 1: decision 1", "Why a table?");
     f.send();
     f.developer_replies(&[reply("r-1", "Q1", ReplyKind::Answer, "Because.")]);
     f.turn_end();
     assert!(f.usage().is_empty());
     let l3 = f
-        .turns("d1 decision 1")
+        .turns("Decision 1: decision 1")
         .into_iter()
         .find(|t| t.level.as_deref() == Some("L3"))
         .unwrap();
@@ -751,11 +764,11 @@ fn a_window_without_transcript_entries_says_so() {
 fn a_partial_reply_keeps_the_window_open_until_the_rest_arrive() {
     let mut f = Fixture::new();
     f.open();
-    f.ask("d1 decision 1", "Why a table?");
-    f.ask("d2 decision 2", "Why two?");
-    f.select("d1 decision 1");
+    f.ask("Decision 1: decision 1", "Why a table?");
+    f.ask("Decision 2: decision 2", "Why two?");
+    f.select("Decision 1: decision 1");
     f.press(KeyCode::Char('3'));
-    f.select("d2 decision 2");
+    f.select("Decision 2: decision 2");
     f.press(KeyCode::Char('3'));
     f.send();
     f.developer_replies(&[reply("r-1", "Q1", ReplyKind::Answer, "One.")]);
@@ -770,7 +783,7 @@ fn a_partial_reply_keeps_the_window_open_until_the_rest_arrive() {
 fn a_window_expires_after_a_day_at_start_plus_24_hours() {
     let mut f = Fixture::new();
     f.open();
-    f.ask("d1 decision 1", "Why a table?");
+    f.ask("Decision 1: decision 1", "Why a table?");
     f.send();
     let t0 = started(&f);
     f.write_transcript(&[
@@ -799,9 +812,9 @@ fn a_window_expires_after_a_day_at_start_plus_24_hours() {
 fn a_new_window_on_the_same_session_supersedes_the_open_one() {
     let mut f = Fixture::new();
     f.open();
-    f.ask("d1 decision 1", "Why a table?");
-    f.ask("d2 decision 2", "Why two?");
-    f.select("d1 decision 1");
+    f.ask("Decision 1: decision 1", "Why a table?");
+    f.ask("Decision 2: decision 2", "Why two?");
+    f.select("Decision 1: decision 1");
     f.send();
     let t0 = started(&f);
     f.write_transcript(&[line(
@@ -811,7 +824,7 @@ fn a_new_window_on_the_same_session_supersedes_the_open_one() {
         SMALL_USAGE,
     )]);
     std::thread::sleep(std::time::Duration::from_millis(20));
-    f.select("d2 decision 2");
+    f.select("Decision 2: decision 2");
     f.send();
     f.settle();
     let windows = f.windows();
@@ -835,11 +848,11 @@ fn request_change(f: &mut Fixture, title: &str, text: &str) {
 fn a_brief_that_does_not_reach_the_live_session_closes_its_window_unsent() {
     let mut f = Fixture::new();
     f.open();
-    f.ask("d2 decision 2", "Why two?");
-    f.select("d2 decision 2");
+    f.ask("Decision 2: decision 2", "Why two?");
+    f.select("Decision 2: decision 2");
     f.send();
     let l3 = f.windows()[0].id.clone();
-    request_change(&mut f, "d1 decision 1", "use a table");
+    request_change(&mut f, "Decision 1: decision 1", "use a table");
     f.paste_fails.store(true, Ordering::SeqCst);
     f.press(KeyCode::Char('f'));
     f.press(KeyCode::Enter); // the live session
@@ -859,7 +872,7 @@ fn a_brief_sent_to_the_live_session_opens_a_measured_refine_window() {
     let mut f = Fixture::new();
     f.app.config.final_review_submit_prompt = false;
     f.open();
-    request_change(&mut f, "d1 decision 1", "use a table");
+    request_change(&mut f, "Decision 1: decision 1", "use a table");
     f.press(KeyCode::Char('f'));
     f.press(KeyCode::Enter); // the live session
     f.press(KeyCode::Enter); // confirm
@@ -895,7 +908,7 @@ fn a_brief_sent_to_the_live_session_opens_a_measured_refine_window() {
 fn a_dedicated_destination_opens_no_window() {
     let mut f = Fixture::new();
     f.open();
-    request_change(&mut f, "d1 decision 1", "use a table");
+    request_change(&mut f, "Decision 1: decision 1", "use a table");
     f.press(KeyCode::Char('f'));
     f.press(KeyCode::Char('j')); // the dedicated row
     f.press(KeyCode::Enter);
@@ -907,7 +920,7 @@ fn a_dedicated_destination_opens_no_window() {
 fn project_deletion_removes_the_windows() {
     let mut f = Fixture::new();
     f.open();
-    f.ask("d1 decision 1", "Why a table?");
+    f.ask("Decision 1: decision 1", "Why a table?");
     f.send();
     assert_eq!(f.windows().len(), 1);
     f.db().delete_design_review_for_project("proj-1").unwrap();

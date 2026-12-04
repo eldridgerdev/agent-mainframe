@@ -191,7 +191,7 @@ fn finishing_with_changes_persists_the_verdict_and_pastes_the_brief_to_the_sessi
     let dir = TempDir::new().unwrap();
     let (db_file, mut app, pasted) = setup(&dir);
     open(&mut app);
-    request_change(&mut app, "d1 decision 1", "use a table");
+    request_change(&mut app, "Decision 1: decision 1", "use a table");
     // A question the reviewer left open (answers are L0 today, so set it up
     // directly).
     select(&mut app, "Plan drift");
@@ -228,14 +228,14 @@ fn finishing_with_changes_persists_the_verdict_and_pastes_the_brief_to_the_sessi
     );
     let expected = "Design review round 1: 1 change, 1 question.\n\
         \n\
-        C1 [d1 decision 1] use a table\n\
+        C1 [Decision 1: decision 1] use a table\n\
         Q1 [Plan drift] Is the drift expected?\n\
         \n\
         Reply once per item, one line:\n\
         \x20 amf review reply C1 --done \"<what changed>\"\n\
         \x20 amf review reply C1 --pushback \"<why not>\"\n\
         \x20 amf review reply Q1 --answer \"<answer>\"\n\
-        If a change replaces a recorded decision, add one with --supersedes dN.\n";
+        If a change replaces a recorded decision, add one with --supersedes 4 (the replaced decision's number).\n";
     assert_eq!(pasted[0].2, expected);
     assert!(matches!(app.mode, AppMode::Viewing(_)));
 
@@ -261,15 +261,18 @@ fn finishing_with_changes_persists_the_verdict_and_pastes_the_brief_to_the_sessi
     assert_eq!(
         labels,
         [
-            ("Plan drift".to_string(), "Q1".to_string()),
-            ("d1 decision 1".to_string(), "C1".to_string())
+            ("Decision 1: decision 1".to_string(), "C1".to_string()),
+            ("Plan drift".to_string(), "Q1".to_string())
         ]
     );
 
     // Reopening keeps the labels (the agenda would otherwise rewrite them) and
     // shows the verdict.
     open(&mut app);
-    assert_eq!(item(&app, "d1 decision 1").label.as_deref(), Some("C1"));
+    assert_eq!(
+        item(&app, "Decision 1: decision 1").label.as_deref(),
+        Some("C1")
+    );
     assert_eq!(room(&app).verdict.as_deref(), Some("changes-requested"));
     assert!(!room(&app).read_only());
 }
@@ -279,13 +282,13 @@ fn a_brief_of_two_thousand_tokens_goes_through_a_file() {
     let dir = TempDir::new().unwrap();
     let (_db, mut app, pasted) = setup(&dir);
     open(&mut app);
-    request_change(&mut app, "d1 decision 1", &"word ".repeat(1_800));
+    request_change(&mut app, "Decision 1: decision 1", &"word ".repeat(1_800));
     send_brief(&mut app);
 
     let path = dir.path().join(".amf/design-review/round-1.md");
     let file = std::fs::read_to_string(&path).unwrap();
     assert!(file.starts_with("Design review round 1: 1 change, 0 questions."));
-    assert!(file.contains("C1 [d1 decision 1] word word"));
+    assert!(file.contains("C1 [Decision 1: decision 1] word word"));
     let pasted = pasted.lock().unwrap().clone();
     assert_eq!(pasted.len(), 1);
     assert!(
@@ -301,7 +304,7 @@ fn finish_confirms_first_and_cancel_sends_nothing() {
     let dir = TempDir::new().unwrap();
     let (db_file, mut app, pasted) = setup(&dir);
     open(&mut app);
-    request_change(&mut app, "d1 decision 1", "use a table");
+    request_change(&mut app, "Decision 1: decision 1", "use a table");
     press(&mut app, KeyCode::Char('f'));
     press(&mut app, KeyCode::Char('j')); // another destination, then back
     press(&mut app, KeyCode::Char('k'));
@@ -340,8 +343,8 @@ fn finish_with_undecided_items_says_what_is_left() {
 fn finished_with_two_changes(dir: &TempDir) -> (NamedTempFile, App, Pasted) {
     let (db_file, mut app, pasted) = setup(dir);
     open(&mut app);
-    request_change(&mut app, "d1 decision 1", "use a table");
-    request_change(&mut app, "d2 decision 2", "split it");
+    request_change(&mut app, "Decision 1: decision 1", "use a table");
+    request_change(&mut app, "Decision 2: decision 2", "split it");
     send_brief(&mut app);
     open(&mut app);
     (db_file, app, pasted)
@@ -357,29 +360,32 @@ fn done_and_pushback_replies_move_items_to_re_review_with_a_developer_turn() {
     ingest(&mut app);
     open(&mut app);
 
-    assert_eq!(item(&app, "d1 decision 1").state, "re-review");
-    assert_eq!(item(&app, "d2 decision 2").state, "re-review");
+    assert_eq!(item(&app, "Decision 1: decision 1").state, "re-review");
+    assert_eq!(item(&app, "Decision 2: decision 2").state, "re-review");
     assert_eq!(
-        item(&app, "d1 decision 1").reply_kind.as_deref(),
+        item(&app, "Decision 1: decision 1").reply_kind.as_deref(),
         Some("done")
     );
     assert_eq!(
-        item(&app, "d2 decision 2").reply.as_deref(),
+        item(&app, "Decision 2: decision 2").reply.as_deref(),
         Some("too big")
     );
-    select(&mut app, "d1 decision 1");
+    select(&mut app, "Decision 1: decision 1");
     let turns = &room(&app).turns;
     assert_eq!(turns.last().unwrap().role, "developer");
     assert_eq!(turns.last().unwrap().body, "Done: now a table");
 
     // Re-review: accept one, request another change on the other.
     press(&mut app, KeyCode::Char('a'));
-    assert_eq!(item(&app, "d1 decision 1").state, "accepted");
-    select(&mut app, "d2 decision 2");
+    assert_eq!(item(&app, "Decision 1: decision 1").state, "accepted");
+    select(&mut app, "Decision 2: decision 2");
     press(&mut app, KeyCode::Char('c'));
     type_text(&mut app, "still too big");
     press(&mut app, KeyCode::Enter);
-    assert_eq!(item(&app, "d2 decision 2").state, "change-requested");
+    assert_eq!(
+        item(&app, "Decision 2: decision 2").state,
+        "change-requested"
+    );
 }
 
 #[test]
@@ -391,13 +397,13 @@ fn ingesting_a_reply_twice_changes_nothing() {
     ingest(&mut app);
     // The reviewer moves on; a lost cursor re-reads the line.
     open(&mut app);
-    select(&mut app, "d1 decision 1");
+    select(&mut app, "Decision 1: decision 1");
     press(&mut app, KeyCode::Char('a'));
     reset_cursor(&app);
     ingest(&mut app);
 
     open(&mut app);
-    assert_eq!(item(&app, "d1 decision 1").state, "accepted");
+    assert_eq!(item(&app, "Decision 1: decision 1").state, "accepted");
     let turns: i64 = sql(
         &db_file,
         "SELECT COUNT(*) FROM design_review_turns WHERE role = 'developer'",
@@ -434,7 +440,7 @@ fn an_answer_becomes_a_review_decision_and_returns_the_question_to_pending() {
             .unwrap();
     }
     open(&mut app);
-    request_change(&mut app, "d1 decision 1", "x"); // so the finish has a change too
+    request_change(&mut app, "Decision 1: decision 1", "x"); // so the finish has a change too
     send_brief(&mut app);
     open(&mut app);
 
@@ -490,7 +496,7 @@ fn a_reply_for_an_unknown_label_is_skipped() {
     outbox::append(&path, &reply("r1", "C1", ReplyKind::Done, "real")).unwrap();
     ingest(&mut app);
     open(&mut app);
-    assert_eq!(item(&app, "d1 decision 1").state, "re-review");
+    assert_eq!(item(&app, "Decision 1: decision 1").state, "re-review");
     let turns: i64 = sql(
         &db_file,
         "SELECT COUNT(*) FROM design_review_turns WHERE role = 'developer'",
@@ -516,9 +522,9 @@ fn a_reply_after_approval_changes_nothing() {
     outbox::append(&path, &reply("r3", "C1", ReplyKind::Pushback, "late")).unwrap();
     ingest(&mut app);
     open(&mut app);
-    assert_eq!(item(&app, "d1 decision 1").state, "accepted");
+    assert_eq!(item(&app, "Decision 1: decision 1").state, "accepted");
     assert_eq!(
-        item(&app, "d1 decision 1").reply.as_deref(),
+        item(&app, "Decision 1: decision 1").reply.as_deref(),
         Some("now a table")
     );
     let turns: i64 = sql(
@@ -538,9 +544,9 @@ fn a_second_finish_does_not_reuse_a_label_held_by_an_accepted_item() {
     outbox::append(&path, &reply("r2", "C2", ReplyKind::Pushback, "too big")).unwrap();
     ingest(&mut app);
     open(&mut app);
-    select(&mut app, "d1 decision 1");
+    select(&mut app, "Decision 1: decision 1");
     press(&mut app, KeyCode::Char('a'));
-    select(&mut app, "d2 decision 2");
+    select(&mut app, "Decision 2: decision 2");
     press(&mut app, KeyCode::Char('c'));
     type_text(&mut app, "still too big");
     press(&mut app, KeyCode::Enter);
@@ -548,8 +554,14 @@ fn a_second_finish_does_not_reuse_a_label_held_by_an_accepted_item() {
     send_brief(&mut app);
     open(&mut app);
 
-    assert_eq!(item(&app, "d1 decision 1").label.as_deref(), Some("C1"));
-    assert_eq!(item(&app, "d2 decision 2").label.as_deref(), Some("C2"));
+    assert_eq!(
+        item(&app, "Decision 1: decision 1").label.as_deref(),
+        Some("C1")
+    );
+    assert_eq!(
+        item(&app, "Decision 2: decision 2").label.as_deref(),
+        Some("C2")
+    );
     assert_eq!(item(&app, "Plan drift").label.as_deref(), Some("C3"));
     let c1: i64 = sql(
         &db_file,
@@ -565,7 +577,7 @@ fn a_later_record_supersedes_the_one_it_names() {
     let (db_file, mut app, _pasted) = setup(&dir);
     outbox::append(
         &outbox::outbox_path(dir.path()),
-        &decision("u3", 3, Some("d1")),
+        &decision("u3", 3, Some("Decision 1")),
     )
     .unwrap();
     ingest(&mut app);
@@ -588,11 +600,11 @@ fn a_later_record_supersedes_the_one_it_names() {
             .map(|i| i.stale)
     };
     assert_eq!(
-        state("d1 decision 1"),
+        state("Decision 1: decision 1"),
         None,
         "a superseded decision is not derived"
     );
-    assert!(state("d3 decision 3").is_some());
+    assert!(state("Decision 3: decision 3").is_some());
 }
 
 // ── Approval ─────────────────────────────────────────────────

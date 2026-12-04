@@ -211,8 +211,8 @@ impl App {
                     if let Some(item) = room.items.get_mut(room.selected) {
                         item.state = state.as_str().to_string();
                     }
-                    match self.db.as_ref().map(|db| db.design_review_turns(&item.id)) {
-                        Some(Ok(turns)) => room.turns = turns,
+                    match self.db.as_ref().map(|db| db.design_review_thread(&item.id)) {
+                        Some(Ok(chain)) => room.set_thread(chain),
                         Some(Err(err)) => warning = Some(format!("cannot read thread: {err}")),
                         None => {}
                     }

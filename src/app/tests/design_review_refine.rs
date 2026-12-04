@@ -553,9 +553,11 @@ fn a_second_finish_does_not_reuse_a_label_held_by_an_accepted_item() {
     assert_eq!(item(&app, "Plan drift").label.as_deref(), Some("C3"));
     let c1: i64 = sql(
         &db_file,
-        "SELECT COUNT(*) FROM design_review_items WHERE label = 'C1'",
+        "SELECT COUNT(*) FROM design_review_items WHERE label = 'C1' AND round_id =
+            (SELECT id FROM design_review_rounds ORDER BY round DESC LIMIT 1)",
         |r| r.get(0),
     );
+    // The replies started round 2, which carries C1; one item holds it there.
     assert_eq!(c1, 1);
 }
 

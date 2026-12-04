@@ -553,9 +553,9 @@ impl App {
         if room.selected_item().map(|i| i.id.as_str()) != Some(item_id) {
             return;
         }
-        match db.design_review_turns(item_id) {
-            Ok(turns) => {
-                room.turns = turns;
+        match db.design_review_thread(item_id) {
+            Ok(chain) => {
+                room.set_thread(chain);
                 if follow {
                     room.thread_scroll = 0;
                 }

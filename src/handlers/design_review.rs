@@ -105,6 +105,7 @@ pub fn handle_design_review_key(app: &mut App, key: KeyEvent) -> Result<()> {
         (RoomTab::Agenda, KeyCode::Left | KeyCode::Right | KeyCode::Char('H' | 'L')) => {
             app.design_review_pan(key);
         }
+        (RoomTab::Agenda, KeyCode::Char('z')) => app.design_review_toggle_earlier_accepted(),
         (RoomTab::Agenda, KeyCode::Char('m')) => app.design_review_toggle_diagram_source(),
         (RoomTab::Agenda, KeyCode::Char('a')) => app.design_review_accept(),
         (RoomTab::Agenda, KeyCode::Char('n')) => app.design_review_begin_input(InputKind::Note),

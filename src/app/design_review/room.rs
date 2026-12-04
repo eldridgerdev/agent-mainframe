@@ -16,9 +16,11 @@ use crate::db::design_review::{
 use crate::design_packet::context::DecisionSummary;
 use crate::design_packet::detectors;
 use crate::design_review::agenda::{
-    self, AgendaInputs, ItemKind, ItemState, NOT_PREPARED, StoredItem, derive_agenda, merge_agenda,
+    self, AgendaInputs, ItemKind, ItemState, NOT_PREPARED, Staleness, StoredItem, derive_agenda,
+    merge_agenda,
 };
 use crate::design_review::brief::Brief;
+use crate::design_review::rounds::{self, CarriedAs, DeltaItem, RoundDelta};
 use crate::design_review::usage::{self, Grouping, UsageRow};
 use crate::design_review::{DESIGN_REVIEW_CLAUDE_ONLY, design_review_unavailable_reason};
 
@@ -148,8 +150,16 @@ pub struct DesignReviewRoom {
     pub selected: usize,
     pub list_scroll: usize,
     pub decisions: Vec<DesignDecision>,
-    /// The selected item's thread.
+    /// The selected item's thread, with the turns of the items it was carried
+    /// from first (oldest round first).
     pub turns: Vec<DesignReviewTurn>,
+    /// The round number of the item each turn in `turns` belongs to, by item
+    /// id, for the thread's round separators.
+    pub turn_rounds: std::collections::HashMap<String, i64>,
+    /// Round two and later: list the items that arrived accepted (`z`).
+    pub show_earlier_accepted: bool,
+    /// What changed since the previous round; `None` in round 1.
+    pub delta: Option<RoundDelta>,
     /// Markdown shown in the content pane for the selected item.
     pub content: String,
     pub content_scroll: usize,
@@ -187,6 +197,59 @@ impl DesignReviewRoom {
         self.verdict.as_deref() == Some(VERDICT_APPROVED)
     }
 
+    /// Whether the delta agenda hides `item` behind its summary row.
+    pub fn is_hidden(&self, item: &DesignReviewItem) -> bool {
+        rounds::hidden_in_delta(
+            self.round,
+            item.carried_as.as_deref(),
+            self.show_earlier_accepted,
+        )
+    }
+
+    /// Items that arrived accepted from an earlier round (the summary row's
+    /// count); always 0 in round 1.
+    pub fn earlier_accepted_count(&self) -> usize {
+        if self.round < 2 {
+            return 0;
+        }
+        self.items
+            .iter()
+            .filter(|i| CarriedAs::parse(i.carried_as.as_deref()) == Some(CarriedAs::Accepted))
+            .count()
+    }
+
+    /// The nearest visible item index from `from` in `forward` direction,
+    /// excluding `from` itself.
+    fn step_visible(&self, from: usize, forward: bool) -> Option<usize> {
+        let mut index = from;
+        loop {
+            index = if forward {
+                index.checked_add(1).filter(|i| *i < self.items.len())?
+            } else {
+                index.checked_sub(1)?
+            };
+            if !self.is_hidden(&self.items[index]) {
+                return Some(index);
+            }
+        }
+    }
+
+    /// Keep the selection on a visible item: the next one, else the previous,
+    /// else the first.
+    pub(crate) fn ensure_selected_visible(&mut self) {
+        let hidden = self
+            .items
+            .get(self.selected)
+            .is_some_and(|i| self.is_hidden(i));
+        if !hidden {
+            return;
+        }
+        self.selected = self
+            .step_visible(self.selected, true)
+            .or_else(|| self.step_visible(self.selected, false))
+            .unwrap_or(0);
+    }
+
     pub fn selected_item(&self) -> Option<&DesignReviewItem> {
         self.items.get(self.selected)
     }
@@ -202,6 +265,12 @@ impl DesignReviewRoom {
         self.packet.state(section)
     }
 
+    /// Show a thread read with [`AmfDb::design_review_thread`].
+    pub(crate) fn set_thread(&mut self, chain: crate::db::design_review::ThreadChain) {
+        self.turns = chain.turns;
+        self.turn_rounds = chain.rounds;
+    }
+
     /// Reset everything derived from the selected item's content.
     fn clear_content_cache(&mut self) {
         self.content_scroll = 0;
@@ -211,6 +280,44 @@ impl DesignReviewRoom {
         self.diagrams.pan = 0;
         self.thread_scroll = 0;
     }
+}
+
+/// The header's counts for a round after the first, `None` for round 1.
+fn round_delta_for(
+    db: &AmfDb,
+    round: &DesignReviewRound,
+    items: &[DesignReviewItem],
+) -> Result<Option<RoundDelta>> {
+    if round.round < 2 {
+        return Ok(None);
+    }
+    let previous = db
+        .design_review_rounds(&round.feature_id)?
+        .into_iter()
+        .find(|r| r.round == round.round - 1);
+    let mut replied: Vec<String> = Vec::new();
+    if let Some(previous) = previous
+        && let Some(finished) = db.design_review_round_finished_at(&previous.id)?
+    {
+        for id in [&previous.id, &round.id] {
+            for (item_id, at) in db.design_review_developer_reply_turns(id)? {
+                if rounds::any_after(&finished, [at.as_str()]) {
+                    replied.push(item_id);
+                }
+            }
+        }
+    }
+    let replied: Vec<&str> = replied.iter().map(String::as_str).collect();
+    let delta_items: Vec<DeltaItem> = items
+        .iter()
+        .map(|i| DeltaItem {
+            id: &i.id,
+            carried_from: i.carried_from.as_deref(),
+            carried_as: i.carried_as.as_deref(),
+            retired: i.stale == Staleness::Retired,
+        })
+        .collect();
+    Ok(Some(rounds::round_delta(&delta_items, &replied)))
 }
 
 fn stored(item: &DesignReviewItem) -> StoredItem {
@@ -325,6 +432,8 @@ pub(crate) fn derive_and_store_agenda(
                 reply: None,
                 created_at: now.clone(),
                 updated_at: now.clone(),
+                carried_from: None,
+                carried_as: None,
             };
             if plan.existing_id.is_some() {
                 db.update_design_review_item_layout(&item)?;
@@ -382,9 +491,10 @@ impl App {
         let feature = &self.store.projects[pi].features[fi];
         let feature_id = feature.id.clone();
         let workdir = feature.workdir.clone();
+        let previous_head = self.design_review_previous_head(&feature_id);
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
-            let _ = tx.send(load_room_snapshot(&workdir));
+            let _ = tx.send(load_room_snapshot(&workdir, previous_head.as_deref()));
         });
         self.design_review_opening = Some(DesignReviewOpening { feature_id, rx });
         self.push_toast_info("Reading the diff for Design Review…");
@@ -487,10 +597,25 @@ impl App {
 
         self.ingest_design_review_outbox(pi, fi);
         self.expire_design_review_windows(pi, fi, chrono::Utc::now());
-        let snapshot = snapshot.unwrap_or_else(|| load_room_snapshot(&workdir));
+        let snapshot = snapshot.unwrap_or_else(|| {
+            let previous_head = self.design_review_previous_head(&feature_id);
+            load_room_snapshot(&workdir, previous_head.as_deref())
+        });
 
         let round = match self.ensure_design_review_round(&project_id, &feature_id, &snapshot) {
-            Ok(round) => round,
+            Ok((round, started)) => {
+                if started && snapshot.changed_since.is_none() {
+                    self.log_info(
+                        "design-review",
+                        format!(
+                            "round {} started without the files changed since the last head; \
+                             accepted items stay accepted",
+                            round.round
+                        ),
+                    );
+                }
+                round
+            }
             Err(err) => {
                 self.log_error("design-review", format!("cannot open round: {err:#}"));
                 self.push_toast_error("Design Review could not open its round; see the debug log");
@@ -506,13 +631,15 @@ impl App {
             return false;
         };
         let loaded = derive_and_store_agenda(db, &round, &snapshot).and_then(|items| {
+            let delta = round_delta_for(db, &round, &items)?;
             Ok((
                 items,
                 db.design_decisions_for_feature(&feature_id)?,
                 db.design_review_usage(&feature_id)?,
+                delta,
             ))
         });
-        let (items, decisions, mut usage_rows) = match loaded {
+        let (items, decisions, mut usage_rows, delta) = match loaded {
             Ok(loaded) => loaded,
             Err(err) => {
                 self.log_error("design-review", format!("cannot build agenda: {err:#}"));
@@ -541,6 +668,9 @@ impl App {
             list_scroll: 0,
             decisions,
             turns: Vec::new(),
+            turn_rounds: Default::default(),
+            show_earlier_accepted: false,
+            delta,
             content: String::new(),
             content_scroll: 0,
             content_width: 0,
@@ -566,40 +696,107 @@ impl App {
         room.selected = room
             .items
             .iter()
-            .position(|i| ItemState::parse(&i.state).awaits_reviewer())
+            .position(|i| ItemState::parse(&i.state).awaits_reviewer() && !room.is_hidden(i))
             .unwrap_or(0);
+        room.ensure_selected_visible();
         self.mode = AppMode::DesignReview(Box::new(room));
         self.design_review_load_selected();
         true
     }
 
-    /// The feature's latest round, created as round 1 on first open.
+    /// The last round's head commit when a new round may start (it was sent
+    /// back with changes requested): the background snapshot compares the
+    /// working tree against it.
+    fn design_review_previous_head(&self, feature_id: &str) -> Option<String> {
+        let latest = self
+            .db
+            .as_ref()?
+            .design_review_latest_round(feature_id)
+            .ok()??;
+        (latest.verdict.as_deref() == Some(VERDICT_CHANGES_REQUESTED))
+            .then_some(latest.head_commit)
+            .flatten()
+    }
+
+    /// The round the room opens on, and whether it was just started. The
+    /// feature's latest round is reopened unless it was sent back with
+    /// changes requested and either the diff changed since or the developer
+    /// has replied since; then the next round starts, carrying the latest
+    /// round's items. The first open creates round 1.
     fn ensure_design_review_round(
         &self,
         project_id: &str,
         feature_id: &str,
         snapshot: &RoomSnapshot,
-    ) -> Result<DesignReviewRound> {
+    ) -> Result<(DesignReviewRound, bool)> {
         let db = self
             .db
             .as_ref()
             .ok_or_else(|| anyhow::anyhow!("no database"))?;
-        if let Some(round) = db.design_review_latest_round(feature_id)? {
-            return Ok(round);
-        }
-        let round = DesignReviewRound {
+        let now = crate::db::learning::now_timestamp();
+        let new_round = |number: i64| DesignReviewRound {
             id: uuid::Uuid::new_v4().to_string(),
             feature_id: feature_id.to_string(),
             project_id: project_id.to_string(),
-            round: 1,
+            round: number,
             base_commit: snapshot.base_commit.clone(),
             head_commit: snapshot.head_commit.clone(),
             diff_fingerprint: snapshot.fingerprint.clone(),
             verdict: None,
-            created_at: crate::db::learning::now_timestamp(),
+            created_at: now.clone(),
         };
-        db.insert_design_review_round(&round)?;
-        Ok(round)
+        let Some(latest) = db.design_review_latest_round(feature_id)? else {
+            let round = new_round(1);
+            db.insert_design_review_round(&round)?;
+            return Ok((round, false));
+        };
+        if latest.verdict.as_deref() != Some(VERDICT_CHANGES_REQUESTED) {
+            return Ok((latest, false));
+        }
+        let changed = rounds::fingerprint_changed(
+            latest.diff_fingerprint.as_deref(),
+            snapshot.fingerprint.as_deref(),
+        );
+        let replied = match db.design_review_round_finished_at(&latest.id)? {
+            Some(finished) => {
+                let replies = db.design_review_developer_reply_turns(&latest.id)?;
+                rounds::any_after(&finished, replies.iter().map(|(_, at)| at.as_str()))
+            }
+            None => false,
+        };
+        if !changed && !replied {
+            return Ok((latest, false));
+        }
+
+        let next = new_round(latest.round + 1);
+        let previous_items = db.design_review_items(&latest.id)?;
+        // One transaction: a round without its carried items would open as an
+        // empty agenda that the next open takes for the round's own.
+        db.design_review_transaction(|db| {
+            db.insert_design_review_round(&next)?;
+            for item in previous_items
+                .iter()
+                .filter(|i| i.stale != Staleness::Retired)
+            {
+                let (state, carried_as) = rounds::carry_state(
+                    ItemState::parse(&item.state),
+                    &item.paths,
+                    snapshot.changed_since.as_deref(),
+                );
+                db.insert_design_review_item(&DesignReviewItem {
+                    id: uuid::Uuid::new_v4().to_string(),
+                    round_id: next.id.clone(),
+                    state: state.as_str().to_string(),
+                    carried_from: Some(item.id.clone()),
+                    carried_as: carried_as.map(|c| c.as_str().to_string()),
+                    created_at: now.clone(),
+                    updated_at: now.clone(),
+                    ..item.clone()
+                })?;
+            }
+            Ok(())
+        })?;
+        Ok((next, true))
     }
 
     /// Close the room and return to the session view it came from. The
@@ -677,11 +874,17 @@ impl App {
             Ok(items) => {
                 let selected_id = room.selected_item().map(|i| i.id.clone());
                 room.items = items;
+                if let Ok(Some(round)) = db.design_review_round(&room.round_id)
+                    && let Ok(delta) = round_delta_for(db, &round, &room.items)
+                {
+                    room.delta = delta;
+                }
                 let position = selected_id
                     .and_then(|id| room.items.iter().position(|i| i.id == id))
                     .unwrap_or(0);
                 let moved = position != room.selected;
                 room.selected = position.min(room.items.len().saturating_sub(1));
+                room.ensure_selected_visible();
                 moved
             }
             Err(err) => {
@@ -704,15 +907,31 @@ impl App {
         let Some(room) = self.design_review_room_mut() else {
             return;
         };
-        if room.items.is_empty() {
-            return;
+        let mut next = room.selected;
+        for _ in 0..delta.unsigned_abs() {
+            match room.step_visible(next, delta > 0) {
+                Some(step) => next = step,
+                None => break,
+            }
         }
-        let next = room
-            .selected
-            .saturating_add_signed(delta)
-            .min(room.items.len() - 1);
         if next != room.selected {
             room.selected = next;
+            self.design_review_load_selected();
+        }
+    }
+
+    /// `z`: show or hide the items that arrived accepted from earlier rounds.
+    pub fn design_review_toggle_earlier_accepted(&mut self) {
+        let Some(room) = self.design_review_room_mut() else {
+            return;
+        };
+        if room.earlier_accepted_count() == 0 {
+            return;
+        }
+        let before = room.selected_item().map(|i| i.id.clone());
+        room.show_earlier_accepted = !room.show_earlier_accepted;
+        room.ensure_selected_visible();
+        if room.selected_item().map(|i| i.id.clone()) != before {
             self.design_review_load_selected();
         }
     }
@@ -758,10 +977,11 @@ impl App {
             },
             (None, _) => NOT_PREPARED.to_string(),
         };
-        match db.design_review_turns(&item.id) {
-            Ok(turns) => room.turns = turns,
+        match db.design_review_thread(&item.id) {
+            Ok(chain) => room.set_thread(chain),
             Err(err) => {
                 room.turns.clear();
+                room.turn_rounds.clear();
                 errors.push(format!("cannot read thread: {err}"));
             }
         }

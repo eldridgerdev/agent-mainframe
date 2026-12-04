@@ -284,6 +284,10 @@ pub(super) fn run(conn: &Connection) -> Result<()> {
             "Design Review: developer windows for measured L3 and refinement spend",
             MIGRATION_051,
         ),
+        (
+            "Design Review: carry agenda items into later rounds",
+            MIGRATION_052,
+        ),
     ];
 
     check_for_migration_drift(conn, migrations)?;
@@ -1414,8 +1418,19 @@ CREATE TABLE design_review_windows (
 CREATE INDEX idx_design_review_windows_open ON design_review_windows (feature_id, closed_at);
 ";
 
+/// Round two. `carried_from` is the item's id in the previous round (NULL for
+/// an item first derived in its own round). `carried_as` records how a carried
+/// item arrived: `accepted` (kept accepted, shown behind the delta agenda's
+/// summary row) or `reopened` (was accepted, its files changed since, so it is
+/// pending again); NULL otherwise.
+const MIGRATION_052: &str = "
+ALTER TABLE design_review_items ADD COLUMN carried_from TEXT;
+ALTER TABLE design_review_items ADD COLUMN carried_as TEXT;
+";
+
 /// Reverses `MIGRATION_049` (and `MIGRATION_050`, which only adds a column to
-/// a table this drops), and `MIGRATION_051`, for tests that rebuild an older schema by peeling
+/// a table this drops), `MIGRATION_051`, and `MIGRATION_052` (whose columns
+/// live on a table this drops), for tests that rebuild an older schema by peeling
 /// later migrations off a fully migrated database.
 #[cfg(test)]
 pub(super) const UNDO_MIGRATION_049: &str = "
@@ -1476,7 +1491,7 @@ mod tests {
                 row.get(0)
             })
             .unwrap();
-        assert_eq!(version, 51);
+        assert_eq!(version, 52);
     }
 
     /// The tables a DB last touched around v018 actually has: 001's base schema,
@@ -1515,7 +1530,7 @@ mod tests {
             .unwrap();
         // `run` doesn't stop at 019 — it carries on through every later
         // migration, so the DB lands at the newest version, not at 19.
-        assert_eq!(version, 51);
+        assert_eq!(version, 52);
         for table in ["learning_sessions", "learning_qa"] {
             let found: i64 = conn
                 .query_row(
@@ -1610,7 +1625,7 @@ mod tests {
         let version: i64 = conn
             .query_row("SELECT MAX(version) FROM schema_version", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(version, 51);
+        assert_eq!(version, 52);
     }
 
     #[test]
@@ -2037,7 +2052,7 @@ mod tests {
         let version: i64 = conn
             .query_row("SELECT MAX(version) FROM schema_version", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(version, 51);
+        assert_eq!(version, 52);
     }
 
     /// Replaying `run` over an already-migrated DB is a no-op, so a rollback to
@@ -2050,7 +2065,7 @@ mod tests {
         let rows: i64 = conn
             .query_row("SELECT COUNT(*) FROM schema_version", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(rows, 51);
+        assert_eq!(rows, 52);
     }
 
     /// `amf.db` is shared by every checkout on the machine, keyed only by
@@ -2219,7 +2234,7 @@ mod tests {
                 row.get(0)
             })
             .unwrap();
-        assert_eq!(version, 51);
+        assert_eq!(version, 52);
     }
 
     /// Migration 010 re-keys triage on `PR# + comment id`: rows that the old
@@ -2391,6 +2406,8 @@ mod tests {
         super::run(&conn).unwrap();
         conn.execute_batch(
             "DROP TABLE design_review_windows;
+             ALTER TABLE design_review_items DROP COLUMN carried_from;
+             ALTER TABLE design_review_items DROP COLUMN carried_as;
              ALTER TABLE design_review_outbox_offsets DROP COLUMN tail_sha256;
              DELETE FROM schema_version WHERE version >= 50;
              INSERT INTO design_review_outbox_offsets
@@ -2417,6 +2434,8 @@ mod tests {
         super::run(&conn).unwrap();
         conn.execute_batch(
             "DROP TABLE design_review_windows;
+             ALTER TABLE design_review_items DROP COLUMN carried_from;
+             ALTER TABLE design_review_items DROP COLUMN carried_as;
              DELETE FROM schema_version WHERE version >= 51;",
         )
         .unwrap();
@@ -2446,6 +2465,43 @@ mod tests {
         let left: i64 = conn
             .query_row(
                 "SELECT COUNT(*) FROM sqlite_master WHERE name = 'design_review_windows'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(left, 0);
+    }
+
+    /// An existing v51 database gains the nullable carry columns on its items,
+    /// and the shared reversal peels them off with the table.
+    #[test]
+    fn migration_052_adds_item_carry_columns_and_reverses() {
+        let conn = Connection::open_in_memory().unwrap();
+        super::run(&conn).unwrap();
+        conn.execute_batch(
+            "ALTER TABLE design_review_items DROP COLUMN carried_from;
+             ALTER TABLE design_review_items DROP COLUMN carried_as;
+             DELETE FROM schema_version WHERE version >= 52;
+             INSERT INTO design_review_items
+                (id, round_id, feature_id, project_id, position, kind, title, paths,
+                 state, created_at, updated_at)
+             VALUES ('i1', 'r', 'f', 'p', 0, 'brief', 'Brief', '[]', 'pending', 't', 't');",
+        )
+        .unwrap();
+        super::run(&conn).unwrap();
+        let (from, how): (Option<String>, Option<String>) = conn
+            .query_row(
+                "SELECT carried_from, carried_as FROM design_review_items WHERE id = 'i1'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!((from, how), (None, None));
+
+        conn.execute_batch(super::UNDO_MIGRATION_049).unwrap();
+        let left: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE name = 'design_review_items'",
                 [],
                 |r| r.get(0),
             )

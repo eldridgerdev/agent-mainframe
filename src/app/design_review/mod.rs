@@ -196,3 +196,26 @@ pub(crate) fn room_snapshot_for_test(files: Vec<crate::diff::DiffFile>) -> snaps
         ..Default::default()
     }
 }
+
+/// A snapshot with a given diff fingerprint and the files changed since the
+/// previous round's head, for the round-two tests.
+#[cfg(test)]
+pub(crate) fn round_snapshot_for_test(
+    fingerprint: Option<&str>,
+    changed_since: Option<Vec<String>>,
+) -> snapshot::RoomSnapshot {
+    snapshot::RoomSnapshot {
+        fingerprint: fingerprint.map(str::to_string),
+        changed_since,
+        ..Default::default()
+    }
+}
+
+/// [`snapshot::load_room_snapshot`], for tests that read a real repository.
+#[cfg(test)]
+pub(crate) fn load_room_snapshot_for_test(
+    workdir: &std::path::Path,
+    previous_head: Option<&str>,
+) -> snapshot::RoomSnapshot {
+    snapshot::load_room_snapshot(workdir, previous_head)
+}

@@ -151,7 +151,13 @@ fn eligibility(room: &DesignReviewRoom, item_id: &str) -> Result<(), String> {
     if latest_question(&room.turns).is_none() {
         return Err("Ask a question first (s), then send it to the developer".to_string());
     }
-    if room.turns.iter().any(is_pending_developer_turn) {
+    // Only the item's own turns count: a pending ask on an ancestor from an
+    // earlier round was never going to be answered for this item.
+    if room
+        .turns
+        .iter()
+        .any(|t| t.item_id == item_id && is_pending_developer_turn(t))
+    {
         return Err("The developer has not answered this item yet".to_string());
     }
     Ok(())

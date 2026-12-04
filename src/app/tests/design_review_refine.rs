@@ -235,7 +235,7 @@ fn finishing_with_changes_persists_the_verdict_and_pastes_the_brief_to_the_sessi
         \x20 amf review reply C1 --done \"<what changed>\"\n\
         \x20 amf review reply C1 --pushback \"<why not>\"\n\
         \x20 amf review reply Q1 --answer \"<answer>\"\n\
-        If a change replaces a recorded decision, add one with --supersedes 4 (the replaced decision's number).\n";
+        If a change replaces a recorded decision, add one with --supersedes <number of the decision it replaces>.\n";
     assert_eq!(pasted[0].2, expected);
     assert!(matches!(app.mode, AppMode::Viewing(_)));
 

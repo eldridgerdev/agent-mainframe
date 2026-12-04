@@ -422,7 +422,7 @@ Q1 [Decision 7] Why not one table per review?
 Reply once per item, one line:
   amf review reply C1 --done "<what changed>"
   amf review reply C2 --pushback "<why not>"
-If a change replaces a recorded decision, add one with --supersedes 4 (the replaced decision's number).
+If a change replaces a recorded decision, add one with --supersedes <number of the decision it replaces>.
 ```
 
 It goes to the destination chosen in the existing `review_destination`

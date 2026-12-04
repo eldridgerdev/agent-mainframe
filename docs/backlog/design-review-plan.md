@@ -798,6 +798,22 @@ uses the same ledger to check this table against a real feature.
 - [ ] Round two: incremental packet, delta agenda
 - [x] Approval and decision status
 
+### Next — Readable decision names
+
+Short labels such as `d4` are confusing on first sight. Use the whole word
+everywhere a person or agent reads one, and keep accepting the old form.
+
+- [ ] Show `Decision 4` instead of `d4` in the agenda titles, the brief's
+      item tags (`C1 [Decision 4: <title>]`), the presenter and packet
+      context lines, and the CLI's confirmation (`Decision 4 recorded`)
+- [ ] `--supersedes` takes the number (`--supersedes 4`) and still accepts
+      `d4` and `D4`; the brief's reply instructions show the new form
+- [ ] An ask item reads `Decision 4 asks: <question>` instead of `d4?`
+- [ ] Existing rows: re-derivation rewrites stored agenda titles; nothing
+      else stores the label
+- [ ] The always-on instruction block stays under its 640-byte cap
+- [ ] Feature note and tests updated
+
 ### Phase 5 — After dogfooding
 
 - [ ] Project decision memory in the Fit section

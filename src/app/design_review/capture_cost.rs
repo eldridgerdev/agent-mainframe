@@ -5,11 +5,12 @@
 //! rows in one transaction. The arithmetic is pure and lives in
 //! `crate::design_review::capture_cost`.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, channel};
 
 use chrono::{DateTime, Utc};
 
+use super::developer::parse_turn_time;
 use crate::app::setup::DESIGN_REVIEW_BLOCK;
 use crate::app::{App, AppMode};
 use crate::design_review::capture_cost::{CaptureContext, capture_rows, decision_record_bytes};
@@ -53,10 +54,10 @@ impl CaptureRuntime {
 }
 
 impl App {
-    /// Recompute the feature's estimated capture rows in the background. Does
-    /// nothing for a feature without Design Review on a Claude agent, or
-    /// without the database.
-    pub(crate) fn refresh_design_review_capture(&mut self, pi: usize, fi: usize, round: u32) {
+    /// Recompute the feature's estimated capture rows in the background, each
+    /// call tagged with the round open at its time. Does nothing for a feature
+    /// without Design Review on a Claude agent, or without the database.
+    pub(crate) fn refresh_design_review_capture(&mut self, pi: usize, fi: usize) {
         let Some(db) = self.db.as_ref() else {
             return;
         };
@@ -72,23 +73,28 @@ impl App {
         let (feature_id, project_id) = (feature.id.clone(), project.id.clone());
         let since = feature.created_at;
 
-        // Every Claude session id AMF knows for the feature: each session's
-        // current id and the ids stored on its windows.
-        let mut ids: Vec<String> = Vec::new();
-        let mut remember = |id: &str| {
-            if !ids.iter().any(|known| known == id) {
-                ids.push(id.to_string());
+        // Every Claude session id AMF knows for the feature, with the
+        // directory its transcript is filed under: each session's current id
+        // (the feature's workdir) and the ids stored on its windows (the
+        // window's own workdir).
+        let mut ids: Vec<(String, String)> = Vec::new();
+        let mut remember = |id: &str, workdir: &str| {
+            if !ids.iter().any(|(known, dir)| known == id && dir == workdir) {
+                ids.push((id.to_string(), workdir.to_string()));
             }
         };
+        let feature_workdir = feature.workdir.to_string_lossy().into_owned();
         for session in &feature.sessions {
             if let Some(id) = &session.claude_session_id {
-                remember(id);
+                remember(id, &feature_workdir);
             }
         }
         match db.design_review_windows_for_feature(&feature_id) {
             Ok(windows) => {
-                for id in windows.iter().flat_map(|w| &w.claude_session_ids) {
-                    remember(id);
+                for w in &windows {
+                    for id in &w.claude_session_ids {
+                        remember(id, &w.workdir);
+                    }
                 }
             }
             Err(err) => {
@@ -125,11 +131,35 @@ impl App {
                     return;
                 }
             };
-        let paths: Vec<PathBuf> = ids
-            .iter()
-            .filter_map(|id| session_paths(&self.token_tracker, &feature.workdir, id))
-            .flatten()
-            .collect();
+        let rounds: Vec<(u32, DateTime<Utc>)> = match db.design_review_rounds(&feature_id) {
+            Ok(list) => list
+                .iter()
+                .filter_map(|r| {
+                    Some((
+                        u32::try_from(r.round).ok()?,
+                        parse_turn_time(&r.created_at)?,
+                    ))
+                })
+                .collect(),
+            Err(err) => {
+                self.log_warn(
+                    "design-review",
+                    format!("cannot read the rounds for capture estimates: {err:#}"),
+                );
+                return;
+            }
+        };
+        let mut paths: Vec<PathBuf> = Vec::new();
+        for (id, workdir) in &ids {
+            for path in session_paths(&self.token_tracker, Path::new(workdir), id)
+                .into_iter()
+                .flatten()
+            {
+                if !paths.contains(&path) {
+                    paths.push(path);
+                }
+            }
+        }
         let fallback = self.config.token_pricing.clone();
 
         let runtime = &mut self.design_review_packet.capture;
@@ -144,7 +174,7 @@ impl App {
                 DESIGN_REVIEW_BLOCK.len(),
                 &decisions,
                 since,
-                CaptureContext { round },
+                &CaptureContext { rounds },
                 &fallback,
             );
             let _ = tx.send(CaptureResult {
@@ -163,6 +193,11 @@ impl App {
                 continue;
             }
             self.design_review_packet.capture.pending = None;
+            // A feature deleted while the worker ran gets no rows: the ledger
+            // has no foreign key, so nothing would remove them.
+            if self.feature_indices_by_id(&result.feature_id).is_none() {
+                continue;
+            }
             let Some(db) = self.db.as_ref() else {
                 continue;
             };
@@ -193,13 +228,11 @@ impl App {
     /// follows when they arrive) and re-read the ledger now.
     pub fn design_review_refresh_usage(&mut self) {
         let target = match &self.mode {
-            AppMode::DesignReview(room) => self
-                .feature_indices_by_id(&room.feature_id)
-                .map(|(pi, fi)| (pi, fi, u32::try_from(room.round).unwrap_or(0))),
+            AppMode::DesignReview(room) => self.feature_indices_by_id(&room.feature_id),
             _ => None,
         };
-        if let Some((pi, fi, round)) = target {
-            self.refresh_design_review_capture(pi, fi, round);
+        if let Some((pi, fi)) = target {
+            self.refresh_design_review_capture(pi, fi);
         }
         self.design_review_reload_usage();
     }

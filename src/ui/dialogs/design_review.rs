@@ -643,11 +643,7 @@ fn draw_help(frame: &mut Frame, theme: &Theme) {
         entry("g", "Group by phase, task, agent, model, item or round"),
         entry("Enter", "Open a group's calls"),
         entry("y", "Copy the table as Markdown"),
-        entry("r", "Reload the ledger"),
-        entry(
-            "",
-            "Capture rows are estimated from the transcript's call count; refreshed on open and r",
-        ),
+        entry("r", "Recompute estimates and reload"),
         Line::raw(""),
         Line::from(Span::styled(
             "~ estimated   * price assumed   - unavailable",

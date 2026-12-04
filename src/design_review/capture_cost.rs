@@ -18,10 +18,25 @@ use crate::token_tracking::TokenPricingConfig;
 /// the command, its flag names and quoting.
 const DECISION_COMMAND_OVERHEAD_BYTES: usize = 48;
 
-/// What the rows are tagged with.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// What the rows are tagged with: each round's number and creation time,
+/// oldest first. A call belongs to the newest round created at or before it;
+/// calls before the first round belong to the first round, and with no rounds
+/// at all to round 1. Each row keeps its round across recomputes, so a later
+/// round never absorbs an earlier round's spend.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CaptureContext {
-    pub round: u32,
+    pub rounds: Vec<(u32, DateTime<Utc>)>,
+}
+
+impl CaptureContext {
+    fn round_at(&self, at: DateTime<Utc>) -> u32 {
+        self.rounds
+            .iter()
+            .rev()
+            .find(|(_, start)| *start <= at)
+            .or(self.rounds.first())
+            .map_or(1, |(round, _)| *round)
+    }
 }
 
 /// Bytes of one decision as the agent wrote it: the command overhead plus
@@ -43,13 +58,12 @@ pub fn decision_record_bytes(
         + paths.iter().map(String::len).sum::<usize>()
 }
 
-/// Token counts per model, in first-seen order.
-/// Per-model totals. The cost is summed per call, not priced from the
+/// Per-round, per-model totals, in first-seen order. The cost is summed per call, not priced from the
 /// summed counts: a long-prompt tier is chosen by the real call's prompt
 /// size, which the summed estimate says nothing about.
 struct PerModel<'a> {
     fallback: &'a TokenPricingConfig,
-    models: Vec<(String, TokenCounts, DateTime<Utc>, f64)>,
+    models: Vec<(u32, String, TokenCounts, DateTime<Utc>, f64)>,
 }
 
 impl<'a> PerModel<'a> {
@@ -61,20 +75,26 @@ impl<'a> PerModel<'a> {
     }
 
     /// Add `counts` carried (or written) by the call `entry`, priced at the
-    /// tier `entry`'s own prompt selects.
-    fn add(&mut self, entry: &UsageEntry, counts: TokenCounts, at: DateTime<Utc>) {
+    /// tier `entry`'s own prompt selects, in `round`.
+    fn add(&mut self, round: u32, entry: &UsageEntry, counts: TokenCounts, at: DateTime<Utc>) {
         let cost = call_cost(
             &counts,
             entry,
             &lookup_with(&entry.model, self.fallback).rates,
         );
-        match self.models.iter_mut().find(|(m, ..)| *m == entry.model) {
-            Some((_, total, first, sum)) => {
+        match self
+            .models
+            .iter_mut()
+            .find(|(r, m, ..)| *r == round && *m == entry.model)
+        {
+            Some((_, _, total, first, sum)) => {
                 *total = total.plus(&counts);
                 *first = (*first).min(at);
                 *sum += cost;
             }
-            None => self.models.push((entry.model.clone(), counts, at, cost)),
+            None => self
+                .models
+                .push((round, entry.model.clone(), counts, at, cost)),
         }
     }
 }
@@ -109,17 +129,12 @@ fn carried(tokens: u64, entry: &UsageEntry) -> TokenCounts {
     }
 }
 
-fn rows_for(
-    per_model: PerModel,
-    task: Task,
-    ctx: CaptureContext,
-    fallback: &TokenPricingConfig,
-) -> Vec<LedgerRow> {
+fn rows_for(per_model: PerModel, task: Task, fallback: &TokenPricingConfig) -> Vec<LedgerRow> {
     per_model
         .models
         .into_iter()
-        .filter(|(_, counts, ..)| !counts.is_zero())
-        .map(|(model, counts, started_at, cost)| {
+        .filter(|(_, _, counts, ..)| !counts.is_zero())
+        .map(|(round, model, counts, started_at, cost)| {
             let mut row = LedgerRow::from_counts(
                 LedgerContext {
                     phase: Phase::Capture,
@@ -128,7 +143,7 @@ fn rows_for(
                     harness: "claude".to_string(),
                     model,
                     reasoning: String::new(),
-                    round: ctx.round,
+                    round,
                     agenda_item: None,
                 },
                 counts,
@@ -150,16 +165,18 @@ fn rows_for(
 }
 
 /// The estimated capture rows: one `instruction-carry` row and one
-/// `decision-record` row per model that made a main-session call at or after
-/// `since`. `decisions` is each decision's creation time and record bytes. No
-/// calls, no rows. A row stands for all that model's calls, so the Usage
-/// tab's call count is the number of models.
+/// `decision-record` row per round and model with a main-session call at or
+/// after `since`. A call's tokens go to the round `ctx` gives its time, a
+/// record's write to the round of its creation time. `decisions` is each
+/// decision's creation time and record bytes. No calls, no rows. A row stands
+/// for all that model's calls in its round, so the Usage tab's call count is
+/// the number of (round, model) pairs.
 pub fn capture_rows(
     entries: &[UsageEntry],
     instruction_bytes: usize,
     decisions: &[(DateTime<Utc>, usize)],
     since: DateTime<Utc>,
-    ctx: CaptureContext,
+    ctx: &CaptureContext,
     fallback: &TokenPricingConfig,
 ) -> Vec<LedgerRow> {
     let mut calls: Vec<&UsageEntry> = entries
@@ -175,7 +192,12 @@ pub fn capture_rows(
     let mut instruction = PerModel::new(fallback);
     if instruction_tokens > 0 {
         for entry in &calls {
-            instruction.add(entry, carried(instruction_tokens, entry), entry.timestamp);
+            instruction.add(
+                ctx.round_at(entry.timestamp),
+                entry,
+                carried(instruction_tokens, entry),
+                entry.timestamp,
+            );
         }
     }
 
@@ -193,6 +215,7 @@ pub fn capture_rows(
             .find(|e| e.timestamp <= *created_at)
             .unwrap_or(&calls[0]);
         records.add(
+            ctx.round_at(*created_at),
             writer,
             TokenCounts {
                 output: Some(tokens),
@@ -201,12 +224,17 @@ pub fn capture_rows(
             *created_at,
         );
         for entry in calls.iter().filter(|e| e.timestamp > *created_at) {
-            records.add(entry, carried(tokens, entry), entry.timestamp);
+            records.add(
+                ctx.round_at(entry.timestamp),
+                entry,
+                carried(tokens, entry),
+                entry.timestamp,
+            );
         }
     }
 
-    let mut rows = rows_for(instruction, Task::InstructionCarry, ctx, fallback);
-    rows.extend(rows_for(records, Task::DecisionRecord, ctx, fallback));
+    let mut rows = rows_for(instruction, Task::InstructionCarry, fallback);
+    rows.extend(rows_for(records, Task::DecisionRecord, fallback));
     rows
 }
 
@@ -241,7 +269,9 @@ mod tests {
     }
 
     fn ctx() -> CaptureContext {
-        CaptureContext { round: 2 }
+        CaptureContext {
+            rounds: vec![(2, at(-60))],
+        }
     }
 
     fn rows(
@@ -254,7 +284,7 @@ mod tests {
             instruction,
             decisions,
             t0(),
-            ctx(),
+            &ctx(),
             &TokenPricingConfig::default(),
         )
     }
@@ -343,6 +373,40 @@ mod tests {
         let haiku = records.iter().find(|r| r.model == HAIKU).unwrap();
         assert_eq!(haiku.counts.cache_read, Some(200));
         assert_eq!(haiku.counts.output, None);
+    }
+
+    #[test]
+    fn calls_split_by_the_round_open_at_their_time() {
+        // Round 1 opened at minute 2, round 2 at minute 4. The call before
+        // round 1 belongs to round 1.
+        let entries = [
+            call(FABLE, 1, 0, false),
+            call(FABLE, 3, 0, false),
+            call(FABLE, 5, 0, false),
+        ];
+        let ctx = CaptureContext {
+            rounds: vec![(1, at(2)), (2, at(4))],
+        };
+        let out = capture_rows(
+            &entries,
+            400,
+            &[(at(3), 400)],
+            t0(),
+            &ctx,
+            &TokenPricingConfig::default(),
+        );
+        let carry = of(&out, Task::InstructionCarry);
+        let by_round = |round: u32| carry.iter().find(|r| r.round == round).unwrap();
+        assert_eq!(by_round(1).counts.input, Some(200));
+        assert_eq!(by_round(1).started_at, at(1));
+        assert_eq!(by_round(2).counts.input, Some(100));
+        assert_eq!(by_round(2).started_at, at(5));
+        let records = of(&out, Task::DecisionRecord);
+        let write = records.iter().find(|r| r.round == 1).unwrap();
+        assert_eq!(write.counts.output, Some(100));
+        let carried = records.iter().find(|r| r.round == 2).unwrap();
+        assert_eq!(carried.counts.input, Some(100));
+        assert_eq!(carried.counts.output, None);
     }
 
     #[test]

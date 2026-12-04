@@ -250,6 +250,18 @@ pub fn latest_round(conn: &Connection, feature_id: &str) -> Result<Option<Design
         .optional()?)
 }
 
+/// The feature's rounds, oldest first.
+pub fn rounds_for_feature(conn: &Connection, feature_id: &str) -> Result<Vec<DesignReviewRound>> {
+    let mut stmt = conn.prepare(&format!(
+        "SELECT {ROUND_COLUMNS} FROM design_review_rounds WHERE feature_id = ?1
+         ORDER BY round ASC"
+    ))?;
+    let rounds = stmt
+        .query_map(params![feature_id], round_from_row)?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rounds)
+}
+
 /// One round by id, if it still exists.
 pub fn round_by_id(conn: &Connection, round_id: &str) -> Result<Option<DesignReviewRound>> {
     Ok(conn

@@ -160,11 +160,12 @@ impl Fixture {
     }
 
     fn transcript(&self, id: &str, lines: &[String]) {
-        let dir = self
-            .home
-            .path()
-            .join(".claude/projects")
-            .join(encode(self.dir.path()));
+        self.transcript_in(self.dir.path(), id, lines);
+    }
+
+    /// A transcript filed under the session cwd `cwd`.
+    fn transcript_in(&self, cwd: &Path, id: &str, lines: &[String]) {
+        let dir = self.home.path().join(".claude/projects").join(encode(cwd));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join(format!("{id}.jsonl")), lines.join("\n") + "\n").unwrap();
     }
@@ -330,6 +331,63 @@ fn a_session_id_stored_only_on_a_closed_window_is_included() {
     let carry = fx.capture("instruction-carry");
     assert_eq!(carry.len(), 1);
     assert_eq!(carry[0].cache_read, Some(instruction_tokens()));
+}
+
+#[test]
+fn a_window_id_resolves_against_the_windows_own_workdir() {
+    let mut fx = Fixture::new();
+    let elsewhere = TempDir::new().unwrap();
+    fx.transcript_in(
+        elsewhere.path(),
+        "root-1",
+        &[line("r1", FABLE, fx.at(60), CACHED)],
+    );
+    let window = DesignReviewWindow {
+        id: "w1".into(),
+        feature_id: "feat-1".into(),
+        project_id: fx.app.store.projects[0].id.clone(),
+        round: 1,
+        phase: "refine".into(),
+        task: "refinement".into(),
+        agenda_item: None,
+        labels: vec![],
+        turn_ids: vec![],
+        amf_session_id: "gone".into(),
+        claude_session_ids: vec!["root-1".into()],
+        workdir: elsewhere.path().to_string_lossy().into_owned(),
+        started_at: fx.at(30),
+        closed_at: Some(fx.at(100)),
+        close_reason: Some("replied".into()),
+    };
+    fx.app
+        .db
+        .as_ref()
+        .unwrap()
+        .insert_design_review_window(&window)
+        .unwrap();
+    fx.open();
+    let carry = fx.capture("instruction-carry");
+    assert_eq!(carry.len(), 1);
+    assert_eq!(carry[0].cache_read, Some(instruction_tokens()));
+}
+
+#[test]
+fn a_result_for_a_deleted_feature_is_not_written() {
+    let mut fx = Fixture::new();
+    fx.transcript(CLAUDE_ID, &[line("r1", FABLE, fx.at(60), CACHED)]);
+    fx.open();
+    let before = fx.capture("instruction-carry");
+    fx.transcript(
+        CLAUDE_ID,
+        &[
+            line("r1", FABLE, fx.at(60), CACHED),
+            line("r2", FABLE, fx.at(120), CACHED),
+        ],
+    );
+    fx.app.refresh_design_review_capture(0, 0);
+    fx.app.store.projects[0].features.clear();
+    fx.settle();
+    assert_eq!(fx.capture("instruction-carry"), before);
 }
 
 #[test]

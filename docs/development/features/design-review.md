@@ -35,7 +35,6 @@ src/app/design_review/      # App glue
 ├── actions.rs   # accept / note / request change / ask, open files
 ├── presenter.rs # question ladder L1/L2: estimate, confirm, run, fill turn
 ├── capture_cost.rs # estimated capture rows: worker read, replace, poll
-├── capture_cost.rs  # estimated capture rows: worker read, replace, poll
 ├── usage_tab.rs # ledger reload, grouping, drill-down, copy
 ├── finish.rs    # `f`: brief + destination + dispatch, or approval
 ├── developer.rs # question ladder L3 and developer windows (measured spend)
@@ -467,14 +466,16 @@ or `q` returns to the session view. The room creates no session row.
 The agent's capture work is not measurable per turn, so its cost is
 estimated (`design_review::capture_cost`, pure; glue in
 `app/design_review/capture_cost.rs`). Rows have phase `capture`, agent
-`developer`, provenance `estimated`, the room's current round and no agenda
-item.
+`developer`, provenance `estimated`, the round open at the call's time (see
+**Round** below) and no agenda item.
 
 - **Source.** Main-session Claude transcript entries (`!from_subagent`) at or
   after `feature.created_at`, from every Claude session id AMF knows for the
   feature: each session's current `claude_session_id` plus every id stored on
   its `design_review_windows` (open or closed), deduplicated and resolved with
-  `session_paths`. The project's transcript directory is not scanned, since
+  `session_paths` against the directory the transcript is filed under: the
+  feature's `workdir` for a session's current id, the window's own `workdir`
+  for a window's ids. The project's transcript directory is not scanned, since
   AMF's headless staff runs may write there. Subagent entries are excluded,
   because the instruction is not in a subagent's context. The mode can be set
   only at feature creation, so the instruction has been in `CLAUDE.local.md`
@@ -487,9 +488,15 @@ item.
   ask, paths as stored) / 4 are written as output at the model of the last
   call at or before its `created_at` (the first call's model when none), and
   carried by every later call, priced like the instruction.
-- **One row per model.** Counts of a model's calls are summed into one row
-  with `started_at` the first such call, so the Usage tab's call count for a
-  capture group is the number of models, not of API calls.
+- **Round.** A call belongs to the newest `design_review_rounds` row created
+  at or before it; calls before round 1 belong to round 1. A record's write
+  goes to the round of its `created_at`, each carry to the carrying call's
+  round. Rows therefore keep their round across recomputes: a new round never
+  absorbs an earlier round's spend.
+- **One row per round and model.** Counts of a model's calls in a round are
+  summed into one row with `started_at` the first such call, so the Usage
+  tab's call count for a capture group is the number of (round, model) pairs,
+  not of API calls.
 - **No calls, no rows.** Without a transcript the Usage tab shows no capture
   rows.
 - **Replaced on recompute.** The ledger's one exception to append-only:
@@ -500,7 +507,8 @@ item.
   mode on and a Claude agent. Paths, decisions and the instruction length are
   gathered on the UI thread; the transcripts are read and the rows computed on
   a worker (`CaptureRuntime`, counted by `PacketRuntime::pending`). Results
-  carry a request id and only the latest is written; the poll reloads the
+  carry a request id and only the latest is written, and only while the
+  feature still exists (the ledger has no foreign key); the poll reloads the
   Usage tab when the room is open on that feature. A failed write logs a
   warning and shows nothing.
 

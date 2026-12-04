@@ -132,7 +132,7 @@ impl DeveloperRuntime {
 }
 
 /// Parse a turn's `created_at` (`now_timestamp`'s UTC text format).
-fn parse_turn_time(text: &str) -> Option<DateTime<Utc>> {
+pub(super) fn parse_turn_time(text: &str) -> Option<DateTime<Utc>> {
     NaiveDateTime::parse_from_str(text, "%Y-%m-%d %H:%M:%S%.3f")
         .ok()
         .map(|naive| Utc.from_utc_datetime(&naive))

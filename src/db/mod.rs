@@ -926,6 +926,13 @@ impl AmfDb {
         design_review::latest_round(&self.conn, feature_id)
     }
 
+    pub fn design_review_rounds(
+        &self,
+        feature_id: &str,
+    ) -> Result<Vec<design_review::DesignReviewRound>> {
+        design_review::rounds_for_feature(&self.conn, feature_id)
+    }
+
     pub fn design_review_round(
         &self,
         round_id: &str,

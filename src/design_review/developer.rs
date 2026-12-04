@@ -328,7 +328,7 @@ mod tests {
             &[
                 (
                     "Q3".into(),
-                    "d4 Outbox file".into(),
+                    "Decision 4: Outbox file".into(),
                     "Why not one table\nper review?".into(),
                 ),
                 (
@@ -341,7 +341,7 @@ mod tests {
         assert!(text.starts_with(
             "Design review round 1: the reviewer has 2 question(s) for you. Answer each in one \
              line; do not change code for these.\n\n\
-             Q3 [d4 Outbox file] Why not one table per review?\n\
+             Q3 [Decision 4: Outbox file] Why not one table per review?\n\
              Q4 [unexplained: new dependency `ulid`] why why"
         ));
         assert!(text.contains("\nReply once per question:\n"));

@@ -2,6 +2,7 @@
 //! state machine each item moves through. Pure: the room persists what these
 //! functions return (`docs/development/features/design-review.md`).
 
+use super::record::decision_name;
 use crate::db::design_review::DesignDecision;
 use crate::design_packet::detectors::{DetectorHit, paths_intersect};
 
@@ -221,7 +222,7 @@ pub fn derive_agenda(inputs: &AgendaInputs) -> Vec<AgendaDraft> {
             kind: ItemKind::Decision,
             ref_key: d.uid.clone(),
             label: Some(format!("d{}", d.seq)),
-            title: format!("d{} {}", d.seq, d.title),
+            title: format!("{}: {}", decision_name(d.seq), d.title),
             paths: d.paths.clone(),
         });
     }
@@ -247,7 +248,7 @@ pub fn derive_agenda(inputs: &AgendaInputs) -> Vec<AgendaDraft> {
                 kind: ItemKind::Ask,
                 ref_key: d.uid.clone(),
                 label: Some(format!("d{}?", d.seq)),
-                title: format!("d{}? {ask}", d.seq),
+                title: format!("{} asks: {ask}", decision_name(d.seq)),
                 paths: d.paths.clone(),
             });
         }
@@ -274,7 +275,12 @@ fn bullet_list(items: &[String], code: bool) -> String {
 
 /// The content pane for a decision: kind, why, rejected options, ask, paths.
 pub fn decision_markdown(d: &DesignDecision) -> String {
-    let mut out = format!("# d{} {}\n\n**Kind:** {}\n\n", d.seq, d.title, d.kind);
+    let mut out = format!(
+        "# {}: {}\n\n**Kind:** {}\n\n",
+        decision_name(d.seq),
+        d.title,
+        d.kind
+    );
     out.push_str(&format!("## Why\n\n{}\n\n", d.why.trim()));
     if !d.rejected.is_empty() {
         out.push_str("## Rejected\n\n");
@@ -295,8 +301,12 @@ pub fn decision_markdown(d: &DesignDecision) -> String {
 pub fn ask_markdown(d: &DesignDecision) -> String {
     let ask = d.ask.as_deref().unwrap_or("").trim();
     let mut out = format!(
-        "# d{}? {}\n\nThe developer asked, about **d{} {}**:\n\n> {}\n\n",
-        d.seq, ask, d.seq, d.title, ask
+        "# {} asks: {}\n\nThe developer asked, about **{}: {}**:\n\n> {}\n\n",
+        decision_name(d.seq),
+        ask,
+        decision_name(d.seq),
+        d.title,
+        ask
     );
     if !d.paths.is_empty() {
         out.push_str("## Paths\n\n");
@@ -322,8 +332,8 @@ pub fn hit_markdown(summary: &str, paths: &[String]) -> String {
 /// invents a motive; a record with nothing to quote says so.
 pub fn record_answer(d: &DesignDecision) -> String {
     let mut out = format!(
-        "Recorded for d{} {}:\n\nWhy: {}",
-        d.seq,
+        "Recorded for {}: {}\n\nWhy: {}",
+        decision_name(d.seq),
         d.title,
         d.why.trim()
     );
@@ -557,12 +567,12 @@ mod tests {
                 "Architecture",
                 "Key flow",
                 "Fit",
-                "d1 title 1",
-                "d3 title 3",
+                "Decision 1: title 1",
+                "Decision 3: title 3",
                 "Unexplained changes",
                 "dependency in Cargo.toml",
                 "dependency in go.mod",
-                "d1? sure?",
+                "Decision 1 asks: sure?",
                 "Plan drift",
             ]
         );
@@ -624,9 +634,9 @@ mod tests {
         let by_title = |t: &str| merged.iter().find(|m| m.title == t).unwrap();
         assert_eq!(by_title("Brief").state, ItemState::Accepted);
         assert!(by_title("Brief").existing_id.is_some());
-        assert_eq!(by_title("d1 title 1").state, ItemState::Accepted);
-        assert_eq!(by_title("d2 title 2").state, ItemState::Pending);
-        assert_eq!(by_title("d2 title 2").existing_id, None);
+        assert_eq!(by_title("Decision 1: title 1").state, ItemState::Accepted);
+        assert_eq!(by_title("Decision 2: title 2").state, ItemState::Pending);
+        assert_eq!(by_title("Decision 2: title 2").existing_id, None);
         // New order follows the derivation.
         assert_eq!(
             merged.iter().map(|m| m.title.as_str()).collect::<Vec<_>>(),
@@ -700,7 +710,7 @@ mod tests {
         d.rejected = vec!["db write: contention".into()];
         let md = decision_markdown(&d);
         for want in [
-            "# d4 title 4",
+            "# Decision 4: title 4",
             "**Kind:** architecture",
             "## Why",
             "## Rejected",

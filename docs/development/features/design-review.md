@@ -51,7 +51,7 @@ src/app/setup.rs            # ensure_design_review_instructions()
 
 - **Write-only capture.** The agent records a decision with
   `amf decision add` and never reads a review artifact. The CLI prints
-  exactly one line (`d<N> recorded`, plus ` (truncated)` when a field was
+  exactly one line (`Decision <N> recorded`, plus ` (truncated)` when a field was
   cut) and, on error, one line on stderr with a non-zero exit.
 - **Outbox, not database, from the agent.** The CLI appends one JSON line to
   `<checkout>/.amf/design-review/outbox.jsonl` with a single `O_APPEND` write
@@ -61,7 +61,7 @@ src/app/setup.rs            # ensure_design_review_instructions()
   to one feature. `ensure_feature_review_instructions` calls `outbox::bind`
   for an active Design Review feature before its agent starts; it records the
   feature id in `.amf/design-review/owner` and, when another feature (or
-  nobody) owned the outbox, deletes it first, so the CLI numbers from `d1`
+  nobody) owned the outbox, deletes it first, so the CLI numbers from Decision 1
   again. Ingest skips an outbox the feature does not own. Two Design Review
   features on one checkout therefore take turns: lines the previous owner
   wrote after its last ingest are dropped when the other binds.
@@ -162,6 +162,8 @@ section with `AmfDb::latest_design_review_artifact(feature_id, section)`.
   template text (so a feature, project or global override invalidates only
   its section), the renderer limits and the staff harness, model and
   reasoning. A stored artifact with that hash is reused; nothing runs.
+  Renaming `d4` to `Decision 4` in the decision lines changed every context
+  once, so artifacts cached before that change were a one-time miss.
 - **One ledger row per call.** Every staff call, each diagram attempt and
   every failed or stale call, writes one `design_review_usage` row: phase
   `prepare`, task = section, agent = role, the harness, model and reasoning
@@ -241,9 +243,9 @@ or `q` returns to the session view. The room creates no session row.
   `prepare_design_review_packet`, then derives and stores the agenda. The
   room keeps the snapshot for re-deriving the agenda and for the presenter.
 - **Agenda derivation is pure** (`agenda::derive_agenda`): brief,
-  architecture, key flow, fit, each non-superseded decision (`d<seq> <title>`),
+  architecture, key flow, fit, each non-superseded decision (`Decision <seq>: <title>`),
   the `unexplained` artifact (only when stored), each uncovered detector hit,
-  each decision's `--ask` (`d<seq>? <ask>`), plan drift. Items are matched on
+  each decision's `--ask` (`Decision <seq> asks: <ask>`), plan drift. Items are matched on
   reopen by `(kind, ref_key)` (section key, decision uid, `<detector>:<path>`)
   in `merge_agenda`: a match keeps id, state and thread and takes the new
   position, title and paths; a new item is `pending`; an item the inputs no
@@ -406,14 +408,17 @@ or `q` returns to the session view. The room creates no session row.
   round's items outside the brief (accepted, in re-review) are reserved, so a
   new item never takes one and a reply's label names one item. They are
   stored in `design_review_items.label`, which also holds the agenda's `d4`
-  labels.
+  and `d4?` labels.
   `merge_agenda` keeps a stored `C<n>`/`Q<n>` label across re-derivation
-  (`brief::is_review_label`); nothing reads the `d<n>` value, since the brief
-  derives its tag from the item's decision.
+  (`brief::is_review_label`); nothing reads the stored `d<n>` value (an
+  internal key, never shown), since the brief derives its tag from the
+  item's decision. Every shown form uses the whole word (`Decision 4`),
+  including the content pane headings and the L0 answer.
 - **Brief shape** is plan section 5: a counts line, one line per item
-  (`C1 [d4 <title>] <request>`, `C2 [unexplained: <summary>] ...`,
-  `Q1 [d7] <question>`; the request is the item's newest reviewer turn, on one
-  line), then the reply instructions and the `--supersedes dN` line. Under
+  (`C1 [Decision 4: <title>] <request>`, `C2 [unexplained: <summary>] ...`,
+  `Q1 [Decision 7] <question>`; the request is the item's newest reviewer
+  turn, on one line), then the reply instructions and the supersedes line
+  (`--supersedes 4 (the number of the decision it replaces)`). Under
   2_000 estimated tokens (`estimate_tokens_from_bytes`, so 7_996 bytes is
   inline and 8_000 is not) the text is pasted; otherwise it is written to
   `<workdir>/.amf/design-review/round-N.md` (beside the outbox, so the same
@@ -439,7 +444,7 @@ or `q` returns to the session view. The room creates no session row.
   ` (truncated)` over 400 chars) or one error line with a non-zero exit (not
   `C<n>`/`Q<n>`, or a kind that does not fit the label). The CLI does not know
   the round, so the line carries none. `decision_add` counts decisions only, so
-  replies never shift `d<N>` numbers, and an outbox of decisions alone still
+  replies never shift decision numbers, and an outbox of decisions alone still
   parses.
 - **Reply ingest** (`replies::apply_reply`, one transaction per reply) finds the
   item by label in the newest round that has it, stores
@@ -448,14 +453,16 @@ or `q` returns to the session view. The room creates no session row.
   reviewer has moved the item on) and moves the item per the state machine.
   An `answer` also inserts a decision with `source = 'review'`, kind
   `tradeoff`, title the reviewer's question (80 chars), why the answer, uid
-  `review:<reply uid>`, `seq = 0` (the CLI numbers `d<N>` from the outbox, so
+  `review:<reply uid>`, `seq = 0` (the CLI numbers decisions from the outbox, so
   the review's records stay out of that sequence), and returns the question
   to pending. `derive_agenda` skips `review`-source decisions: they are memory,
   not review items. An unknown label, a kind that does not fit it, or a
   reply whose item's round is already approved is logged and skipped, so an
   approved review stays read-only.
 - **Supersedes.** Ingest marks the agent decision numbered by a later record's
-  `supersedes` (`d4`, `D4` or `4`, below the record's own `seq`) as
+  `supersedes` (`4`, `d4`, `D4`, `Decision 4`, `decision-4`; parsed
+  case-insensitively by `record::parse_decision_ref`, below the record's own
+  `seq`) as
   `superseded`; the next agenda derivation retires its item.
 - **Approval** sets the round's verdict `approved` and `finished_at` and marks
   every `open` decision of the feature `accepted` (superseded ones are left),

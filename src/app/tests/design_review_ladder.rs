@@ -411,7 +411,10 @@ fn l1_shows_the_estimate_writes_a_pending_turn_and_one_ledger_row() {
         .find(|r| r.task == "question-L1")
         .unwrap()
         .clone();
-    assert_eq!(labelled.item_label.as_deref(), Some("d1 Store module"));
+    assert_eq!(
+        labelled.item_label.as_deref(),
+        Some("Decision 1: Store module")
+    );
     assert_eq!(labelled.item.as_deref(), Some(item_id.as_str()), "id kept");
 }
 

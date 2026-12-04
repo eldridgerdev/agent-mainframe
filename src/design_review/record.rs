@@ -15,7 +15,7 @@ pub const REJECTED_MAX: usize = 3;
 pub const ASK_CAP: usize = 200;
 /// A developer's reply (`amf review reply`).
 pub const REPLY_CAP: usize = 400;
-/// `--supersedes` names an earlier record (`d4`); anything longer is noise.
+/// `--supersedes` names an earlier record (`4`); anything longer is noise.
 pub const SUPERSEDES_CAP: usize = 32;
 pub const PATHS_CAP: usize = 40;
 /// Best-effort cap on the per-record dirty snapshot.
@@ -148,10 +148,22 @@ pub struct DecisionRecord {
     pub ts: String,
 }
 
-/// The sequence number a `--supersedes` value names: `d4`, `D4` or `4`.
+/// How a person or agent reads a decision: `Decision 4`. The stored `d4`
+/// label is an internal key and is never shown.
+pub fn decision_name(seq: impl std::fmt::Display) -> String {
+    format!("Decision {seq}")
+}
+
+/// The sequence number a `--supersedes` value names: `4`, `d4`, `D4`,
+/// `Decision 4`, `decision 4` or `decision-4` (case-insensitive).
 pub fn parse_decision_ref(text: &str) -> Option<i64> {
     let text = text.trim();
-    let digits = text.strip_prefix(['d', 'D']).unwrap_or(text);
+    let lower = text.to_ascii_lowercase();
+    let digits = if let Some(rest) = lower.strip_prefix("decision") {
+        rest.strip_prefix(['-', ' ']).unwrap_or(rest).trim_start()
+    } else {
+        lower.strip_prefix('d').unwrap_or(&lower)
+    };
     if digits.is_empty() || digits.len() > 9 || !digits.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
@@ -302,7 +314,31 @@ mod tests {
         assert_eq!(parse_decision_ref("d4"), Some(4));
         assert_eq!(parse_decision_ref(" D12 "), Some(12));
         assert_eq!(parse_decision_ref("7"), Some(7));
-        for bad in ["", "d", "d0", "x4", "d4x", "d-1"] {
+        for form in [
+            "Decision 4",
+            "decision 4",
+            "DECISION 4",
+            "decision-4",
+            "Decision-4",
+            " decision  4 ",
+            "Decision4",
+        ] {
+            assert_eq!(parse_decision_ref(form), Some(4), "{form:?}");
+        }
+        assert_eq!(decision_name(4), "Decision 4");
+        for bad in [
+            "",
+            "d",
+            "d0",
+            "x4",
+            "d4x",
+            "d-1",
+            "decision",
+            "decision 0",
+            "decision 4x",
+            "decision--4",
+            "decisions 4",
+        ] {
             assert_eq!(parse_decision_ref(bad), None, "{bad:?}");
         }
     }

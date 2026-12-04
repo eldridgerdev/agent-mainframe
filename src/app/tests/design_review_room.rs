@@ -184,9 +184,9 @@ fn leader_y_opens_the_room_with_ingested_decisions_in_meeting_order() {
             "Architecture",
             "Key flow",
             "Fit",
-            "d1 decision 1",
-            "d2 decision 2",
-            "d1? worth it?",
+            "Decision 1: decision 1",
+            "Decision 2: decision 2",
+            "Decision 1 asks: worth it?",
             "Plan drift"
         ]
     );
@@ -288,7 +288,7 @@ fn a_decision_whose_paths_left_the_diff_is_marked_stale() {
         .filter(|i| i.stale == crate::design_review::agenda::Staleness::PossiblyStale)
         .map(|i| i.title.clone())
         .collect();
-    assert_eq!(stale, ["d2 decision 2"]);
+    assert_eq!(stale, ["Decision 2: decision 2"]);
 }
 
 // ── Item states ───────────────────────────────────────────
@@ -316,23 +316,23 @@ fn item_states_and_threads_persist_and_resume_after_reopening() {
     assert_eq!(room(&app).turns[0].body, "looks right");
 
     // Request a change: empty text is refused, then it sticks.
-    select(&mut app, "d1 decision 1");
+    select(&mut app, "Decision 1: decision 1");
     press(&mut app, KeyCode::Char('c'));
     press(&mut app, KeyCode::Enter);
     assert!(room(&app).input.is_some(), "empty text keeps the prompt");
     type_text(&mut app, "use a table");
     press(&mut app, KeyCode::Enter);
     assert!(room(&app).input.is_none());
-    assert_eq!(state_of(&app, "d1 decision 1"), "change-requested");
+    assert_eq!(state_of(&app, "Decision 1: decision 1"), "change-requested");
     press(&mut app, KeyCode::Char('a'));
     assert!(last_toast(&app).contains("developer's reply"));
 
     // Ask: the record answers at L0 and the item is pending again.
-    select(&mut app, "d2 decision 2");
+    select(&mut app, "Decision 2: decision 2");
     press(&mut app, KeyCode::Char('s'));
     type_text(&mut app, "why not a db?");
     press(&mut app, KeyCode::Enter);
-    assert_eq!(state_of(&app, "d2 decision 2"), "pending");
+    assert_eq!(state_of(&app, "Decision 2: decision 2"), "pending");
     let turns = &room(&app).turns;
     assert_eq!(
         turns.iter().map(|t| t.role.as_str()).collect::<Vec<_>>(),
@@ -348,12 +348,12 @@ fn item_states_and_threads_persist_and_resume_after_reopening() {
     assert_eq!(room(&app).round, 1);
     assert_eq!(state_of(&app, "Brief"), "accepted");
     assert_eq!(state_of(&app, "Architecture"), "accepted");
-    assert_eq!(state_of(&app, "d1 decision 1"), "change-requested");
-    assert_eq!(state_of(&app, "d2 decision 2"), "pending");
+    assert_eq!(state_of(&app, "Decision 1: decision 1"), "change-requested");
+    assert_eq!(state_of(&app, "Decision 2: decision 2"), "pending");
     assert_eq!(room(&app).items.len(), 8, "no item was duplicated");
     // The room resumes at the first item still waiting.
     assert_eq!(room(&app).selected_item().unwrap().title, "Key flow");
-    select(&mut app, "d2 decision 2");
+    select(&mut app, "Decision 2: decision 2");
     assert_eq!(room(&app).turns.len(), 2);
 }
 
@@ -366,15 +366,21 @@ fn the_room_resumes_past_items_waiting_on_the_developer() {
         press(&mut app, KeyCode::Char('a'));
         press(&mut app, KeyCode::Char('j'));
     }
-    assert_eq!(room(&app).selected_item().unwrap().title, "d1 decision 1");
+    assert_eq!(
+        room(&app).selected_item().unwrap().title,
+        "Decision 1: decision 1"
+    );
     press(&mut app, KeyCode::Char('c'));
     type_text(&mut app, "use a table");
     press(&mut app, KeyCode::Enter);
-    assert_eq!(state_of(&app, "d1 decision 1"), "change-requested");
+    assert_eq!(state_of(&app, "Decision 1: decision 1"), "change-requested");
 
     press(&mut app, KeyCode::Esc);
     open(&mut app);
-    assert_eq!(room(&app).selected_item().unwrap().title, "d2 decision 2");
+    assert_eq!(
+        room(&app).selected_item().unwrap().title,
+        "Decision 2: decision 2"
+    );
 }
 
 #[test]
@@ -391,9 +397,61 @@ fn reopening_adds_new_decisions_without_touching_existing_items() {
     )
     .unwrap();
     open(&mut app);
-    assert!(titles(&app).contains(&"d3 decision 3".to_string()));
+    assert!(titles(&app).contains(&"Decision 3: decision 3".to_string()));
     assert_eq!(state_of(&app, "Brief"), "accepted");
-    assert_eq!(state_of(&app, "d3 decision 3"), "pending");
+    assert_eq!(state_of(&app, "Decision 3: decision 3"), "pending");
+}
+
+#[test]
+fn reopening_rewrites_titles_stored_in_the_old_short_form() {
+    let dir = TempDir::new().unwrap();
+    let (db_file, mut app) = setup(&dir);
+    open(&mut app);
+    select(&mut app, "Decision 1: decision 1");
+    press(&mut app, KeyCode::Char('a'));
+    assert_eq!(state_of(&app, "Decision 1: decision 1"), "accepted");
+    press(&mut app, KeyCode::Esc);
+    // A room saved before the rename: `d4 <title>` and `d4? <ask>` titles.
+    let conn = rusqlite::Connection::open(db_file.path()).unwrap();
+    conn.execute(
+        "UPDATE design_review_items SET title = 'd' || substr(title, 10, 1) || ' decision ' \
+         || substr(title, 10, 1) WHERE kind = 'decision'",
+        [],
+    )
+    .unwrap();
+    conn.execute(
+        "UPDATE design_review_items SET title = 'd1? worth it?' WHERE kind = 'ask'",
+        [],
+    )
+    .unwrap();
+    let stored: Vec<String> = conn
+        .prepare("SELECT title FROM design_review_items WHERE kind IN ('decision', 'ask')")
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    assert!(stored.contains(&"d1 decision 1".to_string()), "{stored:?}");
+    drop(conn);
+
+    open(&mut app);
+    let titles = titles(&app);
+    for expected in [
+        "Decision 1: decision 1",
+        "Decision 2: decision 2",
+        "Decision 1 asks: worth it?",
+    ] {
+        assert!(titles.contains(&expected.to_string()), "{titles:?}");
+    }
+    assert!(
+        !titles
+            .iter()
+            .any(|t| t.starts_with("d1") || t.starts_with("d2"))
+    );
+    // Rewriting the title keeps the item's state: a merge that dropped the
+    // old item and made a new one would leave it `pending`.
+    assert_eq!(state_of(&app, "Decision 1: decision 1"), "accepted");
+    assert_eq!(state_of(&app, "Decision 2: decision 2"), "pending");
 }
 
 // ── Diff viewer round trip ────────────────────────────────
@@ -408,7 +466,7 @@ fn open_files_goes_to_the_diff_viewer_and_back_to_the_room() {
     assert!(last_toast(&app).contains("no linked files"));
     assert!(matches!(app.mode, AppMode::DesignReview(_)));
 
-    select(&mut app, "d1 decision 1");
+    select(&mut app, "Decision 1: decision 1");
     press(&mut app, KeyCode::Char('o'));
     match &app.mode {
         AppMode::DiffViewerLoading(state) => {
@@ -422,7 +480,10 @@ fn open_files_goes_to_the_diff_viewer_and_back_to_the_room() {
     }
     app.close_diff_viewer();
     assert!(matches!(app.mode, AppMode::DesignReview(_)));
-    assert_eq!(room(&app).selected_item().unwrap().title, "d1 decision 1");
+    assert_eq!(
+        room(&app).selected_item().unwrap().title,
+        "Decision 1: decision 1"
+    );
 }
 
 // ── Usage tab ─────────────────────────────────────────────

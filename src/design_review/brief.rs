@@ -7,6 +7,7 @@
 use crate::token_cost::ledger::estimate_tokens_from_bytes;
 
 use super::agenda::ItemKind;
+use super::record::decision_name;
 
 /// A brief of at least this many estimated tokens is written to a file and
 /// the paste points at it, so a long brief does not flood the agent's input.
@@ -96,8 +97,8 @@ fn number_of(label: &str) -> u32 {
     label[1..].parse().unwrap_or(0)
 }
 
-/// The bracketed part of an item's line: `d4 <title>` for a decision,
-/// `unexplained: <summary>` for an undeclared change, `d7` for a question on
+/// The bracketed part of an item's line: `Decision 4: <title>` for a decision,
+/// `unexplained: <summary>` for an undeclared change, `Decision 7` for a question on
 /// a decision or its ask, and the item's own title for a packet section.
 /// `decision` is the item's decision, `(seq, title)`.
 pub fn item_tag(
@@ -108,10 +109,10 @@ pub fn item_tag(
 ) -> String {
     match (kind, decision) {
         (Some(ItemKind::Decision), Some((seq, title))) => match request {
-            RequestKind::Change => format!("d{seq} {title}"),
-            RequestKind::Question => format!("d{seq}"),
+            RequestKind::Change => format!("{}: {title}", decision_name(seq)),
+            RequestKind::Question => decision_name(seq),
         },
-        (Some(ItemKind::Ask), Some((seq, _))) => format!("d{seq}"),
+        (Some(ItemKind::Ask), Some((seq, _))) => decision_name(seq),
         (Some(ItemKind::Unexplained | ItemKind::UnexplainedHit), _) => {
             format!("unexplained: {item_title}")
         }
@@ -222,7 +223,7 @@ pub fn build_brief(round: i64, inputs: &[BriefInput], reserved: &[String]) -> Br
             "  amf review reply {first} --answer \"<answer>\"\n"
         ));
     }
-    text.push_str("If a change replaces a recorded decision, add one with --supersedes dN.\n");
+    text.push_str("If a change replaces a recorded decision, add one with --supersedes 4 (the number of the decision it replaces).\n");
 
     let labels = labelled
         .iter()
@@ -282,13 +283,13 @@ mod tests {
             input(
                 "i1",
                 RequestKind::Change,
-                "d4 Outbox file",
+                "Decision 4: Outbox file",
                 "Ingest on a timer as well as at turn end.",
             ),
             input(
                 "i2",
                 RequestKind::Question,
-                "d7",
+                "Decision 7",
                 "Why not one table per review?",
             ),
             input(
@@ -307,15 +308,15 @@ mod tests {
             brief.text,
             "Design review round 1: 2 changes, 1 question.\n\
              \n\
-             C1 [d4 Outbox file] Ingest on a timer as well as at turn end.\n\
+             C1 [Decision 4: Outbox file] Ingest on a timer as well as at turn end.\n\
              C2 [unexplained: new dependency `ulid`] Justify or remove.\n\
-             Q1 [d7] Why not one table per review?\n\
+             Q1 [Decision 7] Why not one table per review?\n\
              \n\
              Reply once per item, one line:\n\
              \x20 amf review reply C1 --done \"<what changed>\"\n\
              \x20 amf review reply C2 --pushback \"<why not>\"\n\
              \x20 amf review reply Q1 --answer \"<answer>\"\n\
-             If a change replaces a recorded decision, add one with --supersedes dN.\n"
+             If a change replaces a recorded decision, add one with --supersedes 4 (the number of the decision it replaces).\n"
         );
         assert_eq!(
             brief.labels,
@@ -409,18 +410,28 @@ mod tests {
             item_tag(
                 Some(ItemKind::Decision),
                 Some((4, "Outbox file")),
-                "d4 Outbox file",
+                "Decision 4: Outbox file",
                 Change
             ),
-            "d4 Outbox file"
+            "Decision 4: Outbox file"
         );
         assert_eq!(
-            item_tag(Some(ItemKind::Decision), Some((7, "T")), "d7 T", Question),
-            "d7"
+            item_tag(
+                Some(ItemKind::Decision),
+                Some((7, "T")),
+                "Decision 7: T",
+                Question
+            ),
+            "Decision 7"
         );
         assert_eq!(
-            item_tag(Some(ItemKind::Ask), Some((2, "T")), "d2? why", Change),
-            "d2"
+            item_tag(
+                Some(ItemKind::Ask),
+                Some((2, "T")),
+                "Decision 2 asks: why",
+                Change
+            ),
+            "Decision 2"
         );
         assert_eq!(
             item_tag(

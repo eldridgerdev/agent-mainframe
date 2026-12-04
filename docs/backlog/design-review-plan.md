@@ -181,7 +181,7 @@ amf decision add --kind architecture \
 ```
 
 ```text
-d7 recorded
+Decision 7 recorded
 ```
 
 | Field | Cap | Source |
@@ -233,7 +233,7 @@ sequenceDiagram
     participant DB as amf.db
     Agent->>CLI: add kind, title, why
     CLI->>Outbox: append one JSON line
-    CLI-->>Agent: d7 recorded
+    CLI-->>Agent: Decision 7 recorded
     Agent->>AMF: turn ends
     AMF->>Outbox: read from saved offset
     AMF->>DB: insert new records by uid
@@ -377,7 +377,7 @@ sequenceDiagram
     participant Room as Review room
     participant Presenter
     participant Developer
-    Reviewer->>Room: ask about item d4
+    Reviewer->>Room: ask about item Decision 4
     alt Record already answers it
         Room-->>Reviewer: show the record
     else Needs explanation
@@ -415,14 +415,14 @@ Finishing with changes requested builds one brief:
 ```text
 Design review round 1: 2 changes, 1 question.
 
-C1 [d4 Outbox file] Ingest on a timer as well as at turn end.
+C1 [Decision 4: Outbox file] Ingest on a timer as well as at turn end.
 C2 [unexplained: new dependency `ulid`] Justify or remove.
-Q1 [d7] Why not one table per review?
+Q1 [Decision 7] Why not one table per review?
 
 Reply once per item, one line:
   amf review reply C1 --done "<what changed>"
   amf review reply C2 --pushback "<why not>"
-If a change replaces a recorded decision, add one with --supersedes d4.
+If a change replaces a recorded decision, add one with --supersedes 4 (the number of the decision it replaces).
 ```
 
 It goes to the destination chosen in the existing `review_destination`
@@ -797,6 +797,22 @@ uses the same ledger to check this table against a real feature.
 - [x] Estimated capture rows
 - [x] Round two: incremental packet, delta agenda
 - [x] Approval and decision status
+
+### Next — Readable decision names
+
+Short labels such as `d4` are confusing on first sight. Use the whole word
+everywhere a person or agent reads one, and keep accepting the old form.
+
+- [x] Show `Decision 4` instead of `d4` in the agenda titles, the brief's
+      item tags (`C1 [Decision 4: <title>]`), the presenter and packet
+      context lines, and the CLI's confirmation (`Decision 4 recorded`)
+- [x] `--supersedes` takes the number (`--supersedes 4`) and still accepts
+      `d4` and `D4`; the brief's reply instructions show the new form
+- [x] An ask item reads `Decision 4 asks: <question>` instead of `d4?`
+- [x] Existing rows: re-derivation rewrites stored agenda titles; nothing
+      else stores the label
+- [x] The always-on instruction block stays under its 640-byte cap
+- [x] Feature note and tests updated
 
 ### Phase 5 — After dogfooding
 

@@ -162,10 +162,10 @@ fn round_count(db_file: &NamedTempFile) -> i64 {
 fn round_one_sent_back(dir: &TempDir) -> (NamedTempFile, App) {
     let (db_file, mut app) = setup(dir);
     open(&mut app);
-    act(&mut app, "d1 decision 1", 'a', None);
-    act(&mut app, "d3 decision 3", 'a', None);
+    act(&mut app, "Decision 1: decision 1", 'a', None);
+    act(&mut app, "Decision 3: decision 3", 'a', None);
     act(&mut app, "Brief", 'a', None);
-    act(&mut app, "d2 decision 2", 'c', Some("split it"));
+    act(&mut app, "Decision 2: decision 2", 'c', Some("split it"));
     send_brief(&mut app);
     assert!(matches!(app.mode, AppMode::Viewing(_)));
     (db_file, app)
@@ -196,7 +196,7 @@ fn a_developer_reply_starts_round_two_and_carries_the_labelled_item() {
 
     assert_eq!(room(&app).round, 2);
     assert_eq!(round_count(&db_file), 2);
-    let carried = item(&app, "d2 decision 2").clone();
+    let carried = item(&app, "Decision 2: decision 2").clone();
     assert_eq!(carried.label.as_deref(), Some("C1"));
     assert_eq!(carried.state, "re-review");
     assert!(carried.carried_from.is_some());
@@ -204,7 +204,7 @@ fn a_developer_reply_starts_round_two_and_carries_the_labelled_item() {
 
     // The round-two item is the one the thread shows, with round one's turns
     // (the change request and the reply) ahead of what is said in round two.
-    select(&mut app, "d2 decision 2");
+    select(&mut app, "Decision 2: decision 2");
     let db = app.db.as_ref().unwrap();
     db.append_design_review_turn(&DesignReviewTurn {
         id: "t-note".into(),
@@ -243,7 +243,10 @@ fn a_changed_diff_starts_round_two_without_a_reply() {
         |r| Ok((r.get(0)?, r.get(1)?)),
     );
     assert_eq!((base, fingerprint.as_deref()), (None, Some("fp2")));
-    assert_eq!(item(&app, "d2 decision 2").state, "change-requested");
+    assert_eq!(
+        item(&app, "Decision 2: decision 2").state,
+        "change-requested"
+    );
 }
 
 #[test]
@@ -274,19 +277,19 @@ fn accepted_items_reopen_only_when_their_files_changed() {
     let (_db, mut app) = round_one_sent_back(&dir);
     open_with(&mut app, Some("fp2"), Some(&["src/1.rs"]));
 
-    let d1 = item(&app, "d1 decision 1");
+    let d1 = item(&app, "Decision 1: decision 1");
     assert_eq!(
         (d1.state.as_str(), d1.carried_as.as_deref()),
         ("pending", Some("reopened"))
     );
-    let d3 = item(&app, "d3 decision 3");
+    let d3 = item(&app, "Decision 3: decision 3");
     assert_eq!(
         (d3.state.as_str(), d3.carried_as.as_deref()),
         ("accepted", Some("accepted"))
     );
-    assert!(room(&app).is_hidden(item(&app, "d3 decision 3")));
+    assert!(room(&app).is_hidden(item(&app, "Decision 3: decision 3")));
     assert!(room(&app).is_hidden(item(&app, "Brief")));
-    assert!(!room(&app).is_hidden(item(&app, "d1 decision 1")));
+    assert!(!room(&app).is_hidden(item(&app, "Decision 1: decision 1")));
     assert_eq!(room(&app).earlier_accepted_count(), 2);
 }
 
@@ -295,7 +298,7 @@ fn unknown_changes_keep_accepted_items_accepted() {
     let dir = TempDir::new().unwrap();
     let (_db, mut app) = round_one_sent_back(&dir);
     open_with(&mut app, Some("fp2"), None);
-    assert_eq!(item(&app, "d1 decision 1").state, "accepted");
+    assert_eq!(item(&app, "Decision 1: decision 1").state, "accepted");
     assert_eq!(room(&app).earlier_accepted_count(), 3);
 }
 
@@ -351,7 +354,7 @@ fn finishing_records_the_diff_the_reviewer_saw() {
     app.close_design_review();
     open_with(&mut app, Some("fp2"), None);
     assert_eq!(room(&app).round, 1);
-    act(&mut app, "d2 decision 2", 'c', Some("split it"));
+    act(&mut app, "Decision 2: decision 2", 'c', Some("split it"));
     send_brief(&mut app);
     let fingerprint: Option<String> = sql(
         &db_file,
@@ -374,7 +377,7 @@ fn a_decision_recorded_after_round_one_is_new_in_round_two() {
     append_outbox(&dir, &reply("r1", "C1", ReplyKind::Done, "split it"));
     open_with(&mut app, Some("fp1"), Some(&["src/1.rs"]));
 
-    let new = item(&app, "d4 decision 4");
+    let new = item(&app, "Decision 4: decision 4");
     assert_eq!(new.carried_from, None);
     assert_eq!(new.state, "pending");
     let room = room(&app);
@@ -393,7 +396,7 @@ fn a_reply_to_round_twos_brief_lands_on_the_round_two_item() {
     append_outbox(&dir, &reply("r1", "C1", ReplyKind::Pushback, "no"));
     open(&mut app);
     assert_eq!(room(&app).round, 2);
-    act(&mut app, "d2 decision 2", 'c', Some("still no"));
+    act(&mut app, "Decision 2: decision 2", 'c', Some("still no"));
     send_brief(&mut app);
 
     // Round two's brief reuses C1; the answer goes to the round-two item.
@@ -417,7 +420,7 @@ fn a_reply_to_round_twos_brief_lands_on_the_round_two_item() {
         |r| Ok((r.get(0)?, r.get(1)?)),
     );
     assert_eq!(replied_on.0, 2, "ingested before round three existed");
-    assert_eq!(item(&app, "d2 decision 2").state, "re-review");
+    assert_eq!(item(&app, "Decision 2: decision 2").state, "re-review");
 }
 
 #[test]
@@ -426,7 +429,7 @@ fn a_reply_that_arrives_once_round_two_is_open_goes_to_round_two() {
     let (db_file, mut app) = round_one_sent_back(&dir);
     open_with(&mut app, Some("fp2"), None);
     assert_eq!(room(&app).round, 2);
-    let round_two_item = item(&app, "d2 decision 2").id.clone();
+    let round_two_item = item(&app, "Decision 2: decision 2").id.clone();
 
     append_outbox(&dir, &reply("r1", "C1", ReplyKind::Done, "split"));
     app.ingest_design_review_outbox(0, 0);
@@ -453,7 +456,7 @@ fn a_reply_that_arrives_once_round_two_is_open_goes_to_round_two() {
 fn a_pending_ask_on_an_ancestor_does_not_block_the_carried_item() {
     let dir = TempDir::new().unwrap();
     let (_db, mut app) = round_one_sent_back(&dir);
-    let ancestor = item_id_in_round(&app, "d2 decision 2", 1);
+    let ancestor = item_id_in_round(&app, "Decision 2: decision 2", 1);
     let db = app.db.as_ref().unwrap();
     let turn_on =
         |item: &str, id: &str, role: &str, level: Option<&str>, status: &str| DesignReviewTurn {
@@ -481,7 +484,7 @@ fn a_pending_ask_on_an_ancestor_does_not_block_the_carried_item() {
         .unwrap();
 
     open_with(&mut app, Some("fp2"), None);
-    select(&mut app, "d2 decision 2");
+    select(&mut app, "Decision 2: decision 2");
     // The pending ask is in the chain but belongs to round one's item.
     assert!(room(&app).turns.iter().any(|t| t.id == "l3"));
     // Round one's question is not this item's: it needs its own.
@@ -494,13 +497,13 @@ fn a_pending_ask_on_an_ancestor_does_not_block_the_carried_item() {
     );
     assert!(room(&app).developer_batch.is_empty());
 
-    let carried = item_id_in_round(&app, "d2 decision 2", 2);
+    let carried = item_id_in_round(&app, "Decision 2: decision 2", 2);
     let db = app.db.as_ref().unwrap();
     db.append_design_review_turn(&turn_on(&carried, "q2", "reviewer", None, "done"))
         .unwrap();
     db.append_design_review_turn(&turn_on(&carried, "a2", "record", Some("L0"), "done"))
         .unwrap();
-    select(&mut app, "d2 decision 2");
+    select(&mut app, "Decision 2: decision 2");
     app.design_review_toggle_developer_mark();
     let last = app
         .toasts
@@ -540,7 +543,7 @@ fn navigation_skips_collapsed_items_and_z_shows_them() {
         .filter(|i| !room(&app).is_hidden(i))
         .map(|i| i.title.clone())
         .collect();
-    assert!(!visible.contains(&"d3 decision 3".to_string()));
+    assert!(!visible.contains(&"Decision 3: decision 3".to_string()));
 
     // Walk the whole agenda: every stop is a visible item.
     app.design_review_room_mut().unwrap().selected = 0;
@@ -563,8 +566,8 @@ fn navigation_skips_collapsed_items_and_z_shows_them() {
 
     press(&mut app, KeyCode::Char('z'));
     assert!(room(&app).show_earlier_accepted);
-    assert!(!room(&app).is_hidden(item(&app, "d3 decision 3")));
-    select(&mut app, "d3 decision 3");
+    assert!(!room(&app).is_hidden(item(&app, "Decision 3: decision 3")));
+    select(&mut app, "Decision 3: decision 3");
     // Collapsing again moves the selection off the item that disappears.
     press(&mut app, KeyCode::Char('z'));
     assert!(!room(&app).show_earlier_accepted);
@@ -576,7 +579,7 @@ fn round_one_has_no_summary_row_and_ignores_z() {
     let dir = TempDir::new().unwrap();
     let (_db, mut app) = setup(&dir);
     open(&mut app);
-    act(&mut app, "d1 decision 1", 'a', None);
+    act(&mut app, "Decision 1: decision 1", 'a', None);
     press(&mut app, KeyCode::Char('z'));
     assert!(!room(&app).show_earlier_accepted);
     assert_eq!(room(&app).earlier_accepted_count(), 0);

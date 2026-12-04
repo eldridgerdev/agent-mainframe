@@ -1,6 +1,6 @@
 # Design Review: the developer explains their work
 
-- **Status:** In progress (Phases 0–4 mostly built; see Progress)
+- **Status:** In progress (Phases 0–4 built, Phase 5 next; see Progress)
 - **Owner:** unassigned
 - **Relates to:** Review Mode and Final Review (`src/app/review/`),
   review questions (`src/app/review_questions/`),
@@ -795,7 +795,7 @@ uses the same ledger to check this table against a real feature.
 - [x] `amf review reply` and L3 escalation with a cost preview
 - [x] Developer rows for L3 and refinement from measured transcript windows
 - [x] Estimated capture rows
-- [ ] Round two: incremental packet, delta agenda
+- [x] Round two: incremental packet, delta agenda
 - [x] Approval and decision status
 
 ### Phase 5 — After dogfooding

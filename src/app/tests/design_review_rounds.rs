@@ -325,6 +325,48 @@ fn the_previous_head_lists_committed_and_uncommitted_changes() {
 }
 
 #[test]
+fn renames_list_both_paths_and_untracked_files_count() {
+    let dir = super::design_review_packet::repo();
+    let p = dir.path();
+    let head = load_room_snapshot_for_test(p, None).head_commit.unwrap();
+    super::design_review_packet::git(p, &["mv", "src/lib.rs", "src/core.rs"]);
+    super::design_review_packet::git(p, &["commit", "-q", "-m", "rename lib"]);
+    std::fs::create_dir_all(p.join("src/fresh")).unwrap();
+    std::fs::write(p.join("src/fresh/new.rs"), "pub fn n() {}\n").unwrap();
+
+    let mut changed = load_room_snapshot_for_test(p, Some(&head))
+        .changed_since
+        .unwrap();
+    changed.sort();
+    assert_eq!(changed, ["src/core.rs", "src/fresh/new.rs", "src/lib.rs"]);
+}
+
+#[test]
+fn finishing_records_the_diff_the_reviewer_saw() {
+    let dir = TempDir::new().unwrap();
+    let (db_file, mut app) = setup(&dir);
+    open(&mut app);
+    // The developer keeps working while round 1 is under review; the
+    // reviewer reopens the room on the newer diff and sends it back.
+    app.close_design_review();
+    open_with(&mut app, Some("fp2"), None);
+    assert_eq!(room(&app).round, 1);
+    act(&mut app, "d2 decision 2", 'c', Some("split it"));
+    send_brief(&mut app);
+    let fingerprint: Option<String> = sql(
+        &db_file,
+        "SELECT diff_fingerprint FROM design_review_rounds WHERE round = 1",
+        |r| r.get(0),
+    );
+    assert_eq!(fingerprint.as_deref(), Some("fp2"));
+
+    // Nothing changed since that open: round 1 reopens.
+    open_with(&mut app, Some("fp2"), None);
+    assert_eq!(room(&app).round, 1);
+    assert_eq!(round_count(&db_file), 1);
+}
+
+#[test]
 fn a_decision_recorded_after_round_one_is_new_in_round_two() {
     let dir = TempDir::new().unwrap();
     let (_db, mut app) = round_one_sent_back(&dir);
@@ -413,19 +455,23 @@ fn a_pending_ask_on_an_ancestor_does_not_block_the_carried_item() {
     let (_db, mut app) = round_one_sent_back(&dir);
     let ancestor = item_id_in_round(&app, "d2 decision 2", 1);
     let db = app.db.as_ref().unwrap();
-    let turn = |id: &str, role: &str, level: Option<&str>, status: &str| DesignReviewTurn {
-        id: id.into(),
-        item_id: ancestor.clone(),
-        round_id: None,
-        feature_id: "feat-1".into(),
-        project_id: "proj-1".into(),
-        seq: 0,
-        role: role.into(),
-        level: level.map(str::to_string),
-        body: "Why?".into(),
-        status: status.into(),
-        usage_id: None,
-        created_at: crate::db::learning::now_timestamp(),
+    let turn_on =
+        |item: &str, id: &str, role: &str, level: Option<&str>, status: &str| DesignReviewTurn {
+            id: id.into(),
+            item_id: item.into(),
+            round_id: None,
+            feature_id: "feat-1".into(),
+            project_id: "proj-1".into(),
+            seq: 0,
+            role: role.into(),
+            level: level.map(str::to_string),
+            body: "Why?".into(),
+            status: status.into(),
+            usage_id: None,
+            created_at: crate::db::learning::now_timestamp(),
+        };
+    let turn = |id: &str, role: &str, level: Option<&str>, status: &str| {
+        turn_on(&ancestor, id, role, level, status)
     };
     db.append_design_review_turn(&turn("q", "reviewer", None, "done"))
         .unwrap();
@@ -438,6 +484,23 @@ fn a_pending_ask_on_an_ancestor_does_not_block_the_carried_item() {
     select(&mut app, "d2 decision 2");
     // The pending ask is in the chain but belongs to round one's item.
     assert!(room(&app).turns.iter().any(|t| t.id == "l3"));
+    // Round one's question is not this item's: it needs its own.
+    app.design_review_toggle_developer_mark();
+    let last = app.toasts.last().map(|t| t.message.clone());
+    assert!(
+        last.as_deref()
+            .is_some_and(|m| m.contains("Ask a question first")),
+        "{last:?}"
+    );
+    assert!(room(&app).developer_batch.is_empty());
+
+    let carried = item_id_in_round(&app, "d2 decision 2", 2);
+    let db = app.db.as_ref().unwrap();
+    db.append_design_review_turn(&turn_on(&carried, "q2", "reviewer", None, "done"))
+        .unwrap();
+    db.append_design_review_turn(&turn_on(&carried, "a2", "record", Some("L0"), "done"))
+        .unwrap();
+    select(&mut app, "d2 decision 2");
     app.design_review_toggle_developer_mark();
     let last = app
         .toasts

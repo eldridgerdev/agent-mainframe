@@ -123,10 +123,12 @@ pub struct DeltaItem<'a> {
 
 /// The counts for round `round` (>= 2). `replied_items` are the ids of items,
 /// in this round or the previous one, with a developer reply since the
-/// previous round finished.
+/// previous round finished. Retired items count toward nothing, so the
+/// header agrees with the rows it sits over.
 pub fn round_delta(items: &[DeltaItem], replied_items: &[&str]) -> RoundDelta {
     let mut delta = RoundDelta::default();
-    for item in items.iter().filter(|i| !i.retired) {
+    let live = || items.iter().filter(|i| !i.retired);
+    for item in live() {
         match item.carried_from {
             None => delta.new += 1,
             Some(_) => {
@@ -136,8 +138,7 @@ pub fn round_delta(items: &[DeltaItem], replied_items: &[&str]) -> RoundDelta {
             }
         }
     }
-    delta.replied = items
-        .iter()
+    delta.replied = live()
         .filter(|item| {
             replied_items.contains(&item.id)
                 || item
@@ -159,8 +160,9 @@ pub fn hidden_in_delta(
     round >= 2 && !show_accepted && arrived_accepted(carried_as, state)
 }
 
-/// Carried in accepted and still accepted: an item the reviewer has since
-/// reopened in this round (a change, a question) stays visible.
+/// Carried in accepted and still accepted. Accepted takes no reviewer action
+/// (`agenda::transition`), so today such an item never leaves that state;
+/// the state check keeps any future path that reopens it from hiding it.
 pub fn arrived_accepted(carried_as: Option<&str>, state: ItemState) -> bool {
     CarriedAs::parse(carried_as) == Some(CarriedAs::Accepted) && state == ItemState::Accepted
 }
@@ -271,7 +273,8 @@ mod tests {
                 retired: true,
             },
         ];
-        let delta = round_delta(&items, &["old-c", "n"]);
+        // "gone" retired: its reply does not count.
+        let delta = round_delta(&items, &["old-c", "n", "gone"]);
         assert_eq!(
             delta,
             RoundDelta {

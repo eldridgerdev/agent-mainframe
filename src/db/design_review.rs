@@ -521,6 +521,25 @@ pub fn finish_round(
     Ok(())
 }
 
+/// Record what the reviewer saw when the round finished: the head commit and
+/// diff fingerprint of the room's snapshot. A `None` keeps the stored value,
+/// so a snapshot git could not read never erases the round's.
+pub fn set_round_snapshot(
+    conn: &Connection,
+    round_id: &str,
+    head_commit: Option<&str>,
+    diff_fingerprint: Option<&str>,
+) -> Result<()> {
+    conn.execute(
+        "UPDATE design_review_rounds
+         SET head_commit = COALESCE(?2, head_commit),
+             diff_fingerprint = COALESCE(?3, diff_fingerprint)
+         WHERE id = ?1",
+        params![round_id, head_commit, diff_fingerprint],
+    )?;
+    Ok(())
+}
+
 pub fn set_item_state(conn: &Connection, item_id: &str, state: &str, now: &str) -> Result<()> {
     conn.execute(
         "UPDATE design_review_items SET state = ?2, updated_at = ?3 WHERE id = ?1",

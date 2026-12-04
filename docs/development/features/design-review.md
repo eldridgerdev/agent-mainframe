@@ -215,10 +215,9 @@ adds `design_review_windows` (see Developer windows); it has no FK either and
 is removed with the project like the other tables. `MIGRATION_052` adds
 `design_review_items.carried_from` and `carried_as` (see Rounds); the shared
 reversal drops the items table, so it needs no line of its own. Each table
-carries
-`project_id` for cleanup. Ledger token counts are nullable: absent means
-unavailable, not zero. The ledger is append-only except estimated capture
-rows, which a recompute replaces (see Capture estimates).
+carries `project_id` for cleanup. Ledger token counts are nullable: absent
+means unavailable, not zero. The ledger is append-only except estimated
+capture rows, which a recompute replaces (see Capture estimates).
 
 ## Review room
 
@@ -480,14 +479,21 @@ Pure rules live in `src/design_review/rounds.rs`; `room.rs` applies them.
   items is at or after `R.finished_at`; both timestamp formats parse. Otherwise
   `R` reopens as before, and finishing it again overwrites its brief. The new
   row takes its base commit, head commit and fingerprint from the snapshot
-  and has no verdict.
+  and has no verdict. A changes-requested finish overwrites the round's head
+  commit and fingerprint with those of the room's snapshot (what the reviewer
+  last opened on; a `None` keeps the stored value), so work the developer did
+  while the round was under review is not taken for a change since.
 - **`changed_since`.** The background snapshot load (never the UI thread) is
   given `R.head_commit` when `R` is `changes-requested` and runs
-  `git diff --name-only -z <head>` (working tree against that commit, so
-  uncommitted edits count). The path list is
+  `git diff --name-only -z --no-renames <head>` (working tree against that
+  commit, so uncommitted edits count, and a rename lists both paths) plus
+  `git ls-files --others --exclude-standard --full-name -z` (untracked files,
+  which `git diff` never lists). The path list is
   `RoomSnapshot::changed_since`; it is `None` with no previous head, an
   unreachable commit or a git failure. `None` means unknown: accepted items
-  stay accepted, and the open logs the reason at info.
+  stay accepted, and the open logs the reason at info. The comparison is with
+  a commit, so uncommitted or untracked files the reviewer already saw count
+  as changed: it errs toward reopening.
 - **Carry mapping** (`rounds::carry_state`), in one transaction with the round
   insert. Every item of `R` whose stale flag is not `Retired` is copied with a
   new id and the same kind, ref key, label, title, paths, reply and stale
@@ -504,8 +510,11 @@ Pure rules live in `src/design_review/rounds.rs`; `room.rs` applies them.
   first, with each item's round number. The room keeps both
   (`turns`, `turn_rounds`); the thread draws `── round N ──` where the round
   changes. Writes still go to the current item. Only the item's own turns
-  count as a pending developer turn, so an unanswered L3 ask on an ancestor
-  never blocks the carried item.
+  count as a pending developer turn or as its latest question
+  (`presenter::latest_question` pairs a reviewer turn with the ladder answer
+  after it only within one item), so an unanswered L3 ask on an ancestor
+  never blocks the carried item and an earlier round's question is never
+  escalated against the new diff.
 - **Delta agenda.** In round 2 and later, items with `carried_as = accepted`
   collapse behind one unselectable summary row
   (`▸ N accepted in earlier rounds (z to show)`). `z` toggles them
@@ -513,10 +522,11 @@ Pure rules live in `src/design_review/rounds.rs`; `room.rs` applies them.
   Navigation and the resume point skip hidden items, and collapsing moves a
   selection that would disappear. Rows carry `new` (`carried_from` NULL) or
   `reopened` (arrived reopened and still pending). An item the reviewer
-  accepts in the round stays listed. The header adds
-  `(since round N-1: X new, Y reopened, Z replied)`; replied counts items with
-  a developer reply since the previous round finished. Round 1 draws none of
-  this.
+  accepts in the round stays listed, and an action that hides the selected
+  row moves the selection. The header adds
+  `(since round N-1: X new, Y reopened, Z replied)`; replied counts items
+  that are not retired with a developer reply since the previous round
+  finished. Round 1 draws none of this.
 - **Packet reuse.** Prompts are unchanged. Sections are cached per feature by
   input hash, so round `R+1` regenerates only sections whose inputs changed;
   `cache_hit_writes_a_zero_spend_row_and_launches_nothing` (preparing round 2

@@ -64,11 +64,29 @@ fn git(workdir: &Path, args: &[&str]) -> Option<String> {
 }
 
 /// Files that differ between `commit` and the working tree (so uncommitted
-/// edits count), from `git diff --name-only -z`. `None` when git fails, for
+/// edits count), from `git diff --name-only -z --no-renames`, plus untracked
+/// files that are not ignored (`git ls-files --others --exclude-standard`),
+/// which `git diff` never lists. Without rename detection a rename lists
+/// both its old and its new path. `None` when either git call fails, for
 /// example because the commit is unreachable.
 fn files_changed_since(workdir: &Path, commit: &str) -> Option<Vec<String>> {
-    let output = git(workdir, &["diff", "--name-only", "-z", commit])?;
-    Some(parse_name_list(&output))
+    let tracked = git(
+        workdir,
+        &["diff", "--name-only", "-z", "--no-renames", commit, "--"],
+    )?;
+    let untracked = git(
+        workdir,
+        &[
+            "ls-files",
+            "--others",
+            "--exclude-standard",
+            "--full-name",
+            "-z",
+        ],
+    )?;
+    let mut paths = parse_name_list(&tracked);
+    paths.extend(parse_name_list(&untracked));
+    Some(paths)
 }
 
 /// Split `git ... -z` output (NUL-terminated paths).

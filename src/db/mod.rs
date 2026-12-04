@@ -1023,6 +1023,15 @@ impl AmfDb {
         design_review::finish_round(&self.conn, round_id, verdict, brief, destination, now)
     }
 
+    pub fn set_design_review_round_snapshot(
+        &self,
+        round_id: &str,
+        head_commit: Option<&str>,
+        diff_fingerprint: Option<&str>,
+    ) -> Result<()> {
+        design_review::set_round_snapshot(&self.conn, round_id, head_commit, diff_fingerprint)
+    }
+
     pub fn design_review_round_finished_at(&self, round_id: &str) -> Result<Option<String>> {
         design_review::round_finished_at(&self.conn, round_id)
     }

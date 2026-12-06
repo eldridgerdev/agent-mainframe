@@ -8,6 +8,7 @@ const CREDENTIAL_KEY = "amf-remote-credential";
 const TERM_MODE_KEY = "amf-remote-term-mode";
 const TERM_WRAP_KEY = "amf-remote-term-wrap";
 const TERM_FONT_KEY = "amf-remote-term-font";
+const BRIEF_FONT_KEY = "amf-remote-brief-font";
 const COLLAPSED_PROJECTS_KEY = "amf-remote-collapsed-projects";
 const OVERLAY_KEY = "amf-remote-overlay";
 const OVERLAY_LAST_SESSION_KEY = "amf-remote-overlay-last-session";
@@ -236,6 +237,8 @@ function renderCurrent() {
   else if (!$("view-feature").hidden && kind === "f") renderFeature(id);
   else if (!$("view-new").hidden) renderNewProjects();
   else if (!$("view-session").hidden && kind === "s") renderSessionHeader(id);
+  // Attention can arrive just after the brief that explains it.
+  if (term) maybeSpeak(term);
 }
 
 const features = () => snapshot?.features ?? [];
@@ -960,6 +963,7 @@ function closeTerminal() {
   if (!term) return;
   const current = term;
   term = null;
+  stopSpeaking();
   clearTimeout(current.retry);
   clearTimeout(current.brief.timer);
   current.gone = true;
@@ -1005,15 +1009,33 @@ function toggleHistory() {
   sendTerminal({ type: "history", lines: HISTORY_LINES });
 }
 
+const BRIEF_FONT_DEFAULT = 15;
+
+function briefFontSize() {
+  return Number(storageGet(BRIEF_FONT_KEY)) || BRIEF_FONT_DEFAULT;
+}
+
 function applyFontSize() {
   const size = Number(storageGet(TERM_FONT_KEY)) || 12;
   $("screen").style.fontSize = `${size}px`;
+  // The brief and the reply box follow their own size (set only once the
+  // person has picked one), so the phone's layout is left as it was.
+  const root = document.documentElement.style;
+  if (storageGet(BRIEF_FONT_KEY)) root.setProperty("--brief-font", `${briefFontSize()}px`);
+  else root.removeProperty("--brief-font");
 }
 
+// A−/A+ resize what the open view shows: the brief, or the simple terminal.
 function bumpFont(delta) {
-  const size = Math.max(7, Math.min(22, (Number(storageGet(TERM_FONT_KEY)) || 12) + delta));
-  storageSet(TERM_FONT_KEY, String(size));
+  if (termMode() === "brief") {
+    const size = Math.max(11, Math.min(32, briefFontSize() + delta));
+    storageSet(BRIEF_FONT_KEY, String(size));
+  } else {
+    const size = Math.max(7, Math.min(22, (Number(storageGet(TERM_FONT_KEY)) || 12) + delta));
+    storageSet(TERM_FONT_KEY, String(size));
+  }
   applyFontSize();
+  renderOverlayMenu();
 }
 
 function applyTermMode() {
@@ -1031,6 +1053,7 @@ function applyTermMode() {
   const wrap = storageGet(TERM_WRAP_KEY) !== "off";
   $("screen").classList.toggle("wrap", wrap);
   $("fit-toggle").textContent = wrap ? "No wrap" : "Wrap";
+  renderOverlayMenu();
   if (mode === "full") ensureXterm().then(renderFrame);
   else renderFrame();
   if (mode === "brief" && term) {
@@ -1038,6 +1061,173 @@ function applyTermMode() {
     if (term.frame && (term.brief.dirty || !term.brief.text)) autoBrief(term);
   }
 }
+
+// ---- Read aloud ------------------------------------------------------------
+//
+// Overlay menu: speak a new brief with the browser's own text-to-speech
+// (`speechSynthesis`, so the Windows voices in the overlay's WebView2): no
+// service, no key, no cost. Off, only when the feature needs you, or always.
+// The brief shown when a session opens isn't spoken (you're looking at it),
+// and the same text is never spoken twice. Refresh speaks its result.
+
+const SPEAK_KEY = "amf-remote-speak";
+const SPEAK_RATE_KEY = "amf-remote-speak-rate";
+const SPEAK_VOICE_KEY = "amf-remote-speak-voice";
+const SPEAK_MODES = ["off", "needs", "always"];
+const SPEAK_LABELS = { off: "Off", needs: "When it needs me", always: "Always" };
+const speechOk = "speechSynthesis" in window && "SpeechSynthesisUtterance" in window;
+
+function speakMode() {
+  const stored = storageGet(SPEAK_KEY);
+  return speechOk && SPEAK_MODES.includes(stored) ? stored : "off";
+}
+
+function speakRate() {
+  return Math.max(0.6, Math.min(2, Number(storageGet(SPEAK_RATE_KEY)) || 1));
+}
+
+// Voices in the page's language first; the list can be empty until the
+// browser has loaded them (`voiceschanged`).
+function speechVoices() {
+  if (!speechOk) return [];
+  const voices = speechSynthesis.getVoices();
+  const lang = (navigator.language || "en").split("-")[0].toLowerCase();
+  const local = voices.filter((v) => v.lang.toLowerCase().startsWith(lang));
+  return local.length ? local : voices;
+}
+
+function chosenVoice() {
+  const voices = speechVoices();
+  return voices.find((v) => v.name === storageGet(SPEAK_VOICE_KEY)) ?? voices.find((v) => v.default) ?? voices[0];
+}
+
+// "Microsoft Zira - English (United States)" → "Zira"
+function shortVoiceName(voice) {
+  return voice ? voice.name.replace(/^Microsoft\s+/, "").split(/\s+-\s+/)[0] : "none found";
+}
+
+function speakableText(text) {
+  return text.replace(/[`*_#>]/g, "").replace(/\s*·\s*/g, ", ").replace(/\n+/g, ". ").replace(/\.\s*\./g, ".").trim();
+}
+
+function speak(text) {
+  if (!speechOk || !text) return;
+  speechSynthesis.cancel();
+  const utterance = new SpeechSynthesisUtterance(speakableText(text));
+  utterance.rate = speakRate();
+  const voice = chosenVoice();
+  if (voice) utterance.voice = voice;
+  speechSynthesis.speak(utterance);
+}
+
+function stopSpeaking() {
+  if (speechOk) speechSynthesis.cancel();
+}
+
+function maybeSpeak(current) {
+  const brief = current.brief;
+  const mode = speakMode();
+  if (mode === "off" || !brief.text || brief.pending || brief.dirty) return;
+  // `null`: nothing shown yet. The first brief is the one on screen as the
+  // session opens, so it counts as heard.
+  if (brief.spoken == null) {
+    brief.spoken = brief.text;
+    return;
+  }
+  if (brief.spoken === brief.text) return;
+  if (mode === "needs" && !findSession(current.sessionId)?.feature.needs_attention) return;
+  brief.spoken = brief.text;
+  speak(brief.text);
+}
+
+function cycleSpeakMode() {
+  const next = SPEAK_MODES[(SPEAK_MODES.indexOf(speakMode()) + 1) % SPEAK_MODES.length];
+  storageSet(SPEAK_KEY, next);
+  if (next === "off") stopSpeaking();
+  else if (term) {
+    // Switching on mid-session shouldn't read out the brief already shown.
+    term.brief.spoken = term.brief.text || null;
+    speak(`Reading aloud ${SPEAK_LABELS[next].toLowerCase()}.`);
+  }
+  renderOverlayMenu();
+}
+
+function cycleVoice() {
+  const voices = speechVoices();
+  if (!voices.length) return;
+  const at = voices.indexOf(chosenVoice());
+  storageSet(SPEAK_VOICE_KEY, voices[(at + 1) % voices.length].name);
+  speak("This is how I sound.");
+  renderOverlayMenu();
+}
+
+function bumpSpeakRate(delta) {
+  storageSet(SPEAK_RATE_KEY, String(Math.round((speakRate() + delta) * 10) / 10));
+  speak("This is how fast I read.");
+  renderOverlayMenu();
+}
+
+if (speechOk) speechSynthesis.addEventListener("voiceschanged", () => renderOverlayMenu());
+
+// ---- Overlay session menu --------------------------------------------------
+//
+// In overlay mode the toolbar's Prompts, History, Wrap and text-size buttons
+// are folded into one menu (`⋯`). Its entries click the real buttons, which
+// stay in the page, hidden, so there is one implementation of each.
+
+function renderOverlayMenu() {
+  const mode = termMode();
+  $("om-history").textContent = $("history-toggle").textContent === "Live" ? "Back to live" : "History";
+  $("om-refresh").hidden = mode !== "brief";
+  $("om-wrap").hidden = mode !== "simple";
+  $("om-wrap").textContent = $("fit-toggle").textContent === "Wrap" ? "Wrap lines" : "Don't wrap lines";
+  $("om-size-row").hidden = mode === "full";
+  $("om-size").textContent = `${mode === "brief" ? briefFontSize() : Number(storageGet(TERM_FONT_KEY)) || 12}`;
+  const speaking = speakMode() !== "off";
+  $("om-speak").hidden = !speechOk;
+  $("om-speak").textContent = `Read aloud: ${SPEAK_LABELS[speakMode()]}`;
+  $("om-voice").hidden = !speaking;
+  $("om-voice").textContent = `Voice: ${shortVoiceName(chosenVoice())}`;
+  $("om-rate-row").hidden = !speaking;
+  $("om-rate").textContent = `${speakRate().toFixed(1)}×`;
+  $("om-test").hidden = !speaking;
+}
+
+function setOverlayMenu(open) {
+  if (open) renderOverlayMenu();
+  $("overlay-menu").hidden = !open;
+  $("overlay-menu-btn").setAttribute("aria-expanded", String(open));
+}
+
+$("overlay-menu-btn").addEventListener("click", (event) => {
+  event.stopPropagation();
+  setOverlayMenu($("overlay-menu").hidden);
+});
+$("overlay-menu").addEventListener("click", (event) => {
+  const entry = event.target.closest("button");
+  if (!entry) return;
+  event.stopPropagation();
+  const real = { prompts: "prompts-open", history: "history-toggle", refresh: "brief-refresh", wrap: "fit-toggle" }[
+    entry.dataset.menu
+  ];
+  if (entry.id === "om-down") bumpFont(-1);
+  else if (entry.id === "om-up") bumpFont(1);
+  else if (entry.id === "om-rate-down") bumpSpeakRate(-0.1);
+  else if (entry.id === "om-rate-up") bumpSpeakRate(0.1);
+  else if (entry.dataset.menu === "speak") cycleSpeakMode();
+  else if (entry.dataset.menu === "voice") cycleVoice();
+  else if (entry.dataset.menu === "test") speak("AMF is reading summaries aloud.");
+  if (!real) return; // these keep the menu open, to click again
+  setOverlayMenu(false);
+  $(real).click();
+});
+document.addEventListener("click", () => setOverlayMenu(false));
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && !$("overlay-menu").hidden) {
+    setOverlayMenu(false);
+    $("overlay-menu-btn").focus();
+  }
+});
 
 // ---- Brief -----------------------------------------------------------------
 //
@@ -1052,7 +1242,7 @@ const BRIEF_SETTLE_MS = 3000;
 const BRIEF_MIN_GAP_MS = 20000;
 
 function newBrief() {
-  return { text: "", at: 0, error: null, pending: false, dirty: false, lastAnsi: null, timer: null, lastRun: 0 };
+  return { text: "", at: 0, error: null, pending: false, dirty: false, lastAnsi: null, timer: null, lastRun: 0, spoken: null };
 }
 
 function noteFrameForBrief(current) {
@@ -1079,7 +1269,7 @@ function autoBrief(current) {
   requestBrief(current);
 }
 
-async function requestBrief(current) {
+async function requestBrief(current, { manual = false } = {}) {
   const brief = current.brief;
   if (brief.pending) return;
   brief.pending = true;
@@ -1100,6 +1290,12 @@ async function requestBrief(current) {
   brief.pending = false;
   if (term !== current) return;
   renderBrief();
+  if (manual && brief.text && !brief.error && speakMode() !== "off") {
+    brief.spoken = brief.text;
+    speak(brief.text);
+  } else {
+    maybeSpeak(current);
+  }
   // The screen moved while this ran: brief again once it settles.
   if (brief.dirty) {
     clearTimeout(brief.timer);
@@ -1130,6 +1326,7 @@ function renderBrief() {
     }
   }
   $("brief-meta").textContent = meta;
+  $("brief-meta").title = meta;
   $("brief").classList.toggle("stale", brief.pending || (brief.dirty && !!brief.text));
   $("brief-refresh").disabled = brief.pending;
 }
@@ -1468,6 +1665,58 @@ function autosize(box) {
   box.style.height = `${Math.min(box.scrollHeight, window.innerHeight * 0.3)}px`;
 }
 
+// ---- Pasting images ------------------------------------------------------
+//
+// Ctrl+V with a screenshot on the clipboard (Win+Shift+S, Print Screen) adds
+// the image to the open agent session, as if pasted at the desk: AMF puts it
+// on its computer's clipboard and presses Ctrl+V in the session
+// (`app/remote_image.rs`). Nothing is sent; the reply box stays yours. Text
+// on the clipboard wins, so copying from a page or spreadsheet still pastes
+// text.
+
+const IMAGE_TYPES = ["image/png", "image/jpeg", "image/webp", "image/gif"];
+let imageUploading = false;
+
+function clipboardImage(event) {
+  const data = event.clipboardData;
+  if (!data || data.getData("text/plain")) return null;
+  return [...data.files].find((file) => IMAGE_TYPES.includes(file.type)) ?? null;
+}
+
+async function pasteImage(file) {
+  const current = term;
+  if (!current || current.gone) return;
+  if (imageUploading) {
+    toast("Still adding the last image…");
+    return;
+  }
+  imageUploading = true;
+  toast("Adding image…");
+  try {
+    const response = await fetch(`/sessions/${encodeURIComponent(current.sessionId)}/image`, {
+      method: "POST",
+      headers: authHeaders({ "Content-Type": file.type }),
+      body: file,
+    });
+    if (handleUnauthorized(response)) throw new Error("This device is no longer paired.");
+    if (!response.ok) throw new Error(await responseError(response));
+    toast((await response.json()).message);
+    $("send-text").focus();
+  } catch (e) {
+    toast(e.message, true);
+  } finally {
+    imageUploading = false;
+  }
+}
+
+document.addEventListener("paste", (event) => {
+  if ($("view-session").hidden) return;
+  const file = clipboardImage(event);
+  if (!file) return;
+  event.preventDefault();
+  pasteImage(file);
+});
+
 // ---- Push notifications -------------------------------------------------
 //
 // AMF pushes when a feature starts needing attention (`app/remote_push.rs`).
@@ -1661,7 +1910,7 @@ document.querySelectorAll("[data-add]").forEach((button) => {
 });
 
 $("mode-brief").addEventListener("click", () => { storageSet(TERM_MODE_KEY, "brief"); applyTermMode(); });
-$("brief-refresh").addEventListener("click", () => { if (term) requestBrief(term); });
+$("brief-refresh").addEventListener("click", () => { if (term) requestBrief(term, { manual: true }); });
 $("mode-simple").addEventListener("click", () => { storageSet(TERM_MODE_KEY, "simple"); applyTermMode(); });
 $("mode-full").addEventListener("click", () => { storageSet(TERM_MODE_KEY, "full"); applyTermMode(); });
 $("fit-toggle").addEventListener("click", () => {

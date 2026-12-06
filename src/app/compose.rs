@@ -81,7 +81,7 @@ const COMPOSE_IMAGE_POLL_INTERVAL: std::time::Duration = std::time::Duration::fr
 /// pane tail is inspected: the scrollback transcript may itself mention
 /// "[Image #N]" (e.g. a conversation about image paste) and would
 /// otherwise pollute the count.
-fn count_image_placeholders(pane: &str) -> usize {
+pub(super) fn count_image_placeholders(pane: &str) -> usize {
     const INPUT_TAIL_LINES: usize = 8;
     let lines: Vec<&str> = pane.lines().collect();
     let start = lines.len().saturating_sub(INPUT_TAIL_LINES);
@@ -94,7 +94,7 @@ fn count_image_placeholders(pane: &str) -> usize {
 /// Wait until the harness shows one more `[Image #N]` placeholder than
 /// `baseline`, signalling the pasted image was ingested, then settle
 /// briefly. Returns early on timeout as a best-effort fallback.
-fn wait_for_image_ingested(session: &str, window: &str, baseline: usize) {
+pub(super) fn wait_for_image_ingested(session: &str, window: &str, baseline: usize) {
     let start = std::time::Instant::now();
     loop {
         let count = crate::tmux::TmuxManager::capture_pane(session, window)

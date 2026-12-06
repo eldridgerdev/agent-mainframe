@@ -47,6 +47,23 @@ look is for locked mode: Windows can only make a click-through window
 transparent with a color key and one overall opacity, and it ignores the
 color key while the title bar is showing.
 
+The `⋯` menu beside the Brief/Simple/Full switch holds Prompts, History,
+Refresh and Wrap, and its **Text size** `A−`/`A+` resizes the brief (and the
+Simple terminal). The size is remembered. Esc closes the menu.
+
+**Read aloud** in the same menu speaks each new brief with the Windows
+voices (free, nothing leaves your computer): off, only when the agent needs
+you, or always. It doesn't read the brief that is on screen as you open a
+session, and Refresh reads its result. Once it's on, the menu also has a
+voice, a speed and a test line. Unlock to change them; it keeps speaking
+while locked.
+
+Paste a screenshot with `Ctrl+V` in a session (unlock the overlay first:
+locked, it can't take keyboard focus). The image is added to the agent's
+input, and you type your message and send it. AMF puts the image on its
+own computer's clipboard to do this, so it replaces what was there. Text on
+the clipboard still pastes as text.
+
 Each row lists the feature's live sessions (`Claude 1`, `Claude 2`, …).
 Click one to open it; clicking the row opens the one you used last.
 

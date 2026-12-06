@@ -652,7 +652,7 @@ label.check input { width: auto; accent-color: var(--accent); }
   min-height: 0;
   overflow-y: auto;
   margin: 0;
-  font-size: 17px;
+  font-size: var(--brief-font, 17px);
   line-height: 1.45;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -722,17 +722,56 @@ html.overlay .status-dot { width: 8px; height: 8px; }
 .session-chip.current { color: var(--text); border-color: var(--accent); }
 
 html.overlay .view.session { padding: 4px; gap: 4px; }
-/* One toolbar row: scroll it sideways rather than spend a second row. */
-html.overlay .session-bar { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
-html.overlay .session-tools { flex-wrap: nowrap; }
+/* One toolbar row: the view switch and a menu. Prompts, History, Wrap and the
+   text size live in the menu rather than as a row of buttons that overflows. */
+html.overlay .session-bar { flex-wrap: nowrap; }
+html.overlay .session-tools { display: none; }
 html.overlay .segmented { flex: none; padding: 2px; }
-html.overlay .session-tools button { flex: none; min-height: 28px; padding: 3px 8px; font-size: 12px; }
+.overlay-menu-wrap { display: none; }
+html.overlay .overlay-menu-wrap { display: block; position: relative; flex: none; }
+html.overlay #overlay-menu-btn { min-height: 28px; min-width: 34px; padding: 0 8px; font-size: 18px; line-height: 1; }
+.overlay-menu {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 4px);
+  z-index: 20;
+  min-width: 190px;
+  display: grid;
+  gap: 2px;
+  padding: 4px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.5);
+}
+.overlay-menu[hidden] { display: none; }
+.overlay-menu button {
+  background: none;
+  color: var(--text);
+  text-align: left;
+  min-height: 32px;
+  padding: 4px 10px;
+  border-radius: 7px;
+  font-size: 13px;
+  font-weight: 500;
+}
+.overlay-menu button:hover { background: var(--surface); }
+.overlay-menu button[hidden], .menu-size[hidden] { display: none; }
+.overlay-menu #om-voice { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.menu-size { display: flex; align-items: center; gap: 4px; padding: 2px 4px 2px 10px; font-size: 13px; color: var(--muted); }
+.menu-size span { flex: 1; }
+.menu-size button { min-height: 28px; min-width: 34px; text-align: center; padding: 2px 6px; background: var(--surface); }
+.menu-size output { min-width: 2.2em; text-align: center; color: var(--text); font-variant-numeric: tabular-nums; }
+/* Compact footer: the time and cost on one line, a small refresh button. */
+html.overlay .brief-foot { gap: 6px; }
+html.overlay #brief-meta { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; }
+html.overlay #brief-refresh { flex: none; min-height: 24px; padding: 2px 8px; font-size: 12px; }
 html.overlay .segmented button { min-height: 26px; padding: 2px 10px; font-size: 12px; }
 html.overlay .keys { gap: 4px; }
 html.overlay .brief { padding: 10px 12px; }
-html.overlay .brief-text { font-size: 15px; }
+html.overlay .brief-text { font-size: var(--brief-font, 15px); }
 html.overlay .keys button { font-size: 12px; padding: 3px 8px; min-width: 32px; min-height: 28px; }
-html.overlay .send textarea { min-height: 34px; padding: 6px 10px; border-radius: 8px; }
+html.overlay .send textarea { min-height: 34px; padding: 6px 10px; border-radius: 8px; font-size: var(--brief-font, 15px); }
 html.overlay .send button { min-height: 34px; border-radius: 8px; }
 
 /* Something newly needs you: one amber pulse around the window's edge. */
@@ -777,6 +816,7 @@ html.overlay-glass .list li { box-shadow: none; }
 /* Locked: a heads-up display. Nothing can be clicked, so hide the controls. */
 html.overlay-locked header,
 html.overlay-locked .session-bar,
+html.overlay-locked .overlay-menu,
 html.overlay-locked #term-status,
 html.overlay-locked .keys,
 html.overlay-locked .send,

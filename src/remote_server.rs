@@ -265,7 +265,35 @@ pub enum RemoteAction {
     SummarizeSession {
         session_id: String,
     },
+    /// Put an image into an agent session's input, as if pasted with
+    /// Ctrl+V. The bytes come from `POST /sessions/{id}/image`, not JSON,
+    /// so a JSON body leaves them empty and is refused. Answered off the
+    /// main loop: see `app/remote_image.rs`.
+    PasteImage {
+        session_id: String,
+        mime: String,
+        #[serde(skip)]
+        data: ImageBytes,
+    },
 }
+
+/// Image bytes carried by a [`RemoteAction`]. `Debug` prints the size, not
+/// the bytes: actions are logged.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct ImageBytes(pub std::sync::Arc<Vec<u8>>);
+
+impl std::fmt::Debug for ImageBytes {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "<{} bytes>", self.0.len())
+    }
+}
+
+/// The largest image `POST /sessions/{id}/image` accepts. A full-screen
+/// PNG screenshot is a few MB; this leaves room for a 4K one.
+pub const MAX_IMAGE_BYTES: usize = 16 * 1024 * 1024;
+
+/// Image types the page may send (`Content-Type` of the request).
+pub const IMAGE_MIME_TYPES: [&str; 4] = ["image/png", "image/jpeg", "image/webp", "image/gif"];
 
 pub struct RemoteCommand {
     pub device_id: String,
@@ -575,6 +603,12 @@ async fn run_server(
         .route(
             "/actions",
             axum::routing::post(action_handler).route_layer(device_auth()),
+        )
+        .route(
+            "/sessions/{session_id}/image",
+            axum::routing::post(image_handler)
+                .layer(axum::extract::DefaultBodyLimit::max(MAX_IMAGE_BYTES))
+                .route_layer(device_auth()),
         )
         // Authenticates inside the socket (first message), not by header:
         // see `remote_terminal::ClientMessage::Auth`.
@@ -892,6 +926,46 @@ async fn action_handler(
     let command = RemoteCommand {
         device_id: device.device_id,
         action,
+        reply: reply_tx,
+    };
+    if state.command_tx.send(command).is_err() {
+        return unavailable_response();
+    }
+    match tokio::time::timeout(ACTION_REPLY_TIMEOUT, reply_rx).await {
+        Ok(Ok(Ok(message))) => Json(serde_json::json!({"message": message})).into_response(),
+        Ok(Ok(Err(reason))) => push_error_response(&reason),
+        _ => unavailable_response(),
+    }
+}
+
+/// A pasted screenshot: the raw image as the body, its type as the
+/// `Content-Type`. Checked here so nothing odd reaches the main loop.
+async fn image_handler(
+    State(state): State<ServerState>,
+    Extension(device): Extension<AuthorizedDevice>,
+    Path(session_id): Path<String>,
+    headers: axum::http::HeaderMap,
+    body: axum::body::Bytes,
+) -> Response {
+    let mime = headers
+        .get(axum::http::header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .map(|value| value.split(';').next().unwrap_or("").trim().to_lowercase())
+        .unwrap_or_default();
+    if !IMAGE_MIME_TYPES.contains(&mime.as_str()) {
+        return bad_request_response("That isn't a PNG, JPEG, WebP or GIF image.");
+    }
+    if body.is_empty() {
+        return bad_request_response("The image is empty.");
+    }
+    let (reply_tx, reply_rx) = tokio::sync::oneshot::channel();
+    let command = RemoteCommand {
+        device_id: device.device_id,
+        action: RemoteAction::PasteImage {
+            session_id,
+            mime,
+            data: ImageBytes(Arc::new(body.to_vec())),
+        },
         reply: reply_tx,
     };
     if state.command_tx.send(command).is_err() {
@@ -1224,6 +1298,75 @@ mod tests {
                 .read_to_string()
                 .unwrap()
                 .contains("not subscribed")
+        );
+        handle.stop();
+    }
+
+    #[test]
+    fn the_image_route_checks_the_upload_and_forwards_it_as_a_paste() {
+        let mut handle = start(any_local_addr(), test_config(None));
+        let addr = wait_for_started(&handle);
+        let url = format!("http://{addr}/sessions/s1/image");
+        let unauthenticated = ureq::post(&url)
+            .content_type("image/png")
+            .send(vec![1u8, 2, 3]);
+        assert!(matches!(unauthenticated, Err(ureq::Error::StatusCode(401))));
+        let token = publish_one_authorized_device(&handle, addr);
+        let bearer = format!("Bearer {token}");
+
+        // Refused before reaching the main loop: not an image, or empty.
+        let not_an_image = ureq::post(&url)
+            .header("Authorization", &bearer)
+            .content_type("text/html")
+            .send(vec![1u8, 2, 3]);
+        assert!(matches!(not_an_image, Err(ureq::Error::StatusCode(400))));
+        let empty = ureq::post(&url)
+            .header("Authorization", &bearer)
+            .content_type("image/png")
+            .send(Vec::<u8>::new());
+        assert!(matches!(empty, Err(ureq::Error::StatusCode(400))));
+        let too_large = ureq::post(&url)
+            .header("Authorization", &bearer)
+            .content_type("image/png")
+            .send(vec![0u8; MAX_IMAGE_BYTES + 1]);
+        assert!(matches!(too_large, Err(ureq::Error::StatusCode(413))));
+        assert!(handle.try_recv_command().is_none());
+
+        // A real one reaches the main loop, with its bytes and type, as the
+        // authenticated device; the main loop's answer is relayed.
+        let client = std::thread::spawn(move || {
+            ureq::post(url)
+                .header("Authorization", bearer)
+                .content_type("image/png; charset=binary")
+                .send(vec![9u8; 2_500_000])
+        });
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        let command = loop {
+            if let Some(command) = handle.try_recv_command() {
+                break command;
+            }
+            assert!(std::time::Instant::now() < deadline, "no command");
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        assert_eq!(command.device_id, "dev-1");
+        let RemoteAction::PasteImage {
+            session_id,
+            mime,
+            data,
+        } = command.action
+        else {
+            panic!("not a paste");
+        };
+        assert_eq!((session_id.as_str(), mime.as_str()), ("s1", "image/png"));
+        assert_eq!(data.0.len(), 2_500_000, "bigger than a JSON body may be");
+        command.reply.send(Ok(serde_json::json!("added"))).unwrap();
+        let mut response = client.join().unwrap().unwrap();
+        assert!(
+            response
+                .body_mut()
+                .read_to_string()
+                .unwrap()
+                .contains("added")
         );
         handle.stop();
     }

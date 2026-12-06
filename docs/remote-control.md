@@ -23,6 +23,11 @@ From the phone you can:
   terminal (xterm.js). **Brief** shows a few lines on where the agent stands
   instead of the terminal, refreshed after each turn (a short headless run
   on your desktop; the overlay's default)
+- paste a screenshot into an agent session (Ctrl+V on the page): it lands in
+  the session's input as an image, ready for your message. AMF puts it on
+  its computer's clipboard and presses Ctrl+V in the session, so it
+  replaces whatever that clipboard held, and it works only in Claude Code,
+  Codex, OpenCode and Pi sessions
 - start and stop features, add and remove sessions, create and delete
   features
 - review a feature's changes against its base branch

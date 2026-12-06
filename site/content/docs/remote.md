@@ -114,6 +114,19 @@ To set it up:
    type the six-digit code into the overlay. It stays paired.
 4. Place and size the window, then lock it.
 
+The `⋯` menu next to the Brief, Simple and Full switch holds Prompts, History,
+Refresh and Wrap, and a **Text size** control that resizes the brief and
+remembers your choice.
+
+**Read aloud** in the menu speaks each new brief with the Windows voices,
+which are free and stay on your computer. Choose off, only when the agent
+needs you, or always, then pick a voice and speed.
+
+To show an agent a screenshot, take one (`Win+Shift+S`), unlock the overlay,
+and press `Ctrl+V` in the session. The image is added to the agent's input,
+and you type your message and send it. AMF puts the image on its own
+computer's clipboard to do this, so it replaces what was there.
+
 Clicking the overlay takes keyboard focus from the game, so click back into
 the game or lock the overlay before you play. The hotkeys and opacity can be
 changed with `--show-key`, `--lock-key` and `--opacity`; see the

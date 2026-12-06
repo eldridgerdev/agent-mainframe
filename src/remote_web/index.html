@@ -187,6 +187,33 @@
           <button id="font-up" class="secondary small" aria-label="Larger text">A+</button>
           <button id="fit-toggle" class="secondary small">Wrap</button>
         </div>
+        <!-- Overlay mode only: the tools above, folded into one menu so the
+             bar fits a narrow window. Its entries click the real buttons. -->
+        <div class="overlay-menu-wrap">
+          <button id="overlay-menu-btn" class="secondary small" aria-haspopup="menu"
+                  aria-expanded="false" aria-label="Session menu" title="Prompts, history, text size">&#8943;</button>
+          <div id="overlay-menu" class="overlay-menu" role="menu" hidden>
+            <button data-menu="prompts" role="menuitem">Prompts</button>
+            <button data-menu="history" id="om-history" role="menuitem">History</button>
+            <button data-menu="refresh" id="om-refresh" role="menuitem">Refresh summary</button>
+            <button data-menu="wrap" id="om-wrap" role="menuitem">Wrap</button>
+            <button data-menu="speak" id="om-speak" role="menuitem">Read aloud: Off</button>
+            <button data-menu="voice" id="om-voice" role="menuitem">Voice</button>
+            <div class="menu-size" id="om-rate-row">
+              <span>Speed</span>
+              <button id="om-rate-down" aria-label="Slower">&minus;</button>
+              <output id="om-rate"></output>
+              <button id="om-rate-up" aria-label="Faster">+</button>
+            </div>
+            <button data-menu="test" id="om-test" role="menuitem">Test voice</button>
+            <div class="menu-size" id="om-size-row">
+              <span>Text size</span>
+              <button id="om-down" aria-label="Smaller text">A&minus;</button>
+              <output id="om-size"></output>
+              <button id="om-up" aria-label="Larger text">A+</button>
+            </div>
+          </div>
+        </div>
       </div>
       <div id="term-status" class="muted small-text" role="status"></div>
       <!-- Brief: a few readable lines instead of the terminal, for a small

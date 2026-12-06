@@ -54,6 +54,7 @@ pub(crate) mod remote_actions;
 pub(crate) mod remote_attention;
 pub(crate) mod remote_brief;
 pub mod remote_control;
+pub(crate) mod remote_image;
 pub(crate) mod remote_push;
 pub(crate) mod remote_reach;
 pub(crate) mod remote_server;

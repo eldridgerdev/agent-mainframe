@@ -22,6 +22,21 @@ starts the server and `Ctrl+Space Q` shows the pairing QR code.
   the `session.brief` prompt), refreshed once the screen settles after a
   change: at most once per 20 seconds on its own, and free when the
   terminal hasn't changed. It's the default in overlay mode.
+- **Overlay menu.** In overlay mode the session toolbar folds Prompts,
+  History, Wrap and text size into one `⋯` menu (its entries click the real,
+  hidden buttons). Text size sets `--brief-font` for the brief and reply box
+  (`amf-remote-brief-font`); only a size the person picked is applied.
+- **Read aloud.** The overlay menu can speak each new brief with the
+  browser's `speechSynthesis` (off / when the feature needs attention /
+  always), keyed on `needs_attention` from the status feed and never the
+  same text twice. Settings: `amf-remote-speak`, `-speak-rate`,
+  `-speak-voice`.
+- **Paste screenshots.** Ctrl+V with an image on the clipboard, in an open
+  agent session, adds it to the session's input (`POST
+  /sessions/{id}/image`, a raw body up to 16 MiB, then `paste_image`).
+  AMF puts it on its computer's clipboard and presses Ctrl+V in the pane, as
+  the desk's compose box does, and sends nothing. Text on the clipboard
+  wins, so pasting copied text is unchanged.
 - **Review and steer.** Read a feature's diff against its base branch, manage
   worktree/project/global TODOs, start an agent on a TODO, and insert prompts
   from your library.

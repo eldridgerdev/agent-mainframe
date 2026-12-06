@@ -27,6 +27,22 @@ are tagged.
   (Claude uses its fast model), reuses the last brief while the terminal is
   unchanged, and is the overlay's default. Edit its prompt as
   `session.brief`.
+- **A menu and text size in the overlay.** The session toolbar is now the
+  Brief/Simple/Full switch and a `⋯` menu holding Prompts, History, Refresh
+  and Wrap, so it fits a narrow window instead of scrolling sideways. The
+  menu's **Text size** resizes the brief and the reply box, and is
+  remembered. The brief's footer is one compact line.
+- **Read briefs aloud in the overlay.** A `Read aloud` switch in the `⋯` menu
+  speaks each new brief with the system's text-to-speech voices (free, and
+  nothing leaves your computer): off, only when the agent needs you, or
+  always, with a voice, a speed and a test line. The brief already on screen
+  as you open a session isn't read, and Refresh reads its result.
+- **Paste screenshots into AMF Remote and the overlay.** `Ctrl+V` with an
+  image on the clipboard, in an open Claude Code, Codex, OpenCode or Pi
+  session, adds it to the session's input, ready for your message. Text on
+  the clipboard still pastes as text. AMF puts the image on its computer's
+  clipboard to do this, as the desk's compose box does, so it replaces what
+  was there.
 - AMF Remote's page title now shows how many agents need you, for example
   `(2) AMF Remote`.
 

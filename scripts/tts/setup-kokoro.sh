@@ -21,7 +21,9 @@ fi
 for file in "$model" voices-v1.0.bin; do
   if [ ! -s "$dir/$file" ]; then
     echo "Downloading $file…"
-    curl --fail --location --progress-bar --output "$dir/$file.part" "$base/$file"
+    # A progress bar only when someone is watching; it floods a log otherwise.
+    if [ -t 2 ]; then bar=--progress-bar; else bar=--silent; fi
+    curl --fail --location --show-error "$bar" --output "$dir/$file.part" "$base/$file"
     mv "$dir/$file.part" "$dir/$file"
   fi
 done

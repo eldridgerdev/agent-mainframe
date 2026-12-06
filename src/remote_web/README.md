@@ -16,11 +16,19 @@ starts the server and `Ctrl+Space Q` shows the pairing QR code.
 - **Triage at a glance.** Features waiting on you are pinned to the top, with
   the agent's question. Tap one to open that agent's session.
 - **Answer in the real terminal.** A readable Simple view with quick keys
-  (Esc, Tab, arrows, Ctrl, 1/2/3, y/n) and a reply box, or a Full xterm.js
-  terminal. The phone and the desk share the same tmux session.
+  (Esc, Tab, arrows, Ctrl, 1/2/3, y/n; shown on touch devices only) and a reply box, or a Full xterm.js
+  terminal. The phone and the desk share the same tmux session. Brief
+  shows a few lines on where the agent stands instead (`summarize_session`,
+  the `session.brief` prompt), refreshed once the screen settles after a
+  change: at most once per 20 seconds on its own, and free when the
+  terminal hasn't changed. It's the default in overlay mode.
 - **Review and steer.** Read a feature's diff against its base branch, manage
   worktree/project/global TODOs, start an agent on a TODO, and insert prompts
   from your library.
+- **Overlay mode.** `?overlay=1` switches that window to a dense,
+  always-dark layout for [AMF Overlay](../../overlay/README.md), the
+  always-on-top Windows window. The flag is kept in sessionStorage, so it
+  belongs to that window alone.
 - **Run the fleet.** Create, start, stop and delete features, and add or
   remove sessions.
 

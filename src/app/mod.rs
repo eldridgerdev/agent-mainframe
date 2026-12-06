@@ -52,6 +52,7 @@ mod prompt_override_state;
 pub(crate) mod prompt_overrides;
 pub(crate) mod remote_actions;
 pub(crate) mod remote_attention;
+pub(crate) mod remote_brief;
 pub mod remote_control;
 pub(crate) mod remote_push;
 pub(crate) mod remote_reach;
@@ -1247,6 +1248,9 @@ pub struct App {
     pub ipc_tool_feature_sessions: std::collections::HashSet<String>,
     pub summary_state: SummaryState,
     pub summary_rx: Option<std::sync::mpsc::Receiver<(String, Result<String, anyhow::Error>)>>,
+    /// AMF Remote's Brief view: the last brief per session and the runs in
+    /// flight (`app/remote_brief.rs`).
+    pub(crate) remote_briefs: remote_brief::BriefCache,
     pub tmux: Box<dyn TmuxOps>,
     /// Which features run in a container; shared with the tmux decorator.
     pub sandbox: std::sync::Arc<crate::container::tmux::SandboxRegistry>,

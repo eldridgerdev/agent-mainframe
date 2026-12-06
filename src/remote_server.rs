@@ -259,6 +259,12 @@ pub enum RemoteAction {
         #[serde(default)]
         values: HashMap<String, String>,
     },
+    /// A few readable lines on where a session stands (`session.brief`),
+    /// for a window too small to read the terminal in. Replies
+    /// `{brief}`. Answered off the main loop: see `app/remote_brief.rs`.
+    SummarizeSession {
+        session_id: String,
+    },
 }
 
 pub struct RemoteCommand {

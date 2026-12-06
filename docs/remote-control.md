@@ -20,7 +20,9 @@ From the phone you can:
   to that agent
 - open any session's terminal, read it (with scrollback), and type into it —
   a readable **Simple** view with quick keys and a reply box, or a **Full**
-  terminal (xterm.js)
+  terminal (xterm.js). **Brief** shows a few lines on where the agent stands
+  instead of the terminal, refreshed after each turn (a short headless run
+  on your desktop; the overlay's default)
 - start and stop features, add and remove sessions, create and delete
   features
 - review a feature's changes against its base branch
@@ -159,6 +161,15 @@ from this computer, so a pass doesn't prove your phone can connect (it still
 has to be on your tailnet). A failure does mean the phone can't connect
 either. If an installed AMF Remote can't reach AMF, it opens after a few
 seconds and shows "Can't reach AMF" instead of staying on its splash screen.
+
+## Desktop overlay
+
+**AMF Overlay** (Windows) puts AMF Remote in a small always-on-top window, so
+you can watch and answer agents beside a fullscreen game or app. It has
+hotkeys to show or hide it and to lock it: see-through, and click-through so
+your mouse goes to the game. It loads `http://localhost:47800/?overlay=1`,
+a compact, always-dark layout that lists only the agents that need you and
+the ones running. Build and setup are in [`overlay/README.md`](../overlay/README.md).
 
 ## Settings
 

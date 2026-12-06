@@ -458,6 +458,21 @@ pub const SESSION_SUMMARY: &str = r#"Summarize this {{harness_name}} session in 
 Session output:
 {{recent_lines}}"#;
 
+/// `session.brief` — where one session stands, in a few short lines, for
+/// someone glancing at AMF Remote in a small window (the overlay's Brief
+/// view). Placeholders: `{{harness_name}}`, `{{max_chars}}`,
+/// `{{recent_lines}}`.
+pub const SESSION_BRIEF: &str = r#"Below is the end of a {{harness_name}} coding agent's terminal. Someone is glancing at it in a small window while doing something else, and can't read the terminal itself. Tell them where it stands, in plain text, at most {{max_chars}} characters and 4 short lines:
+
+- First line: what the agent is doing now, or what it just finished, in plain words.
+- If it is waiting for them: exactly what it needs from them, with the choices it offers as numbered options (for example "1 Yes · 2 Yes, always · 3 No").
+- If it hit an error or is stuck, say so.
+
+No markdown, no preamble, no quoting the terminal at length. Ignore the input box, status bar and keyboard hints.
+
+Terminal:
+{{recent_lines}}"#;
+
 // ---------------------------------------------------------------------------
 // Batched review of an oversized diff (review_batch.rs)
 // ---------------------------------------------------------------------------

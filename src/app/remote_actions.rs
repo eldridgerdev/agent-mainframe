@@ -47,6 +47,11 @@ impl App {
             reply,
         } in commands
         {
+            if let RemoteAction::SummarizeSession { session_id } = &action {
+                self.log_info("remote_actions", format!("Device {device_id}: {action:?}"));
+                self.remote_summarize_session(session_id, reply);
+                continue;
+            }
             let result = self.apply_remote_action(action.clone());
             match &result {
                 Ok(_) => self.log_info("remote_actions", format!("Device {device_id}: {action:?}")),
@@ -125,6 +130,11 @@ impl App {
                 Ok(Value::String(crate::prompt_library::render_template(
                     &body, &values,
                 )))
+            }
+            // Runs a headless model, so `drain_remote_commands` answers it
+            // from a worker thread instead.
+            RemoteAction::SummarizeSession { .. } => {
+                Err("Summaries are answered asynchronously.".into())
             }
         };
         // Adding a session moves the dashboard cursor onto it; a phone

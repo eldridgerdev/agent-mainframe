@@ -57,6 +57,7 @@ prompt invocations across `src/`.
 | 13 | `review_memory.bootstrap` | `app/pr_review.rs:1685` | `run` (not restricted) | Claude only (hardcoded) | `app::pr_review::bootstrap_prompt` |
 | 14 | `review_memory.compact` | `app/pr_review.rs:1751` | `run` (not restricted) | Claude only (hardcoded) | `app::review_memory::compact_prompt` |
 | 15 | `session.summary` | `summary.rs:50` (spawned from `app/sync.rs:1640`) | `run` restricted | feature's harness | inline `format!` in `summarize_content_with` |
+| 16 | `session.brief` | `summary::brief_from_content_with` (spawned from `app/remote_brief.rs`) | `run` restricted, `haiku` on Claude | session's harness | added after the inventory, registry-first |
 
 `ReviewAction` (`app/mod.rs:566`) already enumerates 6 of these
 (`Walkthrough`, `CoReview`, `ChangesetOverview`, `DiffExplain`, `PrReview`,

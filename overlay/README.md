@@ -1,0 +1,91 @@
+# AMF Overlay
+
+AMF Remote in a small always-on-top Windows window, so you can see which
+agent needs you, and answer it, without leaving a fullscreen game or app.
+
+It's an ordinary window that shows the page AMF already serves for
+[AMF Remote](../docs/remote-control.md), in its compact overlay layout. It
+never reads, hooks or sends input to another program, which is what keeps
+it within games' terms of service. In-game overlays like Discord's work
+differently: they draw inside the game.
+
+## Build
+
+From Linux or WSL:
+
+```sh
+rustup target add x86_64-pc-windows-gnu
+sudo apt install mingw-w64        # the Windows linker
+overlay/build-windows.sh          # or: overlay/build-windows.sh /mnt/c/Tools/amf-overlay
+```
+
+This writes `amf-overlay.exe` and `WebView2Loader.dll` to `overlay/dist/`.
+Keep the two files together. The DLL is Microsoft's redistributable
+WebView2 loader. The page itself renders in the WebView2 runtime that ships
+with Windows 11 and current Edge.
+
+This crate is outside AMF's Cargo workspace and has its own lockfile, so
+it doesn't affect `amf` builds.
+
+## Run
+
+1. Start AMF and its Remote server (`Ctrl+Space C`). Under WSL2,
+   `localhost` on Windows reaches it, so no tunnel is needed.
+2. Run `amf-overlay.exe`. The first time, press `Ctrl+Space Q` in AMF and
+   type the six-digit code into the overlay to pair it. It stays paired.
+3. Move and size the window where you want it, then lock it.
+4. In the game, use windowed fullscreen (borderless). Exclusive fullscreen
+   covers every other window.
+
+| Hotkey | Does |
+| --- | --- |
+| `Ctrl+Shift+O` | Show or hide the overlay |
+| `Ctrl+Shift+K` | Lock or unlock. Locked, it's a heads-up display: the background disappears, the cards float over the game at 80% opacity, the controls are hidden, and clicks pass through to the game. Unlock to click, type or move it. |
+
+Unlocked, the overlay is a solid panel with a title bar. The see-through
+look is for locked mode: Windows can only make a click-through window
+transparent with a color key and one overall opacity, and it ignores the
+color key while the title bar is showing.
+
+Each row lists the feature's live sessions (`Claude 1`, `Claude 2`, …).
+Click one to open it; clicking the row opens the one you used last.
+
+A session opens in **Brief**: a few readable lines on what the agent is
+doing or asking, instead of a terminal too small to read. You can still
+type replies. The Esc/Tab/arrow quick keys are phone-only: with a mouse and keyboard they are hidden (use Full for raw keys). It refreshes a few seconds after the
+agent's screen stops changing (at most every 20 seconds), and **Refresh**
+asks now. Each brief is a short headless run on your desktop with the
+session's harness (Claude's fast model for Claude); an unchanged screen
+reuses the last one. **Simple** and **Full** show the terminal. Locked, the
+brief stays on screen as part of the HUD.
+
+The taskbar entry shows how many agents need you, for example
+`(2) AMF Remote`. When an agent newly needs you, the overlay's edge pulses
+amber once.
+
+Only one overlay runs at a time: launching it again brings the running one
+forward, even if it was hidden.
+
+Clicking the overlay takes keyboard focus away from the game. Click back
+into the game, or lock the overlay, before you play.
+
+### Options
+
+```text
+--url <url>         AMF Remote address (default http://localhost:47800/).
+                    ?overlay=1 is added if missing.
+--show-key <keys>   Show/hide hotkey (default ctrl+shift+KeyO)
+--lock-key <keys>   Lock hotkey (default ctrl+shift+KeyK)
+--opacity <0.2-1>   Opacity while locked (default 0.8)
+```
+
+If another app already holds one of the keys, the overlay says so and runs
+without it.
+
+Keys use W3C key code names: `alt+shift+F9`, `ctrl+Backquote`. Pick
+combinations your game doesn't use. While the overlay runs, Windows sends
+those keys to the overlay, not the game. To pass options, make a shortcut
+to the exe and add them to its **Target**.
+
+The pairing token, WebView2 profile and window position are kept in
+`%LOCALAPPDATA%\AMF Overlay`. Delete that folder to reset it.

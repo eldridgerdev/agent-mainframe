@@ -71,6 +71,14 @@
       <p id="status-empty" class="muted" hidden>No features yet.</p>
     </section>
 
+    <!-- Overlay home: a narrow always-on-top window beside a game or editor.
+         Only what needs you and what's running; one click to answer. -->
+    <section id="view-overlay" class="view" hidden>
+      <p id="overlay-meta" class="muted small-text"></p>
+      <ul id="overlay-list" class="list"></ul>
+      <p id="overlay-empty" class="muted small-text" hidden>Nothing running.</p>
+    </section>
+
     <!-- One feature: lifecycle and sessions. -->
     <section id="view-feature" class="view" hidden>
       <div class="card feature-card">
@@ -168,6 +176,7 @@
     <section id="view-session" class="view session" hidden>
       <div class="session-bar">
         <div class="segmented" role="tablist">
+          <button id="mode-brief" role="tab">Brief</button>
           <button id="mode-simple" role="tab">Simple</button>
           <button id="mode-full" role="tab">Full</button>
         </div>
@@ -180,6 +189,15 @@
         </div>
       </div>
       <div id="term-status" class="muted small-text" role="status"></div>
+      <!-- Brief: a few readable lines instead of the terminal, for a small
+           window (the overlay's default). Refreshed when the screen settles. -->
+      <div id="brief" class="brief" hidden>
+        <p id="brief-text" class="brief-text"></p>
+        <div class="brief-foot">
+          <span id="brief-meta" class="muted small-text" role="status"></span>
+          <button id="brief-refresh" class="secondary small">Refresh</button>
+        </div>
+      </div>
       <pre id="screen" class="screen" hidden></pre>
       <div id="xterm" class="xterm-host" hidden></div>
       <div class="keys" id="keys">

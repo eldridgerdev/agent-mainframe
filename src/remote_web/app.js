@@ -9,6 +9,8 @@ const TERM_MODE_KEY = "amf-remote-term-mode";
 const TERM_WRAP_KEY = "amf-remote-term-wrap";
 const TERM_FONT_KEY = "amf-remote-term-font";
 const COLLAPSED_PROJECTS_KEY = "amf-remote-collapsed-projects";
+const OVERLAY_KEY = "amf-remote-overlay";
+const OVERLAY_LAST_SESSION_KEY = "amf-remote-overlay-last-session";
 const HISTORY_LINES = 2000;
 const POLL_MS = 3000;
 const XTERM_VERSION = "5.5.0";
@@ -96,21 +98,49 @@ async function action(body) {
 
 // ---- Routing -------------------------------------------------------------
 //
-// #/            home
+// #/            home (the compact overlay list when overlay mode is on)
 // #/f/<id>      a feature
 // #/s/<id>      a live session
 // #/d/<id>      a feature's changes
 // #/t/<id>      a feature's TODO lists
 // #/new         create a feature
 
-const VIEWS = ["pairing", "home", "feature", "new", "session", "diff", "todos"];
+const VIEWS = ["pairing", "home", "overlay", "feature", "new", "session", "diff", "todos"];
 
 function showView(name, title) {
   for (const view of VIEWS) $(`view-${view}`).hidden = view !== name;
   $("title").textContent = title ?? "AMF Remote";
-  $("back").hidden = name === "home" || name === "pairing";
+  const topLevel = name === "home" || name === "overlay" || name === "pairing";
+  $("back").hidden = topLevel;
   $("unpair").hidden = name !== "home";
   document.body.classList.toggle("in-session", name === "session");
+}
+
+// ---- Overlay mode ---------------------------------------------------------
+//
+// A compact, dark layout for the AMF Overlay desktop app (`overlay/`), a
+// small always-on-top window beside a game or editor. The app loads
+// `/?overlay=1`. The flag lives in sessionStorage, so it belongs to that one
+// window: it survives in-page navigation and reloads there, and never leaks
+// into an ordinary browser tab or the phone app.
+
+function overlayOn() {
+  try { return sessionStorage.getItem(OVERLAY_KEY) === "on"; } catch { return false; }
+}
+
+// Reads and strips `?overlay=`, keeping any other query (a pairing `code`)
+// and the hash.
+function applyOverlayParam() {
+  const params = new URLSearchParams(location.search);
+  if (!params.has("overlay")) return;
+  const value = params.get("overlay");
+  try {
+    if (value === "1" || value === "on" || value === "true") sessionStorage.setItem(OVERLAY_KEY, "on");
+    else sessionStorage.removeItem(OVERLAY_KEY);
+  } catch { /* storage blocked: the layout just stays full */ }
+  params.delete("overlay");
+  const query = params.toString();
+  history.replaceState(null, "", `${location.pathname}${query ? `?${query}` : ""}${location.hash}`);
 }
 
 function currentRoute() {
@@ -138,6 +168,7 @@ function route() {
   else if (kind === "new") showNewFeature();
   else if (kind === "d") showDiff(id);
   else if (kind === "t") showTodos(id);
+  else if (overlayOn()) showOverlay();
   else showHome();
   startPolling();
 }
@@ -166,6 +197,7 @@ async function refresh() {
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     snapshot = await response.json();
     lastOk = Date.now();
+    updateDocumentTitle();
     setConnection(true);
     renderCurrent();
   } catch (e) {
@@ -185,11 +217,22 @@ function setConnection(ok, detail) {
   if (!ok && !$("view-home").hidden) {
     $("status-meta").textContent = `Can't reach AMF (${detail}) — retrying`;
   }
+  if (!ok && !$("view-overlay").hidden) {
+    $("overlay-meta").textContent = `Can't reach AMF (${detail}) — retrying`;
+  }
+}
+
+// The window title carries the attention count, so a desktop taskbar or
+// window switcher shows "(2) AMF Remote" without the window in front.
+function updateDocumentTitle() {
+  const waiting = features().filter((f) => f.needs_attention).length;
+  document.title = waiting ? `(${waiting}) AMF Remote` : "AMF Remote";
 }
 
 function renderCurrent() {
   const { kind, id } = currentRoute();
   if (!$("view-home").hidden) renderHome();
+  else if (!$("view-overlay").hidden) renderOverlay();
   else if (!$("view-feature").hidden && kind === "f") renderFeature(id);
   else if (!$("view-new").hidden) renderNewProjects();
   else if (!$("view-session").hidden && kind === "s") renderSessionHeader(id);
@@ -222,6 +265,7 @@ const PAIRING_ERRORS = {
 };
 
 function defaultDeviceName() {
+  if (overlayOn()) return "AMF Overlay";
   const ua = navigator.userAgent;
   if (/Android/i.test(ua)) return "Android phone";
   if (/iPhone|iPad/i.test(ua)) return "iPhone";
@@ -230,6 +274,7 @@ function defaultDeviceName() {
 
 function showPairing() {
   showView("pairing");
+  document.title = "AMF Remote";
   // A QR scan lands here as /?code=123456 — prefill it and drop it from
   // the URL so a reload or an installed-app launch doesn't resubmit it.
   const params = new URLSearchParams(location.search);
@@ -413,6 +458,101 @@ function renderHome() {
   $("projects").replaceChildren(...groups);
   focusedToggle?.focus({ preventScroll: true });
   $("status-empty").hidden = all.length > 0;
+}
+
+// ---- Overlay home ----------------------------------------------------------
+
+let lastOverlaySignature = null;
+// Feature ids that needed attention at the last render; null until the
+// first one, so opening the overlay doesn't flash for what's already there.
+let overlayAttentionSeen = null;
+
+function showOverlay() {
+  showView("overlay");
+  lastOverlaySignature = null;
+  if (snapshot) renderOverlay();
+}
+
+function renderOverlay() {
+  const all = features();
+  const attention = all.filter((f) => f.needs_attention);
+  const running = all.filter((f) => !f.needs_attention && f.status !== "stopped")
+    .sort((a, b) => statusRank(a) - statusRank(b));
+  const shown = [...attention, ...running];
+
+  $("overlay-meta").textContent = `${attention.length} need you · ${running.length} running · `
+    + new Date(lastOk).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  $("overlay-empty").hidden = shown.length > 0;
+
+  // Flash once when something newly needs you; the dot keeps pulsing after.
+  const ids = new Set(attention.map((f) => f.feature_id));
+  if (overlayAttentionSeen && [...ids].some((id) => !overlayAttentionSeen.has(id))) {
+    flashOverlay();
+  }
+  overlayAttentionSeen = ids;
+
+  // Rebuild only when a row would change, so polling doesn't steal focus.
+  const signature = JSON.stringify(shown.map((f) => [
+    f.feature_id, f.feature_name, f.project_name, f.status, f.agent,
+    f.needs_attention, f.attention_reason, f.attention_detail, overlaySession(f)?.id,
+    liveSessions(f).map((s) => [s.id, s.label]),
+  ]));
+  if (signature === lastOverlaySignature) return;
+  lastOverlaySignature = signature;
+  $("overlay-list").replaceChildren(...shown.map(overlayRow));
+}
+
+const liveSessions = (feature) => (feature.sessions ?? []).filter((s) => s.live);
+
+// Which session a row opens: the one last opened from this overlay for that
+// feature, if it's still live, else the feature's primary session.
+function overlayLastSessions() {
+  try { return JSON.parse(sessionStorage.getItem(OVERLAY_LAST_SESSION_KEY)) ?? {}; } catch { return {}; }
+}
+
+function rememberOverlaySession(featureId, sessionId) {
+  const last = overlayLastSessions();
+  if (last[featureId] === sessionId) return;
+  last[featureId] = sessionId;
+  try { sessionStorage.setItem(OVERLAY_LAST_SESSION_KEY, JSON.stringify(last)); } catch { /* best effort */ }
+}
+
+function overlaySession(feature) {
+  const remembered = overlayLastSessions()[feature.feature_id];
+  return liveSessions(feature).find((s) => s.id === remembered) ?? primarySession(feature);
+}
+
+// A feature row, plus a chip per live session when there's more than one,
+// so "Claude 2" is one click away rather than behind the feature page.
+function overlayRow(feature) {
+  const target = overlaySession(feature);
+  const li = featureItem(feature, {
+    showProject: true,
+    href: target ? `#/s/${encodeURIComponent(target.id)}` : undefined,
+  });
+  const sessions = liveSessions(feature);
+  if (sessions.length > 1) {
+    const chips = el("div", "session-chips");
+    for (const session of sessions) {
+      const chip = el("button", "session-chip", session.label);
+      chip.type = "button";
+      if (session.id === target?.id) chip.classList.add("current");
+      chip.addEventListener("click", (event) => {
+        event.stopPropagation();
+        navigate(`#/s/${encodeURIComponent(session.id)}`);
+      });
+      chips.append(chip);
+    }
+    li.querySelector(".grow").append(chips);
+  }
+  return li;
+}
+
+function flashOverlay() {
+  const root = document.documentElement;
+  root.classList.remove("overlay-flash");
+  void root.offsetWidth; // restart the animation if it's mid-flash
+  root.classList.add("overlay-flash");
 }
 
 // ---- Feature ------------------------------------------------------------
@@ -723,12 +863,17 @@ let term = null; // { sessionId, socket, retry, gone, frame, xterm, history }
 let pendingPrompt = null;
 let ctrlSticky = false;
 
+// Brief is the overlay's default: its window is usually too small to read
+// a terminal in. Elsewhere the default stays Simple.
 function termMode() {
-  return storageGet(TERM_MODE_KEY) === "full" ? "full" : "simple";
+  const stored = storageGet(TERM_MODE_KEY);
+  if (stored === "full" || stored === "simple" || stored === "brief") return stored;
+  return overlayOn() ? "brief" : "simple";
 }
 
 function showSession(id) {
   const found = findSession(id);
+  if (found && overlayOn()) rememberOverlaySession(found.feature.feature_id, id);
   showView("session", found ? `${found.feature.feature_name} · ${found.session.label}` : "Session");
   applyTermMode();
   if (term?.sessionId !== id) {
@@ -755,9 +900,13 @@ function setTermStatus(text) {
 }
 
 function openTerminal(sessionId) {
-  term = { sessionId, socket: null, retry: null, gone: false, frame: null, xterm: null, history: null };
+  term = {
+    sessionId, socket: null, retry: null, gone: false, frame: null, xterm: null, history: null,
+    brief: newBrief(),
+  };
   setHistoryButton();
   $("screen").textContent = "";
+  renderBrief();
   connectTerminal();
 }
 
@@ -780,6 +929,7 @@ function connectTerminal() {
     if (message.type === "frame") {
       current.frame = message;
       renderFrame();
+      noteFrameForBrief(current);
     } else if (message.type === "history") {
       current.history = message.ansi;
       setHistoryButton();
@@ -811,6 +961,7 @@ function closeTerminal() {
   const current = term;
   term = null;
   clearTimeout(current.retry);
+  clearTimeout(current.brief.timer);
   current.gone = true;
   current.socket?.close();
   current.xterm?.dispose();
@@ -868,6 +1019,8 @@ function bumpFont(delta) {
 function applyTermMode() {
   applyFontSize();
   const mode = termMode();
+  $("mode-brief").setAttribute("aria-selected", String(mode === "brief"));
+  $("brief").hidden = mode !== "brief";
   $("mode-simple").setAttribute("aria-selected", String(mode === "simple"));
   $("mode-full").setAttribute("aria-selected", String(mode === "full"));
   $("screen").hidden = mode !== "simple";
@@ -880,6 +1033,105 @@ function applyTermMode() {
   $("fit-toggle").textContent = wrap ? "No wrap" : "Wrap";
   if (mode === "full") ensureXterm().then(renderFrame);
   else renderFrame();
+  if (mode === "brief" && term) {
+    renderBrief();
+    if (term.frame && (term.brief.dirty || !term.brief.text)) autoBrief(term);
+  }
+}
+
+// ---- Brief -----------------------------------------------------------------
+//
+// A few readable lines on where the session stands (`summarize_session`, a
+// headless run on the desktop), instead of the terminal. It refreshes once
+// the screen has changed and then held still for BRIEF_SETTLE_MS, which is
+// when an agent has finished a turn or stopped to ask. AMF reuses a brief
+// while the terminal is unchanged, and this page asks at most once per
+// BRIEF_MIN_GAP_MS on its own, so a working agent costs few runs.
+
+const BRIEF_SETTLE_MS = 3000;
+const BRIEF_MIN_GAP_MS = 20000;
+
+function newBrief() {
+  return { text: "", at: 0, error: null, pending: false, dirty: false, lastAnsi: null, timer: null, lastRun: 0 };
+}
+
+function noteFrameForBrief(current) {
+  const brief = current.brief;
+  if (brief.lastAnsi === current.frame.ansi) return;
+  const first = brief.lastAnsi == null;
+  brief.lastAnsi = current.frame.ansi;
+  brief.dirty = true;
+  if (termMode() !== "brief") return;
+  clearTimeout(brief.timer);
+  brief.timer = setTimeout(() => autoBrief(current), first ? 0 : BRIEF_SETTLE_MS);
+  if (!first) renderBrief();
+}
+
+function autoBrief(current) {
+  const brief = current.brief;
+  if (term !== current || termMode() !== "brief" || !brief.dirty || brief.pending) return;
+  const wait = brief.lastRun + BRIEF_MIN_GAP_MS - Date.now();
+  clearTimeout(brief.timer);
+  if (wait > 0) {
+    brief.timer = setTimeout(() => autoBrief(current), wait);
+    return;
+  }
+  requestBrief(current);
+}
+
+async function requestBrief(current) {
+  const brief = current.brief;
+  if (brief.pending) return;
+  brief.pending = true;
+  brief.dirty = false;
+  brief.lastRun = Date.now();
+  renderBrief();
+  try {
+    const reply = await action({ action: "summarize_session", session_id: current.sessionId });
+    brief.text = reply?.brief ?? "";
+    brief.at = Date.now();
+    brief.cost = reply?.cost_usd ?? 0;
+    brief.cached = !!reply?.cached;
+    if (!brief.cached) brief.totalCost = (brief.totalCost ?? 0) + brief.cost;
+    brief.error = null;
+  } catch (e) {
+    brief.error = e.message;
+  }
+  brief.pending = false;
+  if (term !== current) return;
+  renderBrief();
+  // The screen moved while this ran: brief again once it settles.
+  if (brief.dirty) {
+    clearTimeout(brief.timer);
+    brief.timer = setTimeout(() => autoBrief(current), BRIEF_SETTLE_MS);
+  }
+}
+
+// Briefs cost a fraction of a cent, so show enough digits to tell them apart.
+function formatBriefCost(usd) {
+  if (usd < 0.0001) return "<$0.0001";
+  if (usd < 0.01) return `$${usd.toFixed(4)}`;
+  return `$${usd.toFixed(2)}`;
+}
+
+function renderBrief() {
+  const brief = term?.brief;
+  if (!brief) return;
+  $("brief-text").textContent = brief.text || (brief.pending ? "" : brief.error ?? "");
+  let meta = "";
+  if (brief.pending) meta = "Summarizing…";
+  else if (brief.error && brief.text) meta = brief.error;
+  else if (brief.dirty && brief.text) meta = "Working…";
+  else if (brief.at) {
+    meta = `Updated ${new Date(brief.at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`;
+    meta += ` · ~${formatBriefCost(brief.cost)}${brief.cached ? " (reused)" : ""}`;
+    if (brief.totalCost > brief.cost || (brief.cached && brief.totalCost > 0)) {
+      meta += ` · ${formatBriefCost(brief.totalCost)} total`;
+    }
+  }
+  $("brief-meta").textContent = meta;
+  $("brief").classList.toggle("stale", brief.pending || (brief.dirty && !!brief.text));
+  $("brief-refresh").disabled = brief.pending;
 }
 
 function renderFrame() {
@@ -1357,7 +1609,8 @@ $("pair-form").addEventListener("submit", pair);
 $("back").addEventListener("click", () => {
   const { kind, id } = currentRoute();
   if (kind === "s") {
-    const found = findSession(id);
+    // The overlay opens sessions straight from its list, so Back returns there.
+    const found = overlayOn() ? null : findSession(id);
     navigate(found ? `#/f/${encodeURIComponent(found.feature.feature_id)}` : "#/");
   } else if (kind === "d" || kind === "t") {
     navigate(`#/f/${encodeURIComponent(id)}`);
@@ -1407,6 +1660,8 @@ document.querySelectorAll("[data-add]").forEach((button) => {
   });
 });
 
+$("mode-brief").addEventListener("click", () => { storageSet(TERM_MODE_KEY, "brief"); applyTermMode(); });
+$("brief-refresh").addEventListener("click", () => { if (term) requestBrief(term); });
 $("mode-simple").addEventListener("click", () => { storageSet(TERM_MODE_KEY, "simple"); applyTermMode(); });
 $("mode-full").addEventListener("click", () => { storageSet(TERM_MODE_KEY, "full"); applyTermMode(); });
 $("fit-toggle").addEventListener("click", () => {
@@ -1463,6 +1718,10 @@ $("unpair").addEventListener("click", async () => {
   route();
 });
 
+document.documentElement.addEventListener("animationend", (e) => {
+  if (e.animationName === "overlay-flash") document.documentElement.classList.remove("overlay-flash");
+});
+
 window.addEventListener("hashchange", route);
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) {
@@ -1478,6 +1737,8 @@ document.addEventListener("visibilitychange", () => {
   }
 });
 
+applyOverlayParam();
+document.documentElement.classList.toggle("overlay", overlayOn());
 route();
 
 // Service workers need a secure context (HTTPS or localhost). Over plain

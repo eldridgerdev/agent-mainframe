@@ -148,6 +148,7 @@ impl App {
             ipc_tool_feature_sessions: std::collections::HashSet::new(),
             summary_state: SummaryState::new(),
             summary_rx: None,
+            remote_briefs: Default::default(),
             tmux: Box::new(crate::container::tmux::SandboxTmux::new(
                 Box::new(TmuxManager),
                 std::sync::Arc::clone(&sandbox),
@@ -414,6 +415,7 @@ impl App {
             ipc_tool_feature_sessions: std::collections::HashSet::new(),
             summary_state: SummaryState::new(),
             summary_rx: None,
+            remote_briefs: Default::default(),
             tmux,
             sandbox: Default::default(),
             worktree: worktree.into(),

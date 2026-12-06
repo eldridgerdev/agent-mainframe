@@ -10,7 +10,25 @@ are tagged.
 
 ## [Unreleased]
 
-_No unreleased changes yet._
+### Added
+
+- **AMF Overlay (Windows).** A small always-on-top window showing AMF Remote,
+  for watching and answering agents beside a fullscreen game or app.
+  `Ctrl+Shift+O` shows or hides it. `Ctrl+Shift+K` locks it into a
+  heads-up display: the background disappears, the cards float over the
+  game, and clicks pass through. It lists only the agents that need you and
+  the ones running, with a chip for each live session, in a compact,
+  always-dark layout. AMF Remote shows the same layout at
+  `?overlay=1`. Build it from WSL or Linux with `overlay/build-windows.sh`; see
+  [`overlay/README.md`](overlay/README.md).
+- **Brief view in AMF Remote.** A few readable lines on where an agent
+  stands, and what it's asking, instead of the terminal: handy in a small
+  window. It refreshes after each turn using the session's own harness
+  (Claude uses its fast model), reuses the last brief while the terminal is
+  unchanged, and is the overlay's default. Edit its prompt as
+  `session.brief`.
+- AMF Remote's page title now shows how many agents need you, for example
+  `(2) AMF Remote`.
 
 ## [v0.53.0] - 2026-12-01
 

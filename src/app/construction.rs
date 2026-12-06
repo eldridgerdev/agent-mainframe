@@ -15,6 +15,7 @@ impl App {
         // "Loading AMF..." stall proportional to feature count.
         let latest_prompt_cache = HashMap::new();
         let config = load_config();
+        let tts_url = config.remote_tts_url.clone();
         let zai_enabled = config.zai.is_some();
         let zai_monthly = config.zai.as_ref().and_then(|z| z.get_monthly_limit());
         let zai_weekly = config.zai.as_ref().and_then(|z| z.get_weekly_limit());
@@ -148,6 +149,11 @@ impl App {
             ipc_tool_feature_sessions: std::collections::HashSet::new(),
             summary_state: SummaryState::new(),
             summary_rx: None,
+            tts: crate::tts_service::TtsManager::new(
+                crate::tts_service::default_dir(),
+                std::sync::Arc::new(crate::tts_service::SystemTtsOps),
+                tts_url,
+            ),
             remote_briefs: Default::default(),
             tmux: Box::new(crate::container::tmux::SandboxTmux::new(
                 Box::new(TmuxManager),
@@ -415,6 +421,7 @@ impl App {
             ipc_tool_feature_sessions: std::collections::HashSet::new(),
             summary_state: SummaryState::new(),
             summary_rx: None,
+            tts: crate::tts_service::TtsManager::disabled(),
             remote_briefs: Default::default(),
             tmux,
             sandbox: Default::default(),

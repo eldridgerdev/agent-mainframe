@@ -66,7 +66,23 @@ def synthesize(kokoro, text: str, voice: str, speed: float) -> bytes:
     return out.getvalue()
 
 
-def serve(host: str, port: int) -> None:
+def exit_when_stdin_closes() -> None:
+    """Exit when whoever started us goes away (AMF holds our stdin open), so
+    a crashed parent can't leave the service running."""
+
+    def watch() -> None:
+        try:
+            while sys.stdin.buffer.read(4096):
+                pass
+        finally:
+            os._exit(0)
+
+    threading.Thread(target=watch, daemon=True).start()
+
+
+def serve(host: str, port: int, watch_stdin: bool = False) -> None:
+    if watch_stdin:
+        exit_when_stdin_closes()
     kokoro = load()
     voices = sorted(kokoro.get_voices())
     lock = threading.Lock()  # one synthesis at a time; the CPU is the limit
@@ -128,12 +144,13 @@ def main() -> int:
     parser.add_argument("--serve", action="store_true", help="run the HTTP service")
     parser.add_argument("--host", default="127.0.0.1", help="service address (default: localhost only)")
     parser.add_argument("--port", type=int, default=8880)
+    parser.add_argument("--watch-stdin", action="store_true", help="exit when stdin closes (AMF sets this)")
     parser.add_argument("--voice", default=os.environ.get("AMF_TTS_VOICE") or DEFAULT_VOICE)
     parser.add_argument("--speed", type=float, default=float(os.environ.get("AMF_TTS_SPEED") or 1.0))
     parser.add_argument("--list-voices", action="store_true")
     args = parser.parse_args()
     if args.serve:
-        serve(args.host, args.port)
+        serve(args.host, args.port, args.watch_stdin)
         return 0
     kokoro = load()
     if args.list_voices:

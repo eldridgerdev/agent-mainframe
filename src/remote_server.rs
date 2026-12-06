@@ -275,6 +275,13 @@ pub enum RemoteAction {
         #[serde(skip)]
         data: ImageBytes,
     },
+    /// Install the natural read-aloud voice (Kokoro). The page asks the
+    /// person first: it downloads about 350 MB. Progress is on `GET /tts`.
+    SetupTts,
+    /// Read-aloud is on (start the speech service, keep it up) or off.
+    TtsWanted {
+        wanted: bool,
+    },
 }
 
 /// Image bytes carried by a [`RemoteAction`]. `Debug` prints the size, not
@@ -462,9 +469,7 @@ pub fn start(bind_addr: SocketAddr, config: ServerConfig) -> RemoteServerHandle 
                 command_tx,
                 vapid_public_key: config.vapid_public_key.map(Arc::from),
                 pane_io: config.pane_io,
-                tts_url: config
-                    .tts_url
-                    .map(|url| Arc::from(url.trim_end_matches('/'))),
+                tts: config.tts,
             };
             runtime.block_on(run_server(
                 bind_addr,
@@ -497,9 +502,9 @@ pub struct ServerConfig {
     pub vapid_public_key: Option<String>,
     /// How terminal sockets reach tmux.
     pub pane_io: Arc<dyn PaneIo>,
-    /// A local text-to-speech service `/tts` forwards to; `None` leaves
-    /// read-aloud on the browser's own voices.
-    pub tts_url: Option<String>,
+    /// The managed speech service `/tts` reports on and forwards to
+    /// (`tts_service.rs`).
+    pub tts: crate::tts_service::SharedTts,
 }
 
 /// State shared across axum handlers. The `mpsc` senders/handles here are
@@ -522,7 +527,7 @@ struct ServerState {
     command_tx: tokio::sync::mpsc::UnboundedSender<RemoteCommand>,
     vapid_public_key: Option<Arc<str>>,
     pane_io: Arc<dyn PaneIo>,
-    tts_url: Option<Arc<str>>,
+    tts: crate::tts_service::SharedTts,
 }
 
 /// What a terminal socket sees of the server: the auth table and the
@@ -1004,32 +1009,42 @@ struct TtsRequest {
     speed: Option<f64>,
 }
 
-/// Whether a speech service is configured and answering, and its voices:
-/// `{available, voices}`. The page asks before choosing between it and the
-/// browser's own voices.
+/// What the page needs to decide how to speak: `{available, voices, state,
+/// detail, progress}`. `available` means a speech service answered just now;
+/// `state` and `detail` describe the managed install for the menu.
 async fn tts_info_handler(State(state): State<ServerState>) -> Response {
-    let unavailable = || Json(serde_json::json!({"available": false})).into_response();
-    let Some(base) = state.tts_url.clone() else {
-        return unavailable();
+    let (url, managed, detail, progress) = {
+        let shared = state.tts.lock();
+        (
+            shared.url.clone(),
+            shared.state,
+            shared.detail.clone(),
+            shared.progress,
+        )
     };
-    let voices = tokio::task::spawn_blocking(move || -> Option<Vec<String>> {
-        let mut response = ureq::get(format!("{base}/voices"))
-            .config()
-            .timeout_global(Some(Duration::from_secs(2)))
-            .build()
-            .call()
-            .ok()?;
-        serde_json::from_str(&response.body_mut().read_to_string().ok()?).ok()
-    })
-    .await
-    .ok()
-    .flatten();
-    match voices {
-        Some(voices) => {
-            Json(serde_json::json!({"available": true, "voices": voices})).into_response()
-        }
-        None => unavailable(),
-    }
+    let voices = match url {
+        Some(base) => tokio::task::spawn_blocking(move || -> Option<Vec<String>> {
+            let mut response = ureq::get(format!("{base}/voices"))
+                .config()
+                .timeout_global(Some(Duration::from_secs(2)))
+                .build()
+                .call()
+                .ok()?;
+            serde_json::from_str(&response.body_mut().read_to_string().ok()?).ok()
+        })
+        .await
+        .ok()
+        .flatten(),
+        None => None,
+    };
+    Json(serde_json::json!({
+        "available": voices.is_some(),
+        "voices": voices.unwrap_or_default(),
+        "state": managed,
+        "detail": detail,
+        "progress": progress,
+    }))
+    .into_response()
 }
 
 /// Speak one piece of text through the configured service: the audio comes
@@ -1038,8 +1053,14 @@ async fn tts_handler(
     State(state): State<ServerState>,
     Json(request): Json<TtsRequest>,
 ) -> Response {
-    let Some(base) = state.tts_url.clone() else {
-        return bad_request_response("No speech service is configured.");
+    let base = {
+        let mut shared = state.tts.lock();
+        // Speaking keeps a managed service running.
+        shared.last_used = Some(std::time::Instant::now());
+        shared.url.clone()
+    };
+    let Some(base) = base else {
+        return bad_request_response("No speech service is running.");
     };
     let text = request.text.trim();
     if text.is_empty() || text.chars().count() > TTS_MAX_CHARS {
@@ -1542,6 +1563,10 @@ mod tests {
         let info: serde_json::Value =
             serde_json::from_str(&info.body_mut().read_to_string().unwrap()).unwrap();
         assert_eq!(info["available"], false);
+        assert_eq!(
+            info["state"], "not_installed",
+            "the menu offers the install"
+        );
         let none = ureq::post(format!("http://{addr}/tts"))
             .header("Authorization", &bearer)
             .content_type("application/json")
@@ -1551,7 +1576,11 @@ mod tests {
 
         let (service, seen) = fake_speech_service();
         let mut config = test_config(None);
-        config.tts_url = Some(format!("{service}/")); // a trailing slash is fine
+        let shared = crate::tts_service::SharedTts::new(
+            crate::tts_service::TtsState::Starting,
+            Some(service),
+        );
+        config.tts = shared.clone();
         let mut handle = start(any_local_addr(), config);
         let addr = wait_for_started(&handle);
         let token = publish_one_authorized_device(&handle, addr);
@@ -1569,6 +1598,7 @@ mod tests {
         let info: serde_json::Value =
             serde_json::from_str(&info.body_mut().read_to_string().unwrap()).unwrap();
         assert_eq!(info["available"], true);
+        assert_eq!(info["state"], "starting");
         assert_eq!(info["voices"], serde_json::json!(["af_heart", "am_adam"]));
 
         let mut spoken = ureq::post(&url)
@@ -1582,6 +1612,10 @@ mod tests {
         assert_eq!(sent["text"], "Hello there.", "trimmed");
         assert_eq!(sent["voice"], "af_heart");
         assert_eq!(sent["speed"], 2.0, "clamped");
+        assert!(
+            shared.lock().last_used.is_some(),
+            "speaking keeps a managed service running"
+        );
 
         // Refused before reaching the service.
         for body in [
@@ -1695,7 +1729,10 @@ mod tests {
             ServerConfig {
                 vapid_public_key: None,
                 pane_io: Arc::new(FakePanes::default()),
-                tts_url: None,
+                tts: crate::tts_service::SharedTts::new(
+                    crate::tts_service::TtsState::NotInstalled,
+                    None,
+                ),
             },
         );
         let addr = wait_for_started(&handle);
@@ -1730,7 +1767,10 @@ mod tests {
             ServerConfig {
                 vapid_public_key: None,
                 pane_io: panes.clone(),
-                tts_url: None,
+                tts: crate::tts_service::SharedTts::new(
+                    crate::tts_service::TtsState::NotInstalled,
+                    None,
+                ),
             },
         );
         let addr = wait_for_started(&handle);
@@ -1807,7 +1847,10 @@ mod tests {
         ServerConfig {
             vapid_public_key,
             pane_io: Arc::new(NoPanes),
-            tts_url: None,
+            tts: crate::tts_service::SharedTts::new(
+                crate::tts_service::TtsState::NotInstalled,
+                None,
+            ),
         }
     }
 

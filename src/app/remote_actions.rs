@@ -149,6 +149,11 @@ impl App {
             // Waits on the harness to take the image, so
             // `drain_remote_commands` answers it from a worker thread.
             RemoteAction::PasteImage { .. } => Err("Images are pasted asynchronously.".into()),
+            RemoteAction::SetupTts => self.tts.begin_install().map(Value::String),
+            RemoteAction::TtsWanted { wanted } => {
+                self.tts.set_wanted(wanted, std::time::Instant::now());
+                Ok(Value::Null)
+            }
         };
         // Adding a session moves the dashboard cursor onto it; a phone
         // shouldn't move the desk's. (Paths that change indices return above

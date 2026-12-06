@@ -903,6 +903,7 @@ function setTermStatus(text) {
 }
 
 function openTerminal(sessionId) {
+  syncTtsWanted(); // warm a stopped natural voice before the first brief
   term = {
     sessionId, socket: null, retry: null, gone: false, frame: null, xterm: null, history: null,
     brief: newBrief(),
@@ -1084,7 +1085,10 @@ const TTS_RECHECK_MS = 60_000;
 const speechOk = "speechSynthesis" in window && "SpeechSynthesisUtterance" in window;
 
 // What `GET /tts` last said; `at` is when we asked.
-const tts = { available: false, voices: [], at: 0, asking: null };
+const tts = { available: false, voices: [], at: 0, asking: null, state: "not_installed", detail: "", progress: null };
+let ttsWantedSent = 0; // when we last told AMF read-aloud is on (0: not on)
+let ttsPoll = null;
+let ttsAnnounce = false; // say "ready" when a just-installed voice comes up
 let speakGen = 0; // bumped to cancel whatever is being spoken
 let ttsAudio = null;
 let ttsAbort = null;
@@ -1104,22 +1108,28 @@ function refreshTts(force = false) {
   if (tts.asking) return tts.asking;
   // Not paired yet: nothing to ask, and a 401 would send the page to pairing.
   if (!loadCredential()?.token) return Promise.resolve(false);
-  if (!force && tts.at && Date.now() - tts.at < TTS_RECHECK_MS) return Promise.resolve(false);
+  const ttl = ttsComingUp() || (!tts.available && tts.state === "installed") ? 2500 : TTS_RECHECK_MS;
+  if (!force && tts.at && Date.now() - tts.at < ttl) return Promise.resolve(false);
   tts.asking = (async () => {
-    const before = JSON.stringify([tts.available, tts.voices]);
+    const view = () => JSON.stringify([tts.available, tts.voices, tts.state, tts.detail, tts.progress]);
+    const before = view();
     try {
       const response = await fetch("/tts", { headers: authHeaders() });
       if (handleUnauthorized(response)) throw new Error("unpaired");
       const info = response.ok ? await response.json() : {};
       tts.available = !!info.available;
       tts.voices = tts.available ? (info.voices ?? []) : [];
+      tts.state = info.state ?? "not_installed";
+      tts.detail = info.detail ?? "";
+      tts.progress = info.progress ?? null;
     } catch {
       tts.available = false;
       tts.voices = [];
     }
     tts.at = Date.now();
     tts.asking = null;
-    return before !== JSON.stringify([tts.available, tts.voices]);
+    pollTtsWhileComingUp();
+    return before !== view();
   })();
   return tts.asking;
 }
@@ -1255,6 +1265,7 @@ async function speak(text) {
   stopSpeaking();
   const gen = speakGen;
   await refreshTts();
+  syncTtsWanted(); // wakes a stopped service for the next brief
   if (gen !== speakGen) return;
   if (tts.available) await speakWithEngine(text, gen);
   else speakWithBrowser(text);
@@ -1292,6 +1303,7 @@ function maybeSpeak(current) {
 function cycleSpeakMode() {
   const next = SPEAK_MODES[(SPEAK_MODES.indexOf(speakMode()) + 1) % SPEAK_MODES.length];
   storageSet(SPEAK_KEY, next);
+  syncTtsWanted();
   if (next === "off") stopSpeaking();
   else if (term) {
     // Switching on mid-session shouldn't read out the brief already shown.
@@ -1323,6 +1335,91 @@ function bumpSpeakRate(delta) {
 
 if (speechOk) speechSynthesis.addEventListener("voiceschanged", () => renderOverlayMenu());
 
+// ---- Natural voice: install and start ---------------------------------------
+//
+// AMF installs Kokoro on request (`setup_tts`, after the person agrees to the
+// ~350 MB download) and runs it while read-aloud is on (`tts_wanted`). The
+// page only asks, then watches `GET /tts` until the voice is up.
+
+async function syncTtsWanted() {
+  await refreshTts();
+  const on = speakMode() !== "off";
+  if (!on) {
+    if (ttsWantedSent) {
+      ttsWantedSent = 0;
+      action({ action: "tts_wanted", wanted: false }).catch(() => {});
+    }
+    return;
+  }
+  // Only a voice AMF manages needs asking for; refresh well inside its idle limit.
+  if (!["installed", "starting", "failed"].includes(tts.state)) return;
+  if (Date.now() - ttsWantedSent < 120_000) return;
+  ttsWantedSent = Date.now();
+  action({ action: "tts_wanted", wanted: true }).catch(() => {});
+}
+
+async function startTtsSetup() {
+  if (!["not_installed", "failed"].includes(tts.state)) return;
+  const ok = confirm(
+    "Download a natural-sounding voice (Kokoro)?\n\nAbout 350 MB, installed once on the computer running AMF. " +
+    "It runs there, and nothing is sent anywhere. Needs Python 3 with venv.",
+  );
+  if (!ok) return;
+  try {
+    await action({ action: "setup_tts" });
+  } catch (e) {
+    toast(e.message, true);
+    return;
+  }
+  ttsAnnounce = true;
+  await refreshTts(true);
+  renderOverlayMenu();
+}
+
+// A voice that is installing, or installed and about to start or loading.
+function ttsComingUp() {
+  if (tts.available) return false;
+  return tts.state === "installing" || tts.state === "starting" || (tts.state === "installed" && ttsAnnounce);
+}
+
+// While a voice is coming up, keep the menu's status current, and say when
+// it's ready.
+function pollTtsWhileComingUp() {
+  if (!ttsComingUp() || ttsPoll) return;
+  const giveUp = Date.now() + 15 * 60_000;
+  ttsPoll = setInterval(async () => {
+    await refreshTts(true);
+    if (tts.state === "installed" && ttsAnnounce) syncTtsWanted(); // installed: start it
+    renderOverlayMenu();
+    if (ttsComingUp() && Date.now() < giveUp) return;
+    clearInterval(ttsPoll);
+    ttsPoll = null;
+    if (tts.state === "failed") {
+      ttsAnnounce = false;
+      toast(`Voice setup failed: ${tts.detail}`, true);
+    } else if (tts.available && ttsAnnounce) {
+      ttsAnnounce = false;
+      speak("Natural voice ready.");
+    }
+  }, 1500);
+}
+
+// The install entry's text for the voice's state, or null for no entry.
+function engineEntry() {
+  if (speakMode() === "off" || tts.available) return null;
+  switch (tts.state) {
+    case "not_installed": return { text: "Get a natural voice (≈350 MB)…", enabled: true };
+    case "installing": {
+      const pct = tts.progress == null ? "" : ` ${Math.round(tts.progress * 100)}%`;
+      return { text: `Installing voice…${pct}`, title: tts.detail, enabled: false };
+    }
+    case "installed":
+    case "starting": return { text: "Natural voice starting…", enabled: false };
+    case "failed": return { text: "Voice setup failed. Try again", title: tts.detail, enabled: true };
+    default: return null;
+  }
+}
+
 // ---- Overlay session menu --------------------------------------------------
 //
 // In overlay mode the toolbar's Prompts, History, Wrap and text-size buttons
@@ -1342,6 +1439,13 @@ function renderOverlayMenu() {
   const speaking = speakMode() !== "off";
   $("om-speak").hidden = !speechOk && !tts.available;
   $("om-speak").textContent = `Read aloud: ${SPEAK_LABELS[speakMode()]}`;
+  const entry = engineEntry();
+  $("om-engine").hidden = !entry;
+  if (entry) {
+    $("om-engine").textContent = entry.text;
+    $("om-engine").title = entry.title ?? "";
+    $("om-engine").disabled = !entry.enabled;
+  }
   $("om-voice").hidden = !speaking;
   $("om-voice").textContent = `Voice: ${currentVoiceLabel()}`;
   $("om-rate-row").hidden = !speaking;
@@ -1372,6 +1476,7 @@ $("overlay-menu").addEventListener("click", (event) => {
   else if (entry.id === "om-rate-up") bumpSpeakRate(0.1);
   else if (entry.dataset.menu === "speak") cycleSpeakMode();
   else if (entry.dataset.menu === "voice") cycleVoice();
+  else if (entry.dataset.menu === "engine") startTtsSetup();
   else if (entry.dataset.menu === "test") speak("AMF is reading summaries aloud.");
   if (!real) return; // these keep the menu open, to click again
   setOverlayMenu(false);

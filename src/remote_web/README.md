@@ -31,11 +31,15 @@ starts the server and `Ctrl+Space Q` shows the pairing QR code.
   always), keyed on `needs_attention` from the status feed and never the
   same text twice. Settings: `amf-remote-speak`, `-speak-rate`,
   `-speak-voice`.
-- **Speech service.** With `remote_tts_url` set, read-aloud asks `GET /tts`
-  (`{available, voices}`) and plays `POST /tts` (`{text, voice, speed}` →
-  `audio/wav`, forwarded to the service) a sentence at a time, one ahead;
-  it falls back to `speechSynthesis` when the service is absent or stops
-  answering. The voice is `amf-remote-tts-voice`.
+- **Natural voice.** The overlay menu's install entry sends `setup_tts` (after
+  a `confirm()` about the ~350 MB download); AMF installs Kokoro on a worker
+  thread and the page watches `GET /tts` (`{available, voices, state, detail,
+  progress}`). `tts_wanted` says read-aloud is on or off: AMF runs the
+  service while it's wanted (10 minute idle limit, refreshed by each
+  `POST /tts`). Audio is `POST /tts` (`{text, voice, speed}` → `audio/wav`),
+  played a sentence at a time, one ahead; the page falls back to
+  `speechSynthesis` when no service answers. `tts_service.rs` owns the
+  install and the child process. Voice: `amf-remote-tts-voice`.
 - **Paste screenshots.** Ctrl+V with an image on the clipboard, in an open
   agent session, adds it to the session's input (`POST
   /sessions/{id}/image`, a raw body up to 16 MiB, then `paste_image`).

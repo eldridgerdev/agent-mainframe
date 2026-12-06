@@ -149,7 +149,7 @@ impl App {
             remote_server::ServerConfig {
                 vapid_public_key,
                 pane_io: std::sync::Arc::new(crate::remote_terminal::TmuxPaneIo),
-                tts_url: self.config.remote_tts_url.clone(),
+                tts: self.tts.shared.clone(),
             },
         ));
         self.push_toast_info("Remote-control server starting…");
@@ -167,6 +167,13 @@ impl App {
         if let Some(handle) = &mut self.remote_server {
             handle.stop();
         }
+        // Nobody can ask for speech with the server down.
+        self.tts.set_wanted(false, std::time::Instant::now());
+    }
+
+    /// Drive the managed speech service: finish an install, start or stop it.
+    pub fn poll_tts_service(&mut self) {
+        self.tts.tick(std::time::Instant::now());
     }
 
     /// Drain server lifecycle events. Called every main-loop tick, like the

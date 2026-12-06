@@ -179,31 +179,35 @@ the ones running. Build and setup are in [`overlay/README.md`](../overlay/README
 ### Better voices for read-aloud
 
 The overlay's **Read aloud** speaks briefs with the system voices by default.
-For a much more natural voice, run [Kokoro](https://github.com/thewh1teagle/kokoro-onnx),
-a free neural text-to-speech model that runs on the CPU, entirely on your
-computer (nothing is sent anywhere):
+For a much more natural voice, AMF can install and run
+[Kokoro](https://github.com/thewh1teagle/kokoro-onnx) for you: a free neural
+text-to-speech model that runs on the CPU, on the computer running AMF, with
+nothing sent anywhere.
 
-```sh
-scripts/tts/setup-kokoro.sh        # once: a Python venv and ~350 MB of model files
-# then keep this running (an AMF custom session works well):
-AMF_KOKORO_DIR=~/.local/share/amf/kokoro \
-  ~/.local/share/amf/kokoro/venv/bin/python scripts/tts/kokoro-tts.py --serve
-```
+1. Turn on **Read aloud** in the overlay's `⋯` menu.
+2. Click **Get a natural voice (≈350 MB)…** and confirm. AMF sets up a Python
+   environment in `~/.local/share/amf/kokoro`, downloads the model and checks
+   that it loads. The menu shows the progress. It needs `python3` with
+   `venv` (Debian/Ubuntu: `sudo apt install python3-venv`); if a step fails,
+   the menu says which and how to fix it.
+3. That's all. When it's ready the overlay says so, and the menu's Voice
+   entry lists Kokoro's voices.
 
-Add `"remote_tts_url": "http://127.0.0.1:8880"` to `config.json` and restart
-AMF's Remote server. The overlay's `⋯` menu then lists Kokoro's voices
-instead of the system's. AMF forwards each sentence to the service
-(`POST /tts`, authenticated like every other call), so the first sentence
-starts playing while the rest are made. If the service stops answering, the
-overlay says so and falls back to the system voice.
+AMF runs the service only while read-aloud is on: it starts when the overlay
+asks for speech and stops about 10 minutes after the last request, when you
+turn read-aloud off, or when AMF quits. It also exits by itself if AMF
+crashes. The model takes about 500 MB of memory while it runs and a few
+seconds to load, so the first brief after a long break is read with the
+system voice while it starts. The first sentence of a brief starts playing
+while the rest are made (a Ryzen 9 6900HS made a 4.7 s sentence in about 2 s).
+If the service stops answering, the overlay says so and falls back to the
+system voice.
 
-The service keeps the model loaded, so on a recent laptop CPU a sentence takes
-less time to make than to say (a Ryzen 9 6900HS made a 4.7 s sentence in about
-2 s once warm; the first request after starting takes longer). The
-full-precision model is the default because the 4× smaller int8 one
-(`setup-kokoro.sh --int8`) is only faster on CPUs with int8 acceleration. It
-listens on localhost only. Any service with `GET /voices` (a JSON list) and
-`POST /speak` (`{text, voice, speed}` → `audio/wav`) works in its place.
+To run the service yourself instead (or use another engine), start
+`scripts/tts/kokoro-tts.py --serve` (after `scripts/tts/setup-kokoro.sh`) and
+set `"remote_tts_url": "http://127.0.0.1:8880"` in `config.json`; AMF then
+leaves it alone. Any service with `GET /voices` (a JSON list) and
+`POST /speak` (`{text, voice, speed}` → `audio/wav`) works.
 
 ## Settings
 
@@ -212,7 +216,7 @@ listens on localhost only. Any service with `GET /voices` (a JSON list) and
 | `remote_bind` | `127.0.0.1:47800` | Where the server listens. Keep a fixed port so the tunnel survives restarts. `0.0.0.0:47800` exposes it on your LAN as plain HTTP (works, but can't install or get notifications). |
 | `remote_public_url` | unset | The HTTPS address the phone uses; encoded in the pairing QR. Unset, AMF uses the address Tailscale serves it on, if any. |
 | `remote_tailscale_cli` | `tailscale` | The Tailscale CLI AMF asks for that address (falls back to the macOS app's bundled CLI). |
-| `remote_tts_url` | unset | Base URL of a local speech service for the overlay's read-aloud, e.g. `http://127.0.0.1:8880`. See [Better voices](#better-voices-for-read-aloud). Unset, read-aloud uses the browser's own voices. |
+| `remote_tts_url` | unset | Base URL of a speech service you run yourself, e.g. `http://127.0.0.1:8880`; AMF then doesn't install or start one. See [Better voices](#better-voices-for-read-aloud). |
 | `remote_tailscale_socket` | unset | `tailscaled`'s socket, when it isn't at the default — e.g. a userspace daemon under WSL. |
 
 ## Security

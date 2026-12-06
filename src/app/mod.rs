@@ -1258,6 +1258,9 @@ pub struct App {
     /// AMF Remote's Brief view: the last brief per session and the runs in
     /// flight (`app/remote_brief.rs`).
     pub(crate) remote_briefs: remote_brief::BriefCache,
+    /// The natural read-aloud voice: installed on request and run while
+    /// wanted (`tts_service.rs`).
+    pub(crate) tts: crate::tts_service::TtsManager,
     pub tmux: Box<dyn TmuxOps>,
     /// Which features run in a container; shared with the tmux decorator.
     pub sandbox: std::sync::Arc<crate::container::tmux::SandboxRegistry>,

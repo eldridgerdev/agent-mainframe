@@ -184,16 +184,21 @@ For a much more natural voice, AMF can install and run
 text-to-speech model that runs on the CPU, on the computer running AMF, with
 nothing sent anywhere.
 
-1. Turn on **Read aloud** in the overlay's `⋯` menu.
-2. Click **Get a natural voice (≈350 MB)…** and confirm. AMF sets up a Python
-   environment in `~/.local/share/amf/kokoro`, downloads the model and checks
-   that it loads. The menu shows the progress. It needs `python3` with
-   `venv` (Debian/Ubuntu: `sudo apt install python3-venv`); if a step fails,
-   the menu says which and how to fix it.
-3. That's all. When it's ready the overlay says so, and the menu's Voice
-   entry lists Kokoro's voices.
+The natural voice is **opt-in**: nothing is downloaded or started until you
+switch it on, and the choice is saved per device.
 
-AMF runs the service only while read-aloud is on: it starts when the overlay
+1. Turn on **Read aloud** in the overlay's `⋯` menu.
+2. Click **Natural voice: Off**. The first time, AMF asks before downloading
+   about 350 MB, then sets up a Python environment in
+   `~/.local/share/amf/kokoro`, downloads the model and checks that it
+   loads. The menu shows the progress. It needs `python3` with `venv`
+   (Debian/Ubuntu: `sudo apt install python3-venv`); if a step fails, the menu
+   says which and how to fix it.
+3. That's all. When it's ready the overlay says so, and the menu's Voice
+   entry lists Kokoro's voices. Click **Natural voice: On** to turn it off
+   again, which also stops the service; the files stay for next time.
+
+AMF runs the service only while read-aloud and the natural voice are both on: it starts when the overlay
 asks for speech and stops about 10 minutes after the last request, when you
 turn read-aloud off, or when AMF quits. It also exits by itself if AMF
 crashes. The model takes about 500 MB of memory while it runs and a few

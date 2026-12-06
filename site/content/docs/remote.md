@@ -121,9 +121,11 @@ remembers your choice.
 **Read aloud** in the menu speaks each new brief with the Windows voices,
 which are free and stay on your computer. Choose off, only when the agent
 needs you, or always, then pick a voice and speed. For a more natural voice,
-choose **Get a natural voice** in the same menu: AMF installs the free
+switch **Natural voice** on in the same menu. It's off until you do, and
+AMF asks before it installs the free
 [Kokoro](https://github.com/thewh1teagle/kokoro-onnx) model (about 350 MB,
-once) and runs it on your computer only while read-aloud is on. It needs
+once) and runs it on your computer only while read-aloud and the natural
+voice are on. It needs
 Python 3 with venv; the
 [full guide](https://github.com/eldridgerdev/agent-mainframe/blob/main/docs/remote-control.md#better-voices-for-read-aloud)
 has the details.

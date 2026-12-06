@@ -31,8 +31,10 @@ starts the server and `Ctrl+Space Q` shows the pairing QR code.
   always), keyed on `needs_attention` from the status feed and never the
   same text twice. Settings: `amf-remote-speak`, `-speak-rate`,
   `-speak-voice`.
-- **Natural voice.** The overlay menu's install entry sends `setup_tts` (after
-  a `confirm()` about the ~350 MB download); AMF installs Kokoro on a worker
+- **Natural voice.** Opt-in per device (`amf-remote-natural`; a service from
+  `remote_tts_url` counts as chosen), so nothing installs or starts until the
+  menu's **Natural voice** is switched on. That sends `setup_tts` first if
+  needed (after a `confirm()` about the ~350 MB download); AMF installs Kokoro on a worker
   thread and the page watches `GET /tts` (`{available, voices, state, detail,
   progress}`). `tts_wanted` says read-aloud is on or off: AMF runs the
   service while it's wanted (10 minute idle limit, refreshed by each

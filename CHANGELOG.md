@@ -37,11 +37,11 @@ are tagged.
   nothing leaves your computer): off, only when the agent needs you, or
   always, with a voice, a speed and a test line. The brief already on screen
   as you open a session isn't read, and Refresh reads its result.
-- **Natural voices for read-aloud (Kokoro), installed from the overlay.**
-  **Get a natural voice (≈350 MB)…** in the overlay's `⋯` menu has AMF set up
-  Kokoro, a free CPU-only neural voice, on the computer running AMF, with a
-  progress line in the menu. AMF starts it while read-aloud is on and stops it
-  about 10 minutes after the last request, when read-aloud is turned off, or
+- **Natural voices for read-aloud (Kokoro), opt-in from the overlay.**
+  Switching **Natural voice** on in the overlay's `⋯` menu (off by default,
+  saved per device) has AMF ask, then set up Kokoro, a free CPU-only neural voice, on the computer running AMF, with a
+  progress line in the menu. AMF starts it only while read-aloud and the natural voice are on and stops
+  it about 10 minutes after the last request, when either is turned off, or
   when AMF quits; it also exits on its own if AMF crashes. The overlay plays
   it a sentence at a time and falls back to the system voice if it stops
   answering. Nothing leaves your computer. Needs `python3` with `venv`. Run

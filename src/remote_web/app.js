@@ -1078,6 +1078,7 @@ const SPEAK_KEY = "amf-remote-speak";
 const SPEAK_RATE_KEY = "amf-remote-speak-rate";
 const SPEAK_VOICE_KEY = "amf-remote-speak-voice";
 const TTS_VOICE_KEY = "amf-remote-tts-voice";
+const NATURAL_KEY = "amf-remote-natural"; // "on" once the person has chosen the natural voice
 const SPEAK_MODES = ["off", "needs", "always"];
 const SPEAK_LABELS = { off: "Off", needs: "When it needs me", always: "Always" };
 const TTS_DEFAULT_VOICE = "af_heart";
@@ -1096,6 +1097,18 @@ let ttsAbort = null;
 function speakMode() {
   const stored = storageGet(SPEAK_KEY);
   return (speechOk || tts.available) && SPEAK_MODES.includes(stored) ? stored : "off";
+}
+
+// The natural voice is opt-in, per device: nothing is installed or started
+// until it's switched on. A service the person runs themselves
+// (`remote_tts_url`) counts as their choice already.
+function naturalOn() {
+  return tts.state === "external" || storageGet(NATURAL_KEY) === "on";
+}
+
+// Whether speech comes from the speech service rather than the browser.
+function useEngine() {
+  return tts.available && naturalOn();
 }
 
 function speakRate() {
@@ -1170,7 +1183,7 @@ function ttsVoiceName(name) {
 }
 
 function currentVoiceLabel() {
-  return tts.available ? ttsVoiceName(ttsVoice()) : shortVoiceName(chosenVoice());
+  return useEngine() ? ttsVoiceName(ttsVoice()) : shortVoiceName(chosenVoice());
 }
 
 function speakableText(text) {
@@ -1267,7 +1280,7 @@ async function speak(text) {
   await refreshTts();
   syncTtsWanted(); // wakes a stopped service for the next brief
   if (gen !== speakGen) return;
-  if (tts.available) await speakWithEngine(text, gen);
+  if (useEngine()) await speakWithEngine(text, gen);
   else speakWithBrowser(text);
 }
 
@@ -1314,7 +1327,7 @@ function cycleSpeakMode() {
 }
 
 function cycleVoice() {
-  if (tts.available) {
+  if (useEngine()) {
     if (!tts.voices.length) return;
     const at = tts.voices.indexOf(ttsVoice());
     storageSet(TTS_VOICE_KEY, tts.voices[(at + 1) % tts.voices.length]);
@@ -1343,7 +1356,7 @@ if (speechOk) speechSynthesis.addEventListener("voiceschanged", () => renderOver
 
 async function syncTtsWanted() {
   await refreshTts();
-  const on = speakMode() !== "off";
+  const on = speakMode() !== "off" && naturalOn();
   if (!on) {
     if (ttsWantedSent) {
       ttsWantedSent = 0;
@@ -1358,21 +1371,39 @@ async function syncTtsWanted() {
   action({ action: "tts_wanted", wanted: true }).catch(() => {});
 }
 
-async function startTtsSetup() {
-  if (!["not_installed", "failed"].includes(tts.state)) return;
+async function installNaturalVoice() {
   const ok = confirm(
     "Download a natural-sounding voice (Kokoro)?\n\nAbout 350 MB, installed once on the computer running AMF. " +
     "It runs there, and nothing is sent anywhere. Needs Python 3 with venv.",
   );
-  if (!ok) return;
+  if (!ok) return false;
   try {
     await action({ action: "setup_tts" });
   } catch (e) {
     toast(e.message, true);
+    return false;
+  }
+  return true;
+}
+
+// The menu entry: switch the natural voice on (installing it first, after
+// asking) or off (which stops AMF's service).
+async function toggleNatural() {
+  const needsInstall = ["not_installed", "failed"].includes(tts.state);
+  if (naturalOn() && !needsInstall) {
+    storageSet(NATURAL_KEY, "off");
+    stopSpeaking();
+    ttsAnnounce = false;
+    await syncTtsWanted();
+    renderOverlayMenu();
     return;
   }
+  if (needsInstall && !(await installNaturalVoice())) return;
+  storageSet(NATURAL_KEY, "on");
   ttsAnnounce = true;
+  ttsWantedSent = 0;
   await refreshTts(true);
+  await syncTtsWanted();
   renderOverlayMenu();
 }
 
@@ -1406,15 +1437,23 @@ function pollTtsWhileComingUp() {
 
 // The install entry's text for the voice's state, or null for no entry.
 function engineEntry() {
-  if (speakMode() === "off" || tts.available) return null;
+  if (speakMode() === "off" || tts.state === "external") return null;
+  if (!naturalOn()) {
+    return {
+      text: "Natural voice: Off",
+      title: "Free, and it runs on the computer running AMF. Installs about 350 MB the first time.",
+      enabled: true,
+    };
+  }
+  if (tts.available) return { text: "Natural voice: On", title: "Click to turn off", enabled: true };
   switch (tts.state) {
-    case "not_installed": return { text: "Get a natural voice (≈350 MB)…", enabled: true };
+    case "not_installed": return { text: "Get the natural voice (≈350 MB)…", enabled: true };
     case "installing": {
       const pct = tts.progress == null ? "" : ` ${Math.round(tts.progress * 100)}%`;
       return { text: `Installing voice…${pct}`, title: tts.detail, enabled: false };
     }
     case "installed":
-    case "starting": return { text: "Natural voice starting…", enabled: false };
+    case "starting": return { text: "Natural voice starting…", title: "Click to turn off", enabled: true };
     case "failed": return { text: "Voice setup failed. Try again", title: tts.detail, enabled: true };
     default: return null;
   }
@@ -1476,7 +1515,7 @@ $("overlay-menu").addEventListener("click", (event) => {
   else if (entry.id === "om-rate-up") bumpSpeakRate(0.1);
   else if (entry.dataset.menu === "speak") cycleSpeakMode();
   else if (entry.dataset.menu === "voice") cycleVoice();
-  else if (entry.dataset.menu === "engine") startTtsSetup();
+  else if (entry.dataset.menu === "engine") toggleNatural();
   else if (entry.dataset.menu === "test") speak("AMF is reading summaries aloud.");
   if (!real) return; // these keep the menu open, to click again
   setOverlayMenu(false);

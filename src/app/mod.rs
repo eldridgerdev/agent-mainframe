@@ -664,6 +664,11 @@ pub struct AppConfig {
     /// `tailscale` on `PATH`, then the macOS app's bundled CLI.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub remote_tailscale_cli: Option<String>,
+    /// Base URL of a local text-to-speech service (`scripts/tts/kokoro-tts.py
+    /// --serve`) that AMF Remote's read-aloud uses instead of the browser's
+    /// own voices. Unset leaves read-aloud on the system voices.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote_tts_url: Option<String>,
     /// `tailscaled`'s socket, for a daemon not at its platform default —
     /// one the user starts themselves with its own `--socket`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -847,6 +852,7 @@ impl Default for AppConfig {
             remote_bind: default_remote_bind(),
             remote_public_url: None,
             remote_tailscale_cli: None,
+            remote_tts_url: None,
             remote_tailscale_socket: None,
             plan_interview_mcp: None,
         }

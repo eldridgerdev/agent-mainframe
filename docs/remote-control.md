@@ -176,6 +176,35 @@ your mouse goes to the game. It loads `http://localhost:47800/?overlay=1`,
 a compact, always-dark layout that lists only the agents that need you and
 the ones running. Build and setup are in [`overlay/README.md`](../overlay/README.md).
 
+### Better voices for read-aloud
+
+The overlay's **Read aloud** speaks briefs with the system voices by default.
+For a much more natural voice, run [Kokoro](https://github.com/thewh1teagle/kokoro-onnx),
+a free neural text-to-speech model that runs on the CPU, entirely on your
+computer (nothing is sent anywhere):
+
+```sh
+scripts/tts/setup-kokoro.sh        # once: a Python venv and ~350 MB of model files
+# then keep this running (an AMF custom session works well):
+AMF_KOKORO_DIR=~/.local/share/amf/kokoro \
+  ~/.local/share/amf/kokoro/venv/bin/python scripts/tts/kokoro-tts.py --serve
+```
+
+Add `"remote_tts_url": "http://127.0.0.1:8880"` to `config.json` and restart
+AMF's Remote server. The overlay's `⋯` menu then lists Kokoro's voices
+instead of the system's. AMF forwards each sentence to the service
+(`POST /tts`, authenticated like every other call), so the first sentence
+starts playing while the rest are made. If the service stops answering, the
+overlay says so and falls back to the system voice.
+
+The service keeps the model loaded, so on a recent laptop CPU a sentence takes
+less time to make than to say (a Ryzen 9 6900HS made a 4.7 s sentence in about
+2 s once warm; the first request after starting takes longer). The
+full-precision model is the default because the 4× smaller int8 one
+(`setup-kokoro.sh --int8`) is only faster on CPUs with int8 acceleration. It
+listens on localhost only. Any service with `GET /voices` (a JSON list) and
+`POST /speak` (`{text, voice, speed}` → `audio/wav`) works in its place.
+
 ## Settings
 
 | Key (`config.json`) | Default | Meaning |
@@ -183,6 +212,7 @@ the ones running. Build and setup are in [`overlay/README.md`](../overlay/README
 | `remote_bind` | `127.0.0.1:47800` | Where the server listens. Keep a fixed port so the tunnel survives restarts. `0.0.0.0:47800` exposes it on your LAN as plain HTTP (works, but can't install or get notifications). |
 | `remote_public_url` | unset | The HTTPS address the phone uses; encoded in the pairing QR. Unset, AMF uses the address Tailscale serves it on, if any. |
 | `remote_tailscale_cli` | `tailscale` | The Tailscale CLI AMF asks for that address (falls back to the macOS app's bundled CLI). |
+| `remote_tts_url` | unset | Base URL of a local speech service for the overlay's read-aloud, e.g. `http://127.0.0.1:8880`. See [Better voices](#better-voices-for-read-aloud). Unset, read-aloud uses the browser's own voices. |
 | `remote_tailscale_socket` | unset | `tailscaled`'s socket, when it isn't at the default — e.g. a userspace daemon under WSL. |
 
 ## Security

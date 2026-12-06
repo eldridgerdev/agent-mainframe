@@ -56,7 +56,9 @@ voices (free, nothing leaves your computer): off, only when the agent needs
 you, or always. It doesn't read the brief that is on screen as you open a
 session, and Refresh reads its result. Once it's on, the menu also has a
 voice, a speed and a test line. Unlock to change them; it keeps speaking
-while locked.
+while locked. The Windows voices are basic; for a natural one, run the free
+Kokoro model locally and set `remote_tts_url` (see
+[Better voices](../docs/remote-control.md#better-voices-for-read-aloud)).
 
 Paste a screenshot with `Ctrl+V` in a session (unlock the overlay first:
 locked, it can't take keyboard focus). The image is added to the agent's

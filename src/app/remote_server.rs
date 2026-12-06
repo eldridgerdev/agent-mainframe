@@ -149,6 +149,7 @@ impl App {
             remote_server::ServerConfig {
                 vapid_public_key,
                 pane_io: std::sync::Arc::new(crate::remote_terminal::TmuxPaneIo),
+                tts_url: self.config.remote_tts_url.clone(),
             },
         ));
         self.push_toast_info("Remote-control server starting…");

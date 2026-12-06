@@ -1064,26 +1064,70 @@ function applyTermMode() {
 
 // ---- Read aloud ------------------------------------------------------------
 //
-// Overlay menu: speak a new brief with the browser's own text-to-speech
-// (`speechSynthesis`, so the Windows voices in the overlay's WebView2): no
-// service, no key, no cost. Off, only when the feature needs you, or always.
-// The brief shown when a session opens isn't spoken (you're looking at it),
-// and the same text is never spoken twice. Refresh speaks its result.
+// Overlay menu: speak a new brief. With a local speech service configured
+// (`remote_tts_url`, e.g. Kokoro: scripts/tts/kokoro-tts.py), AMF makes the
+// audio and the page plays it a sentence at a time, so the first sentence
+// starts while the rest are made. Otherwise, or if the service stops
+// answering, it uses the browser's own `speechSynthesis` voices. Off, only
+// when the feature needs you, or always. The brief shown when a session
+// opens isn't spoken (you're looking at it), the same text is never spoken
+// twice, and Refresh speaks its result.
 
 const SPEAK_KEY = "amf-remote-speak";
 const SPEAK_RATE_KEY = "amf-remote-speak-rate";
 const SPEAK_VOICE_KEY = "amf-remote-speak-voice";
+const TTS_VOICE_KEY = "amf-remote-tts-voice";
 const SPEAK_MODES = ["off", "needs", "always"];
 const SPEAK_LABELS = { off: "Off", needs: "When it needs me", always: "Always" };
+const TTS_DEFAULT_VOICE = "af_heart";
+const TTS_RECHECK_MS = 60_000;
 const speechOk = "speechSynthesis" in window && "SpeechSynthesisUtterance" in window;
+
+// What `GET /tts` last said; `at` is when we asked.
+const tts = { available: false, voices: [], at: 0, asking: null };
+let speakGen = 0; // bumped to cancel whatever is being spoken
+let ttsAudio = null;
+let ttsAbort = null;
 
 function speakMode() {
   const stored = storageGet(SPEAK_KEY);
-  return speechOk && SPEAK_MODES.includes(stored) ? stored : "off";
+  return (speechOk || tts.available) && SPEAK_MODES.includes(stored) ? stored : "off";
 }
 
 function speakRate() {
   return Math.max(0.6, Math.min(2, Number(storageGet(SPEAK_RATE_KEY)) || 1));
+}
+
+// Ask AMF whether a speech service is there. Resolves true when the answer
+// changed, so the menu can redraw.
+function refreshTts(force = false) {
+  if (tts.asking) return tts.asking;
+  // Not paired yet: nothing to ask, and a 401 would send the page to pairing.
+  if (!loadCredential()?.token) return Promise.resolve(false);
+  if (!force && tts.at && Date.now() - tts.at < TTS_RECHECK_MS) return Promise.resolve(false);
+  tts.asking = (async () => {
+    const before = JSON.stringify([tts.available, tts.voices]);
+    try {
+      const response = await fetch("/tts", { headers: authHeaders() });
+      if (handleUnauthorized(response)) throw new Error("unpaired");
+      const info = response.ok ? await response.json() : {};
+      tts.available = !!info.available;
+      tts.voices = tts.available ? (info.voices ?? []) : [];
+    } catch {
+      tts.available = false;
+      tts.voices = [];
+    }
+    tts.at = Date.now();
+    tts.asking = null;
+    return before !== JSON.stringify([tts.available, tts.voices]);
+  })();
+  return tts.asking;
+}
+
+function ttsVoice() {
+  const saved = storageGet(TTS_VOICE_KEY);
+  if (tts.voices.includes(saved)) return saved;
+  return tts.voices.includes(TTS_DEFAULT_VOICE) ? TTS_DEFAULT_VOICE : tts.voices[0];
 }
 
 // Voices in the page's language first; the list can be empty until the
@@ -1106,21 +1150,126 @@ function shortVoiceName(voice) {
   return voice ? voice.name.replace(/^Microsoft\s+/, "").split(/\s+-\s+/)[0] : "none found";
 }
 
+// Kokoro names its voices "af_heart": accent (a American, b British), sex
+// (f, m), then a name. → "Heart (US, female)"
+function ttsVoiceName(name) {
+  const match = /^([ab])([fm])_(.+)$/.exec(name ?? "");
+  if (!match) return name ?? "none found";
+  const word = match[3][0].toUpperCase() + match[3].slice(1);
+  return `${word} (${match[1] === "a" ? "US" : "UK"}, ${match[2] === "f" ? "female" : "male"})`;
+}
+
+function currentVoiceLabel() {
+  return tts.available ? ttsVoiceName(ttsVoice()) : shortVoiceName(chosenVoice());
+}
+
 function speakableText(text) {
   return text.replace(/[`*_#>]/g, "").replace(/\s*·\s*/g, ", ").replace(/\n+/g, ". ").replace(/\.\s*\./g, ".").trim();
 }
 
-function speak(text) {
+// Sentences, with fragments folded into a neighbour so each request is worth
+// making.
+function sentences(text) {
+  const raw = text.match(/[^.!?]+[.!?]+["')\]]*\s*|[^.!?]+$/g) ?? [text];
+  const out = [];
+  for (const part of raw.map((p) => p.trim()).filter(Boolean)) {
+    if (out.length && (out[out.length - 1].length < 25 || part.length < 12)) out[out.length - 1] += ` ${part}`;
+    else out.push(part);
+  }
+  return out;
+}
+
+async function fetchClip(text, signal) {
+  const response = await fetch("/tts", {
+    method: "POST",
+    headers: authHeaders({ "Content-Type": "application/json" }),
+    body: JSON.stringify({ text, voice: ttsVoice(), speed: speakRate() }),
+    signal,
+  });
+  if (handleUnauthorized(response)) throw new Error("This device is no longer paired.");
+  if (!response.ok) throw new Error(await responseError(response));
+  return URL.createObjectURL(await response.blob());
+}
+
+function playClip(url) {
+  return new Promise((resolve) => {
+    const audio = new Audio(url);
+    ttsAudio = audio;
+    const done = () => {
+      URL.revokeObjectURL(url);
+      if (ttsAudio === audio) ttsAudio = null;
+      resolve();
+    };
+    audio.onended = done;
+    audio.onerror = done;
+    audio.play().catch(done);
+  });
+}
+
+async function speakWithEngine(text, gen) {
+  const parts = sentences(text);
+  ttsAbort = new AbortController();
+  const { signal } = ttsAbort;
+  // One sentence ahead: the next is being made while this one plays.
+  let next = fetchClip(parts[0], signal);
+  for (let i = 0; i < parts.length; i++) {
+    let url;
+    try {
+      url = await next;
+    } catch (e) {
+      if (gen !== speakGen) return;
+      // The service stopped answering: finish with the system voice.
+      tts.available = false;
+      tts.voices = [];
+      tts.at = Date.now();
+      toast("Speech service isn't answering — using the system voice", true);
+      speakWithBrowser(parts.slice(i).join(" "));
+      return;
+    }
+    if (gen !== speakGen) {
+      URL.revokeObjectURL(url);
+      return;
+    }
+    if (i + 1 < parts.length) {
+      next = fetchClip(parts[i + 1], signal);
+      next.catch(() => {}); // reported when it's awaited
+    }
+    await playClip(url);
+    if (gen !== speakGen) return;
+  }
+}
+
+function speakWithBrowser(text) {
   if (!speechOk || !text) return;
   speechSynthesis.cancel();
-  const utterance = new SpeechSynthesisUtterance(speakableText(text));
+  const utterance = new SpeechSynthesisUtterance(text);
   utterance.rate = speakRate();
   const voice = chosenVoice();
   if (voice) utterance.voice = voice;
   speechSynthesis.speak(utterance);
 }
 
+async function speak(text) {
+  text = speakableText(text ?? "");
+  if (!text) return;
+  stopSpeaking();
+  const gen = speakGen;
+  await refreshTts();
+  if (gen !== speakGen) return;
+  if (tts.available) await speakWithEngine(text, gen);
+  else speakWithBrowser(text);
+}
+
 function stopSpeaking() {
+  speakGen++;
+  ttsAbort?.abort();
+  ttsAbort = null;
+  const audio = ttsAudio;
+  ttsAudio = null;
+  if (audio) {
+    audio.pause();
+    audio.onended?.();
+  }
   if (speechOk) speechSynthesis.cancel();
 }
 
@@ -1153,10 +1302,15 @@ function cycleSpeakMode() {
 }
 
 function cycleVoice() {
-  const voices = speechVoices();
-  if (!voices.length) return;
-  const at = voices.indexOf(chosenVoice());
-  storageSet(SPEAK_VOICE_KEY, voices[(at + 1) % voices.length].name);
+  if (tts.available) {
+    if (!tts.voices.length) return;
+    const at = tts.voices.indexOf(ttsVoice());
+    storageSet(TTS_VOICE_KEY, tts.voices[(at + 1) % tts.voices.length]);
+  } else {
+    const voices = speechVoices();
+    if (!voices.length) return;
+    storageSet(SPEAK_VOICE_KEY, voices[(voices.indexOf(chosenVoice()) + 1) % voices.length].name);
+  }
   speak("This is how I sound.");
   renderOverlayMenu();
 }
@@ -1183,11 +1337,13 @@ function renderOverlayMenu() {
   $("om-wrap").textContent = $("fit-toggle").textContent === "Wrap" ? "Wrap lines" : "Don't wrap lines";
   $("om-size-row").hidden = mode === "full";
   $("om-size").textContent = `${mode === "brief" ? briefFontSize() : Number(storageGet(TERM_FONT_KEY)) || 12}`;
+  // Learn whether a speech service is there; redraw if that changes.
+  refreshTts().then((changed) => { if (changed && !$("overlay-menu").hidden) renderOverlayMenu(); });
   const speaking = speakMode() !== "off";
-  $("om-speak").hidden = !speechOk;
+  $("om-speak").hidden = !speechOk && !tts.available;
   $("om-speak").textContent = `Read aloud: ${SPEAK_LABELS[speakMode()]}`;
   $("om-voice").hidden = !speaking;
-  $("om-voice").textContent = `Voice: ${shortVoiceName(chosenVoice())}`;
+  $("om-voice").textContent = `Voice: ${currentVoiceLabel()}`;
   $("om-rate-row").hidden = !speaking;
   $("om-rate").textContent = `${speakRate().toFixed(1)}×`;
   $("om-test").hidden = !speaking;

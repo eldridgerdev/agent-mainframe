@@ -37,6 +37,12 @@ are tagged.
   nothing leaves your computer): off, only when the agent needs you, or
   always, with a voice, a speed and a test line. The brief already on screen
   as you open a session isn't read, and Refresh reads its result.
+- **Natural voices for read-aloud (Kokoro).** `remote_tts_url` points AMF at a
+  local speech service, and the overlay plays its audio a sentence at a time
+  instead of using the system voices. `scripts/tts/setup-kokoro.sh` installs
+  Kokoro (free, CPU-only, nothing leaves your computer) and
+  `scripts/tts/kokoro-tts.py --serve` runs it. Without it, or if it stops
+  answering, read-aloud uses the system voices as before.
 - **Paste screenshots into AMF Remote and the overlay.** `Ctrl+V` with an
   image on the clipboard, in an open Claude Code, Codex, OpenCode or Pi
   session, adds it to the session's input, ready for your message. Text on

@@ -31,6 +31,11 @@ starts the server and `Ctrl+Space Q` shows the pairing QR code.
   always), keyed on `needs_attention` from the status feed and never the
   same text twice. Settings: `amf-remote-speak`, `-speak-rate`,
   `-speak-voice`.
+- **Speech service.** With `remote_tts_url` set, read-aloud asks `GET /tts`
+  (`{available, voices}`) and plays `POST /tts` (`{text, voice, speed}` →
+  `audio/wav`, forwarded to the service) a sentence at a time, one ahead;
+  it falls back to `speechSynthesis` when the service is absent or stops
+  answering. The voice is `amf-remote-tts-voice`.
 - **Paste screenshots.** Ctrl+V with an image on the clipboard, in an open
   agent session, adds it to the session's input (`POST
   /sessions/{id}/image`, a raw body up to 16 MiB, then `paste_image`).

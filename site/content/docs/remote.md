@@ -120,7 +120,11 @@ remembers your choice.
 
 **Read aloud** in the menu speaks each new brief with the Windows voices,
 which are free and stay on your computer. Choose off, only when the agent
-needs you, or always, then pick a voice and speed.
+needs you, or always, then pick a voice and speed. For a more natural voice,
+run the free [Kokoro](https://github.com/thewh1teagle/kokoro-onnx) model on
+your computer and point AMF at it with `remote_tts_url`; the
+[full guide](https://github.com/eldridgerdev/agent-mainframe/blob/main/docs/remote-control.md#better-voices-for-read-aloud)
+has the steps.
 
 To show an agent a screenshot, take one (`Win+Shift+S`), unlock the overlay,
 and press `Ctrl+V` in the session. The image is added to the agent's input,

@@ -36,6 +36,10 @@ mod app {
     const DEFAULT_URL: &str = "http://localhost:47800/?overlay=1";
     const DEFAULT_SHOW_KEY: &str = "ctrl+shift+KeyO";
     const DEFAULT_LOCK_KEY: &str = "ctrl+shift+KeyK";
+    const DEFAULT_READ_KEY: &str = "ctrl+shift+KeyR";
+    /// What the read hotkey asks of the page: stop reading aloud if it is,
+    /// else read the brief again (`amfToggleRead` in app.js).
+    pub(crate) const TOGGLE_READ_SCRIPT: &str = "window.amfToggleRead&&window.amfToggleRead()";
     /// Window opacity while locked, and while unlocked.
     const DEFAULT_OPACITY: f64 = 0.8;
     const UNLOCKED_ALPHA: u8 = 242;
@@ -58,6 +62,8 @@ Usage: amf-overlay.exe [options]
   --show-key <keys>   Show or hide the window (default ctrl+shift+KeyO).
   --lock-key <keys>   Lock: frameless, see-through and click-through, so the
                       mouse goes to the game (default ctrl+shift+KeyK).
+  --read-key <keys>   Stop reading the summary aloud, or read it again
+                      (default ctrl+shift+KeyR).
   --opacity <0.2-1>   Opacity while locked (default 0.8).
 
 Keys use the W3C code names, e.g. alt+shift+F9, ctrl+Backquote.";
@@ -68,6 +74,8 @@ Keys use the W3C code names, e.g. alt+shift+F9, ctrl+Backquote.";
         show_key_name: String,
         lock_key: HotKey,
         lock_key_name: String,
+        read_key: HotKey,
+        read_key_name: String,
         locked_alpha: u8,
     }
 
@@ -103,6 +111,7 @@ Keys use the W3C code names, e.g. alt+shift+F9, ctrl+Backquote.";
         let mut url = DEFAULT_URL.to_string();
         let mut show = DEFAULT_SHOW_KEY.to_string();
         let mut lock = DEFAULT_LOCK_KEY.to_string();
+        let mut read = DEFAULT_READ_KEY.to_string();
         let mut opacity = DEFAULT_OPACITY;
         let mut args = std::env::args().skip(1);
         while let Some(arg) = args.next() {
@@ -114,6 +123,7 @@ Keys use the W3C code names, e.g. alt+shift+F9, ctrl+Backquote.";
                 "--url" => url = with_overlay_param(&value("--url")?)?,
                 "--show-key" => show = value("--show-key")?,
                 "--lock-key" => lock = value("--lock-key")?,
+                "--read-key" => read = value("--read-key")?,
                 "--opacity" => {
                     let raw = value("--opacity")?;
                     opacity = raw
@@ -136,6 +146,8 @@ Keys use the W3C code names, e.g. alt+shift+F9, ctrl+Backquote.";
             show_key_name: show,
             lock_key: hotkey(&lock, "--lock-key")?,
             lock_key_name: lock,
+            read_key: hotkey(&read, "--read-key")?,
+            read_key_name: read,
             locked_alpha: (opacity * 255.0).round() as u8,
         })
     }
@@ -378,6 +390,7 @@ Keys use the W3C code names, e.g. alt+shift+F9, ctrl+Backquote.";
         let taken: Vec<String> = [
             (options.show_key, &options.show_key_name, "--show-key"),
             (options.lock_key, &options.lock_key_name, "--lock-key"),
+            (options.read_key, &options.read_key_name, "--read-key"),
         ]
         .into_iter()
         .filter(|(key, _, _)| hotkeys.register(*key).is_err())
@@ -398,7 +411,11 @@ Keys use the W3C code names, e.g. alt+shift+F9, ctrl+Backquote.";
         }));
 
         apply_layer(&window, UNLOCKED_ALPHA);
-        let (show_id, lock_id) = (options.show_key.id(), options.lock_key.id());
+        let (show_id, lock_id, read_id) = (
+            options.show_key.id(),
+            options.lock_key.id(),
+            options.read_key.id(),
+        );
         let mut locked = false;
         let mut page_title = String::new();
 
@@ -428,6 +445,9 @@ Keys use the W3C code names, e.g. alt+shift+F9, ctrl+Backquote.";
                         set_locked(&window, &page_title, locked, alpha);
                         let _ = webview.evaluate_script(&page_state_script(locked));
                         save_geometry(&window);
+                    } else if e.id == read_id {
+                        // Works locked, when the buttons can't be clicked.
+                        let _ = webview.evaluate_script(TOGGLE_READ_SCRIPT);
                     }
                 }
                 Event::UserEvent(UserEvent::PageLoaded) => {
@@ -498,6 +518,13 @@ mod tests {
     fn page_state() {
         assert!(page_state_script(true).contains("toggle('overlay-locked',true)"));
         assert!(page_state_script(false).contains("toggle('overlay-locked',false)"));
+    }
+
+    #[test]
+    fn read_hotkey_calls_the_page_only_if_it_has_the_hook() {
+        // The script must not throw on a page that doesn't define the hook
+        // (an older AMF): it checks first.
+        assert!(TOGGLE_READ_SCRIPT.starts_with("window.amfToggleRead&&"));
     }
 
     #[test]

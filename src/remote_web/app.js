@@ -2396,6 +2396,17 @@ $("brief-read").addEventListener("click", () => {
   speak(term.brief.text, { brief: true });
 });
 $("brief-stop").addEventListener("click", stopSpeaking);
+// The overlay app's read hotkey calls this: stop if it's reading, else read
+// the brief on screen again. Works while locked, when the buttons can't be
+// clicked.
+window.amfToggleRead = () => {
+  if (speaking) {
+    stopSpeaking();
+  } else if (term?.brief.text && speakMode() !== "off") {
+    term.brief.spoken = term.brief.text;
+    speak(term.brief.text, { brief: true });
+  }
+};
 $("brief-refresh").addEventListener("click", () => { if (term) requestBrief(term, { manual: true }); });
 $("mode-simple").addEventListener("click", () => { storageSet(TERM_MODE_KEY, "simple"); applyTermMode(); });
 $("mode-full").addEventListener("click", () => { storageSet(TERM_MODE_KEY, "full"); applyTermMode(); });

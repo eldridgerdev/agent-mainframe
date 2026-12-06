@@ -28,7 +28,8 @@ starts the server and `Ctrl+Space Q` shows the pairing QR code.
   {brief: true})` checks that and highlights `children[i]`. The browser's
   `boundary` events give the word; the speech service makes one clip per
   sentence and the word within it is estimated from playback position
-  (`wordTimeline`: syllables plus pauses). **Read** replays, **Stop** ends.
+  (`wordTimeline`: syllables plus pauses). **Read** replays, **Stop** ends; `window.amfToggleRead()` does either, for
+  the overlay app's read hotkey.
 - **Overlay menu.** In overlay mode the session toolbar folds Prompts,
   History, Wrap and text size into one `⋯` menu (its entries click the real,
   hidden buttons), with a **Read aloud ›** submenu (`#om-main` / `#om-speech`

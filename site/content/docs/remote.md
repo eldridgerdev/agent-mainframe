@@ -97,6 +97,7 @@ and **Full** are one tap away.
 |---|---|
 | `Ctrl+Shift+O` | Show or hide the overlay |
 | `Ctrl+Shift+K` | Lock or unlock it |
+| `Ctrl+Shift+R` | Stop reading the summary aloud, or read it again |
 
 Locked, the overlay is a heads-up display: the background disappears, the
 cards float over the game at 80% opacity, the controls are hidden, and clicks

@@ -41,7 +41,9 @@ are tagged.
 - **Follow along, replay and stop.** The word being read aloud is highlighted
   in the brief (exact with the system voices; with the natural voice the
   sentence is exact and the word within it is estimated). **▶ Read** reads the
-  brief on screen again and **■ Stop** ends it (unlock the overlay to click them).
+  brief on screen again and **■ Stop** ends it. `Ctrl+Shift+R`
+  (`--read-key`) does either from anywhere, including while the overlay is
+  locked and click-through.
 - **Natural voices for read-aloud (Kokoro), opt-in from the overlay.**
   Switching **Natural voice** on in the overlay's `⋯` menu (off by default,
   saved per device) has AMF ask, then set up Kokoro, a free CPU-only neural voice, on the computer running AMF, with a

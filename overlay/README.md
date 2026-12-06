@@ -40,6 +40,7 @@ it doesn't affect `amf` builds.
 | Hotkey | Does |
 | --- | --- |
 | `Ctrl+Shift+O` | Show or hide the overlay |
+| `Ctrl+Shift+R` | Stop reading the summary aloud, or read it again. Works locked, when the buttons can't be clicked |
 | `Ctrl+Shift+K` | Lock or unlock. Locked, it's a heads-up display: the background disappears, the cards float over the game at 80% opacity, the controls are hidden, and clicks pass through to the game. Unlock to click, type or move it. |
 
 Unlocked, the overlay is a solid panel with a title bar. The see-through
@@ -61,7 +62,8 @@ the word being spoken is highlighted (exact with the Windows voices; with the
 natural voice the sentence is exact and the word within it is estimated), and
 **▶ Read** under the brief reads it again while **■ Stop** ends it. The Read
 button shows whenever read-aloud isn't off. Locked, the overlay is
-click-through, so unlock it (`Ctrl+Shift+K`) to use the buttons. Unlock to change the
+click-through, so use `Ctrl+Shift+R` instead: it stops the reading, or reads
+the brief again if nothing is being read. Unlock to change the
 settings; it keeps speaking while locked. The Windows voices are basic:
 switch **Natural voice** on in that submenu (it's off until you do) and AMF
 installs and runs the free Kokoro model for you (see
@@ -102,6 +104,7 @@ into the game, or lock the overlay, before you play.
                     ?overlay=1 is added if missing.
 --show-key <keys>   Show/hide hotkey (default ctrl+shift+KeyO)
 --lock-key <keys>   Lock hotkey (default ctrl+shift+KeyK)
+--read-key <keys>   Stop or replay reading aloud (default ctrl+shift+KeyR)
 --opacity <0.2-1>   Opacity while locked (default 0.8)
 ```
 

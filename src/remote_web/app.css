@@ -658,6 +658,15 @@ label.check input { width: auto; accent-color: var(--accent); }
   overflow-wrap: anywhere;
 }
 .brief[hidden] { display: none; }
+.brief-actions { display: flex; gap: 6px; flex: none; }
+.brief-actions button[hidden] { display: none; }
+/* The word being read aloud. */
+.brief-text .w.speaking {
+  background: rgba(245, 158, 11, 0.32);
+  box-shadow: 0 0 0 2px rgba(245, 158, 11, 0.32);
+  border-radius: 3px;
+  color: #fff;
+}
 .brief.stale .brief-text { opacity: 0.6; }
 .brief-foot {
   display: flex;
@@ -787,7 +796,7 @@ html.overlay #overlay-menu-btn { min-height: 28px; min-width: 34px; padding: 0 8
 /* Compact footer: the time and cost on one line, a small refresh button. */
 html.overlay .brief-foot { gap: 6px; }
 html.overlay #brief-meta { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; }
-html.overlay #brief-refresh { flex: none; min-height: 24px; padding: 2px 8px; font-size: 12px; }
+html.overlay .brief-actions button { flex: none; min-height: 24px; padding: 2px 8px; font-size: 12px; }
 html.overlay .segmented button { min-height: 26px; padding: 2px 10px; font-size: 12px; }
 html.overlay .keys { gap: 4px; }
 html.overlay .brief { padding: 10px 12px; }
@@ -842,7 +851,7 @@ html.overlay-locked .overlay-menu,
 html.overlay-locked #term-status,
 html.overlay-locked .keys,
 html.overlay-locked .send,
-html.overlay-locked #brief-refresh { display: none; }
+html.overlay-locked .brief-actions { display: none; }
 /* Locked, the brief card is only as tall as its text, so the rest of the
    window shows the game. */
 html.overlay-locked .brief { flex: none; }

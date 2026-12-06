@@ -56,7 +56,12 @@ is remembered. Esc closes the menu, or goes back from a submenu.
 voices (free, nothing leaves your computer). Pick from its dropdowns: *Read*
 (off, only when the agent needs you, or every new summary) and *Voice*; it
 also has a speed and a test line. It doesn't read the brief that is on screen
-as you open a session, and Refresh reads its result. Unlock to change the
+as you open a session, and Refresh reads its result. While a brief is read,
+the word being spoken is highlighted (exact with the Windows voices; with the
+natural voice the sentence is exact and the word within it is estimated), and
+**▶ Read** under the brief reads it again while **■ Stop** ends it. The Read
+button shows whenever read-aloud isn't off. Locked, the overlay is
+click-through, so unlock it (`Ctrl+Shift+K`) to use the buttons. Unlock to change the
 settings; it keeps speaking while locked. The Windows voices are basic:
 switch **Natural voice** on in that submenu (it's off until you do) and AMF
 installs and runs the free Kokoro model for you (see

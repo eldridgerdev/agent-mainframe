@@ -1189,8 +1189,99 @@ function currentVoiceLabel() {
   return useEngine() ? ttsVoiceName(ttsVoice()) : shortVoiceName(chosenVoice());
 }
 
+// The text to speak for a brief. It only ever turns symbols into spaces or
+// punctuation, never adds or merges words, so its words line up one for one
+// with the brief's: that's how the word being spoken is found on screen.
 function speakableText(text) {
-  return text.replace(/[`*_#>]/g, "").replace(/\s*·\s*/g, ", ").replace(/\n+/g, ". ").replace(/\.\s*\./g, ".").trim();
+  return text
+    .replace(/[`*_#>]/g, " ")
+    .replace(/\s*·\s*/g, ", ")
+    .replace(/\n+/g, ". ")
+    .replace(/[ \t]{2,}/g, " ")
+    .replace(/\.\s*\./g, ".")
+    .trim();
+}
+
+// ---- Following along ---------------------------------------------------------
+//
+// While a brief is read, the word being spoken is highlighted. The browser
+// reports each word's position exactly. The speech service makes one clip per
+// sentence, so the sentence is exact and the word within it is estimated from
+// how far through the clip playback is, weighted by syllables and pauses.
+
+const WORD_RE = /[\p{L}\p{N}]+(?:['’][\p{L}\p{N}]+)*/gu;
+function wordTokens(text) {
+  return [...text.matchAll(WORD_RE)].map((m) => ({ start: m.index, end: m.index + m[0].length, word: m[0] }));
+}
+
+// Cumulative share of a sentence's time at the end of each of its words.
+function wordTimeline(sentence) {
+  const tokens = wordTokens(sentence);
+  const weights = tokens.map((t) => {
+    const base = /\d/.test(t.word) ? Math.max(1, t.word.length * 0.8) : (t.word.toLowerCase().match(/[aeiouy]+/g) ?? []).length || 1;
+    const pause = /[,;:]/.test(sentence[t.end] ?? "") ? 0.6 : 0;
+    return base + pause;
+  });
+  const total = weights.reduce((a, b) => a + b, 0) || 1;
+  let sum = 0;
+  return weights.map((w) => (sum += w) / total);
+}
+
+function wordAtFraction(timeline, fraction) {
+  const at = timeline.findIndex((end) => fraction <= end);
+  return at === -1 ? Math.max(0, timeline.length - 1) : at;
+}
+
+let speaking = false;
+let followedText = null; // the brief whose words are being highlighted
+let highlighted = null;
+
+function clearHighlight() {
+  highlighted?.classList.remove("speaking");
+  highlighted = null;
+  followedText = null;
+}
+
+function highlightWord(index) {
+  const node = $("brief-text");
+  // Only while the brief on screen is the one being read.
+  if (followedText == null || node.dataset.text !== followedText) return;
+  const word = node.children[index];
+  if (!word || word === highlighted) return;
+  highlighted?.classList.remove("speaking");
+  word.classList.add("speaking");
+  highlighted = word;
+  word.scrollIntoView({ block: "nearest" });
+}
+
+function setSpeaking(on) {
+  speaking = on;
+  if (!on) clearHighlight();
+  updateSpeakButtons();
+}
+
+// Read replays the brief on screen; Stop is there while it's being read.
+function updateSpeakButtons() {
+  $("brief-read").hidden = speakMode() === "off" || !term?.brief.text;
+  $("brief-stop").hidden = !speaking;
+}
+
+// The brief as words in spans (everything between them stays text), so a word
+// can be highlighted. Rebuilt only when the text changes.
+function renderBriefText(text) {
+  const node = $("brief-text");
+  if (node.dataset.text === text) return;
+  node.dataset.text = text;
+  const parts = [];
+  let at = 0;
+  for (const token of wordTokens(text)) {
+    if (token.start > at) parts.push(text.slice(at, token.start));
+    parts.push(el("span", "w", token.word));
+    at = token.end;
+  }
+  if (at < text.length) parts.push(text.slice(at));
+  highlighted = null;
+  node.replaceChildren(...parts);
 }
 
 // Sentences, with fragments folded into a neighbour so each request is worth
@@ -1217,23 +1308,41 @@ async function fetchClip(text, signal) {
   return URL.createObjectURL(await response.blob());
 }
 
-function playClip(url) {
+// Play one clip. `follow` ({base, timeline}) highlights the word being spoken.
+function playClip(url, follow) {
   return new Promise((resolve) => {
     const audio = new Audio(url);
     ttsAudio = audio;
+    let frame = 0;
+    const tick = () => {
+      if (follow && audio.duration > 0) {
+        highlightWord(follow.base + wordAtFraction(follow.timeline, audio.currentTime / audio.duration));
+      }
+      frame = requestAnimationFrame(tick);
+    };
     const done = () => {
+      cancelAnimationFrame(frame);
       URL.revokeObjectURL(url);
       if (ttsAudio === audio) ttsAudio = null;
       resolve();
     };
     audio.onended = done;
     audio.onerror = done;
+    audio.onplay = () => { frame = requestAnimationFrame(tick); };
+    if (follow) highlightWord(follow.base);
     audio.play().catch(done);
   });
 }
 
-async function speakWithEngine(text, gen) {
+async function speakWithEngine(text, gen, follow) {
   const parts = sentences(text);
+  // Where each sentence's words start in the whole text.
+  let base = 0;
+  const bases = parts.map((part) => {
+    const at = base;
+    base += wordTokens(part).length;
+    return at;
+  });
   ttsAbort = new AbortController();
   const { signal } = ttsAbort;
   // One sentence ahead: the next is being made while this one plays.
@@ -1249,7 +1358,7 @@ async function speakWithEngine(text, gen) {
       tts.voices = [];
       tts.at = Date.now();
       toast("Speech service isn't answering — using the system voice", true);
-      speakWithBrowser(parts.slice(i).join(" "));
+      speakWithBrowser(parts.slice(i).join(" "), { gen, base: bases[i], follow });
       return;
     }
     if (gen !== speakGen) {
@@ -1260,35 +1369,61 @@ async function speakWithEngine(text, gen) {
       next = fetchClip(parts[i + 1], signal);
       next.catch(() => {}); // reported when it's awaited
     }
-    await playClip(url);
+    await playClip(url, follow ? { base: bases[i], timeline: wordTimeline(parts[i]) } : null);
     if (gen !== speakGen) return;
   }
 }
 
-function speakWithBrowser(text) {
-  if (!speechOk || !text) return;
+// `base` is how many words precede `text` in the brief, for a resumed read.
+function speakWithBrowser(text, { gen = speakGen, base = 0, follow = false } = {}) {
+  if (!speechOk || !text) {
+    if (gen === speakGen) setSpeaking(false);
+    return;
+  }
   speechSynthesis.cancel();
   const utterance = new SpeechSynthesisUtterance(text);
   utterance.rate = speakRate();
   const voice = chosenVoice();
   if (voice) utterance.voice = voice;
+  if (follow) {
+    const starts = wordTokens(text).map((t) => t.start);
+    utterance.onboundary = (event) => {
+      if (event.name !== "word" || gen !== speakGen) return;
+      let at = 0; // the last word that starts at or before the spoken position
+      for (let i = 0; i < starts.length && starts[i] <= event.charIndex; i++) at = i;
+      highlightWord(base + at);
+    };
+  }
+  const end = () => { if (gen === speakGen) setSpeaking(false); };
+  utterance.onend = end;
+  utterance.onerror = end;
   speechSynthesis.speak(utterance);
 }
 
-async function speak(text) {
-  text = speakableText(text ?? "");
-  if (!text) return;
+// `brief`: this is the brief on screen, so follow along in it.
+async function speak(text, { brief = false } = {}) {
+  const spoken = speakableText(text ?? "");
+  if (!spoken) return;
   stopSpeaking();
   const gen = speakGen;
+  // Only highlight when the words line up one for one.
+  const follow = brief && wordTokens(text).length === wordTokens(spoken).length;
+  if (follow) followedText = text;
+  setSpeaking(true);
   await refreshTts();
   syncTtsWanted(); // wakes a stopped service for the next brief
   if (gen !== speakGen) return;
-  if (useEngine()) await speakWithEngine(text, gen);
-  else speakWithBrowser(text);
+  if (useEngine()) {
+    await speakWithEngine(spoken, gen, follow);
+    if (gen === speakGen) setSpeaking(false);
+  } else {
+    speakWithBrowser(spoken, { gen, follow });
+  }
 }
 
 function stopSpeaking() {
   speakGen++;
+  setSpeaking(false);
   ttsAbort?.abort();
   ttsAbort = null;
   const audio = ttsAudio;
@@ -1313,7 +1448,7 @@ function maybeSpeak(current) {
   if (brief.spoken === brief.text) return;
   if (mode === "needs" && !findSession(current.sessionId)?.feature.needs_attention) return;
   brief.spoken = brief.text;
-  speak(brief.text);
+  speak(brief.text, { brief: true });
 }
 
 function setSpeakMode(next) {
@@ -1470,6 +1605,7 @@ function renderOverlayMenu() {
   // Learn whether a speech service is there; redraw if that changes.
   refreshTts().then((changed) => { if (changed && !$("overlay-menu").hidden) renderOverlayMenu(); });
   renderSpeechMenu();
+  updateSpeakButtons();
 }
 
 // The Read aloud submenu. A <select> is only rebuilt when its choices change,
@@ -1635,7 +1771,7 @@ async function requestBrief(current, { manual = false } = {}) {
   renderBrief();
   if (manual && brief.text && !brief.error && speakMode() !== "off") {
     brief.spoken = brief.text;
-    speak(brief.text);
+    speak(brief.text, { brief: true });
   } else {
     maybeSpeak(current);
   }
@@ -1656,7 +1792,7 @@ function formatBriefCost(usd) {
 function renderBrief() {
   const brief = term?.brief;
   if (!brief) return;
-  $("brief-text").textContent = brief.text || (brief.pending ? "" : brief.error ?? "");
+  renderBriefText(brief.text || (brief.pending ? "" : brief.error ?? ""));
   let meta = "";
   if (brief.pending) meta = "Summarizing…";
   else if (brief.error && brief.text) meta = brief.error;
@@ -1672,6 +1808,7 @@ function renderBrief() {
   $("brief-meta").title = meta;
   $("brief").classList.toggle("stale", brief.pending || (brief.dirty && !!brief.text));
   $("brief-refresh").disabled = brief.pending;
+  updateSpeakButtons();
 }
 
 function renderFrame() {
@@ -2253,6 +2390,12 @@ document.querySelectorAll("[data-add]").forEach((button) => {
 });
 
 $("mode-brief").addEventListener("click", () => { storageSet(TERM_MODE_KEY, "brief"); applyTermMode(); });
+$("brief-read").addEventListener("click", () => {
+  if (!term?.brief.text) return;
+  term.brief.spoken = term.brief.text;
+  speak(term.brief.text, { brief: true });
+});
+$("brief-stop").addEventListener("click", stopSpeaking);
 $("brief-refresh").addEventListener("click", () => { if (term) requestBrief(term, { manual: true }); });
 $("mode-simple").addEventListener("click", () => { storageSet(TERM_MODE_KEY, "simple"); applyTermMode(); });
 $("mode-full").addEventListener("click", () => { storageSet(TERM_MODE_KEY, "full"); applyTermMode(); });

@@ -237,7 +237,11 @@
         <p id="brief-text" class="brief-text"></p>
         <div class="brief-foot">
           <span id="brief-meta" class="muted small-text" role="status"></span>
-          <button id="brief-refresh" class="secondary small">Refresh</button>
+          <span class="brief-actions">
+            <button id="brief-read" class="secondary small" hidden title="Read this summary aloud">&#9654; Read</button>
+            <button id="brief-stop" class="secondary small" hidden title="Stop reading">&#9632; Stop</button>
+            <button id="brief-refresh" class="secondary small">Refresh</button>
+          </span>
         </div>
       </div>
       <pre id="screen" class="screen" hidden></pre>

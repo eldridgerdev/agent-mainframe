@@ -22,6 +22,13 @@ starts the server and `Ctrl+Space Q` shows the pairing QR code.
   the `session.brief` prompt), refreshed once the screen settles after a
   change: at most once per 20 seconds on its own, and free when the
   terminal hasn't changed. It's the default in overlay mode.
+- **Follow along.** The brief is rendered as word `<span>`s (`renderBriefText`).
+  `speakableText` only turns symbols into spaces or punctuation, so the
+  spoken words line up one for one with the shown ones; `speak(text,
+  {brief: true})` checks that and highlights `children[i]`. The browser's
+  `boundary` events give the word; the speech service makes one clip per
+  sentence and the word within it is estimated from playback position
+  (`wordTimeline`: syllables plus pauses). **Read** replays, **Stop** ends.
 - **Overlay menu.** In overlay mode the session toolbar folds Prompts,
   History, Wrap and text size into one `⋯` menu (its entries click the real,
   hidden buttons), with a **Read aloud ›** submenu (`#om-main` / `#om-speech`

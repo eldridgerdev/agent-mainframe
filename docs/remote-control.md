@@ -187,15 +187,16 @@ nothing sent anywhere.
 The natural voice is **opt-in**: nothing is downloaded or started until you
 switch it on, and the choice is saved per device.
 
-1. Turn on **Read aloud** in the overlay's `⋯` menu.
+1. In the overlay's `⋯` menu, open **Read aloud ›** and pick when to read
+   (anything but Off).
 2. Click **Natural voice: Off**. The first time, AMF asks before downloading
    about 350 MB, then sets up a Python environment in
    `~/.local/share/amf/kokoro`, downloads the model and checks that it
    loads. The menu shows the progress. It needs `python3` with `venv`
    (Debian/Ubuntu: `sudo apt install python3-venv`); if a step fails, the menu
    says which and how to fix it.
-3. That's all. When it's ready the overlay says so, and the menu's Voice
-   entry lists Kokoro's voices. Click **Natural voice: On** to turn it off
+3. That's all. When it's ready the overlay says so, and the Voice
+   dropdown lists Kokoro's voices. Click **Natural voice: On** to turn it off
    again, which also stops the service; the files stay for next time.
 
 AMF runs the service only while read-aloud and the natural voice are both on: it starts when the overlay

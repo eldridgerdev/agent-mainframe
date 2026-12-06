@@ -28,10 +28,11 @@ are tagged.
   unchanged, and is the overlay's default. Edit its prompt as
   `session.brief`.
 - **A menu and text size in the overlay.** The session toolbar is now the
-  Brief/Simple/Full switch and a `⋯` menu holding Prompts, History, Refresh
-  and Wrap, so it fits a narrow window instead of scrolling sideways. The
-  menu's **Text size** resizes the brief and the reply box, and is
-  remembered. The brief's footer is one compact line.
+  Brief/Simple/Full switch and a `⋯` menu holding Prompts, History, Refresh,
+  Wrap and a **Read aloud ›** submenu, so it fits a narrow window instead of
+  scrolling sideways. The menu's **Text size** resizes the whole overlay (the
+  brief, the reply box, the menu and the Simple terminal), and is
+  remembered. Read aloud's *Read* and *Voice* settings are dropdowns. The brief's footer is one compact line.
 - **Read briefs aloud in the overlay.** A `Read aloud` switch in the `⋯` menu
   speaks each new brief with the system's text-to-speech voices (free, and
   nothing leaves your computer): off, only when the agent needs you, or

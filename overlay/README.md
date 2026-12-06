@@ -48,17 +48,18 @@ transparent with a color key and one overall opacity, and it ignores the
 color key while the title bar is showing.
 
 The `⋯` menu beside the Brief/Simple/Full switch holds Prompts, History,
-Refresh and Wrap, and its **Text size** `A−`/`A+` resizes the brief (and the
-Simple terminal). The size is remembered. Esc closes the menu.
+Refresh and Wrap, and its **Text size** `A−`/`A+` resizes the whole overlay
+(the brief, the reply box, the menu itself and the Simple terminal). The size
+is remembered. Esc closes the menu, or goes back from a submenu.
 
-**Read aloud** in the same menu speaks each new brief with the Windows
-voices (free, nothing leaves your computer): off, only when the agent needs
-you, or always. It doesn't read the brief that is on screen as you open a
-session, and Refresh reads its result. Once it's on, the menu also has a
-voice, a speed and a test line. Unlock to change them; it keeps speaking
-while locked. The Windows voices are basic: switch **Natural voice** on in
-the same menu (it's off until you do) and AMF installs and runs the free
-Kokoro model for you (see
+**Read aloud ›** opens a submenu that speaks each new brief with the Windows
+voices (free, nothing leaves your computer). Pick from its dropdowns: *Read*
+(off, only when the agent needs you, or every new summary) and *Voice*; it
+also has a speed and a test line. It doesn't read the brief that is on screen
+as you open a session, and Refresh reads its result. Unlock to change the
+settings; it keeps speaking while locked. The Windows voices are basic:
+switch **Natural voice** on in that submenu (it's off until you do) and AMF
+installs and runs the free Kokoro model for you (see
 [Better voices](../docs/remote-control.md#better-voices-for-read-aloud)).
 
 Paste a screenshot with `Ctrl+V` in a session (unlock the overlay first:

@@ -24,8 +24,12 @@ starts the server and `Ctrl+Space Q` shows the pairing QR code.
   terminal hasn't changed. It's the default in overlay mode.
 - **Overlay menu.** In overlay mode the session toolbar folds Prompts,
   History, Wrap and text size into one `⋯` menu (its entries click the real,
-  hidden buttons). Text size sets `--brief-font` for the brief and reply box
-  (`amf-remote-brief-font`); only a size the person picked is applied.
+  hidden buttons), with a **Read aloud ›** submenu (`#om-main` / `#om-speech`
+  panes) for the speech settings. Text size sets `--brief-font`
+  (`amf-remote-brief-font`) and the terminal font together; the brief, reply
+  box and menu all follow it, and only a size the person picked is applied.
+  The voice `<select>` is rebuilt only when its choices change, so a redraw
+  doesn't close an open dropdown.
 - **Read aloud.** The overlay menu can speak each new brief with the
   browser's `speechSynthesis` (off / when the feature needs attention /
   always), keyed on `needs_attention` from the status feed and never the

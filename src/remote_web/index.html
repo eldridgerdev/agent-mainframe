@@ -193,25 +193,39 @@
           <button id="overlay-menu-btn" class="secondary small" aria-haspopup="menu"
                   aria-expanded="false" aria-label="Session menu" title="Prompts, history, text size">&#8943;</button>
           <div id="overlay-menu" class="overlay-menu" role="menu" hidden>
-            <button data-menu="prompts" role="menuitem">Prompts</button>
-            <button data-menu="history" id="om-history" role="menuitem">History</button>
-            <button data-menu="refresh" id="om-refresh" role="menuitem">Refresh summary</button>
-            <button data-menu="wrap" id="om-wrap" role="menuitem">Wrap</button>
-            <button data-menu="speak" id="om-speak" role="menuitem">Read aloud: Off</button>
-            <button data-menu="engine" id="om-engine" role="menuitem"></button>
-            <button data-menu="voice" id="om-voice" role="menuitem">Voice</button>
-            <div class="menu-size" id="om-rate-row">
-              <span>Speed</span>
-              <button id="om-rate-down" aria-label="Slower">&minus;</button>
-              <output id="om-rate"></output>
-              <button id="om-rate-up" aria-label="Faster">+</button>
+            <div id="om-main" class="om-pane">
+              <button data-menu="prompts" role="menuitem">Prompts</button>
+              <button data-menu="history" id="om-history" role="menuitem">History</button>
+              <button data-menu="refresh" id="om-refresh" role="menuitem">Refresh summary</button>
+              <button data-menu="wrap" id="om-wrap" role="menuitem">Wrap</button>
+              <div class="menu-size" id="om-size-row">
+                <span>Text size</span>
+                <button id="om-down" aria-label="Smaller text">A&minus;</button>
+                <output id="om-size"></output>
+                <button id="om-up" aria-label="Larger text">A+</button>
+              </div>
+              <button data-menu="speech" id="om-speech-open" class="om-sub" role="menuitem">
+                <span>Read aloud</span><span id="om-speech-state" class="om-state"></span><span aria-hidden="true">&rsaquo;</span>
+              </button>
             </div>
-            <button data-menu="test" id="om-test" role="menuitem">Test voice</button>
-            <div class="menu-size" id="om-size-row">
-              <span>Text size</span>
-              <button id="om-down" aria-label="Smaller text">A&minus;</button>
-              <output id="om-size"></output>
-              <button id="om-up" aria-label="Larger text">A+</button>
+            <div id="om-speech" class="om-pane" hidden>
+              <button data-menu="back" class="om-back" role="menuitem">&lsaquo; Read aloud</button>
+              <label class="om-field"><span>Read</span>
+                <select id="om-mode">
+                  <option value="off">Off</option>
+                  <option value="needs">When it needs me</option>
+                  <option value="always">Every new summary</option>
+                </select>
+              </label>
+              <button data-menu="engine" id="om-engine" role="menuitem"></button>
+              <label class="om-field" id="om-voice-field"><span>Voice</span><select id="om-voice-select"></select></label>
+              <div class="menu-size" id="om-rate-row">
+                <span>Speed</span>
+                <button id="om-rate-down" aria-label="Slower">&minus;</button>
+                <output id="om-rate"></output>
+                <button id="om-rate-up" aria-label="Faster">+</button>
+              </div>
+              <button data-menu="test" id="om-test" role="menuitem">Test voice</button>
             </div>
           </div>
         </div>

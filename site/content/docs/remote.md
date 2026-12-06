@@ -115,13 +115,14 @@ To set it up:
 4. Place and size the window, then lock it.
 
 The `⋯` menu next to the Brief, Simple and Full switch holds Prompts, History,
-Refresh and Wrap, and a **Text size** control that resizes the brief and
-remembers your choice.
+Refresh and Wrap, and a **Text size** control that resizes the whole overlay,
+the menu included, and remembers your choice.
 
-**Read aloud** in the menu speaks each new brief with the Windows voices,
-which are free and stay on your computer. Choose off, only when the agent
-needs you, or always, then pick a voice and speed. For a more natural voice,
-switch **Natural voice** on in the same menu. It's off until you do, and
+**Read aloud ›** in the menu opens a submenu that speaks each new brief with
+the Windows voices, which are free and stay on your computer. Use its
+dropdowns to choose when to read (off, only when the agent needs you, or
+every new summary) and the voice, and set the speed. For a more natural voice,
+switch **Natural voice** on in the same submenu. It's off until you do, and
 AMF asks before it installs the free
 [Kokoro](https://github.com/thewh1teagle/kokoro-onnx) model (about 350 MB,
 once) and runs it on your computer only while read-aloud and the natural

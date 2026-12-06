@@ -1028,12 +1028,15 @@ function applyFontSize() {
 
 // A−/A+ resize what the open view shows: the brief, or the simple terminal.
 function bumpFont(delta) {
-  if (termMode() === "brief") {
-    const size = Math.max(11, Math.min(32, briefFontSize() + delta));
-    storageSet(BRIEF_FONT_KEY, String(size));
+  const bump = (key, current, min, max) => storageSet(key, String(Math.max(min, Math.min(max, current + delta))));
+  const termSize = Number(storageGet(TERM_FONT_KEY)) || 12;
+  if (overlayOn()) {
+    // One control for the whole overlay: the brief, the reply box, the menu
+    // and the simple terminal grow together.
+    bump(BRIEF_FONT_KEY, briefFontSize(), 11, 32);
+    bump(TERM_FONT_KEY, termSize, 7, 22);
   } else {
-    const size = Math.max(7, Math.min(22, (Number(storageGet(TERM_FONT_KEY)) || 12) + delta));
-    storageSet(TERM_FONT_KEY, String(size));
+    bump(TERM_FONT_KEY, termSize, 7, 22);
   }
   applyFontSize();
   renderOverlayMenu();
@@ -1080,7 +1083,7 @@ const SPEAK_VOICE_KEY = "amf-remote-speak-voice";
 const TTS_VOICE_KEY = "amf-remote-tts-voice";
 const NATURAL_KEY = "amf-remote-natural"; // "on" once the person has chosen the natural voice
 const SPEAK_MODES = ["off", "needs", "always"];
-const SPEAK_LABELS = { off: "Off", needs: "When it needs me", always: "Always" };
+const SPEAK_LABELS = { off: "Off", needs: "When it needs me", always: "Every new summary" };
 const TTS_DEFAULT_VOICE = "af_heart";
 const TTS_RECHECK_MS = 60_000;
 const speechOk = "speechSynthesis" in window && "SpeechSynthesisUtterance" in window;
@@ -1313,8 +1316,8 @@ function maybeSpeak(current) {
   speak(brief.text);
 }
 
-function cycleSpeakMode() {
-  const next = SPEAK_MODES[(SPEAK_MODES.indexOf(speakMode()) + 1) % SPEAK_MODES.length];
+function setSpeakMode(next) {
+  if (!SPEAK_MODES.includes(next)) return;
   storageSet(SPEAK_KEY, next);
   syncTtsWanted();
   if (next === "off") stopSpeaking();
@@ -1326,18 +1329,10 @@ function cycleSpeakMode() {
   renderOverlayMenu();
 }
 
-function cycleVoice() {
-  if (useEngine()) {
-    if (!tts.voices.length) return;
-    const at = tts.voices.indexOf(ttsVoice());
-    storageSet(TTS_VOICE_KEY, tts.voices[(at + 1) % tts.voices.length]);
-  } else {
-    const voices = speechVoices();
-    if (!voices.length) return;
-    storageSet(SPEAK_VOICE_KEY, voices[(voices.indexOf(chosenVoice()) + 1) % voices.length].name);
-  }
+function chooseVoice(value) {
+  if (!value) return;
+  storageSet(useEngine() ? TTS_VOICE_KEY : SPEAK_VOICE_KEY, value);
   speak("This is how I sound.");
-  renderOverlayMenu();
 }
 
 function bumpSpeakRate(delta) {
@@ -1471,13 +1466,35 @@ function renderOverlayMenu() {
   $("om-refresh").hidden = mode !== "brief";
   $("om-wrap").hidden = mode !== "simple";
   $("om-wrap").textContent = $("fit-toggle").textContent === "Wrap" ? "Wrap lines" : "Don't wrap lines";
-  $("om-size-row").hidden = mode === "full";
-  $("om-size").textContent = `${mode === "brief" ? briefFontSize() : Number(storageGet(TERM_FONT_KEY)) || 12}`;
+  $("om-size").textContent = `${briefFontSize()}`;
   // Learn whether a speech service is there; redraw if that changes.
   refreshTts().then((changed) => { if (changed && !$("overlay-menu").hidden) renderOverlayMenu(); });
-  const speaking = speakMode() !== "off";
-  $("om-speak").hidden = !speechOk && !tts.available;
-  $("om-speak").textContent = `Read aloud: ${SPEAK_LABELS[speakMode()]}`;
+  renderSpeechMenu();
+}
+
+// The Read aloud submenu. A <select> is only rebuilt when its choices change,
+// so a redraw (the voice list loading, an install ticking) doesn't close a
+// dropdown the person has open.
+function fillSelect(select, options, value) {
+  const signature = JSON.stringify(options);
+  if (select.dataset.signature !== signature) {
+    select.replaceChildren(...options.map(([val, label]) => {
+      const option = el("option", null, label);
+      option.value = val;
+      return option;
+    }));
+    select.dataset.signature = signature;
+  }
+  if (select.value !== value) select.value = value;
+}
+
+function renderSpeechMenu() {
+  const mode = speakMode();
+  const available = speechOk || tts.available;
+  $("om-speech-open").hidden = !available;
+  $("om-speech-state").textContent = SPEAK_LABELS[mode];
+  $("om-mode").value = mode;
+  const speaking = mode !== "off";
   const entry = engineEntry();
   $("om-engine").hidden = !entry;
   if (entry) {
@@ -1485,15 +1502,33 @@ function renderOverlayMenu() {
     $("om-engine").title = entry.title ?? "";
     $("om-engine").disabled = !entry.enabled;
   }
-  $("om-voice").hidden = !speaking;
-  $("om-voice").textContent = `Voice: ${currentVoiceLabel()}`;
+  $("om-voice-field").hidden = !speaking;
+  if (useEngine()) {
+    fillSelect($("om-voice-select"), tts.voices.map((v) => [v, ttsVoiceName(v)]), ttsVoice() ?? "");
+  } else {
+    const voices = speechVoices();
+    fillSelect(
+      $("om-voice-select"),
+      voices.length ? voices.map((v) => [v.name, shortVoiceName(v)]) : [["", "none found"]],
+      chosenVoice()?.name ?? "",
+    );
+  }
   $("om-rate-row").hidden = !speaking;
   $("om-rate").textContent = `${speakRate().toFixed(1)}×`;
   $("om-test").hidden = !speaking;
 }
 
+function showMenuPane(pane) {
+  $("om-main").hidden = pane !== "main";
+  $("om-speech").hidden = pane !== "speech";
+  if (pane === "speech") renderSpeechMenu();
+}
+
 function setOverlayMenu(open) {
-  if (open) renderOverlayMenu();
+  if (open) {
+    showMenuPane("main");
+    renderOverlayMenu();
+  }
   $("overlay-menu").hidden = !open;
   $("overlay-menu-btn").setAttribute("aria-expanded", String(open));
 }
@@ -1503,9 +1538,11 @@ $("overlay-menu-btn").addEventListener("click", (event) => {
   setOverlayMenu($("overlay-menu").hidden);
 });
 $("overlay-menu").addEventListener("click", (event) => {
+  // Anything inside the menu (a dropdown included) keeps it open; only the
+  // entries that run something close it.
+  event.stopPropagation();
   const entry = event.target.closest("button");
   if (!entry) return;
-  event.stopPropagation();
   const real = { prompts: "prompts-open", history: "history-toggle", refresh: "brief-refresh", wrap: "fit-toggle" }[
     entry.dataset.menu
   ];
@@ -1513,17 +1550,23 @@ $("overlay-menu").addEventListener("click", (event) => {
   else if (entry.id === "om-up") bumpFont(1);
   else if (entry.id === "om-rate-down") bumpSpeakRate(-0.1);
   else if (entry.id === "om-rate-up") bumpSpeakRate(0.1);
-  else if (entry.dataset.menu === "speak") cycleSpeakMode();
-  else if (entry.dataset.menu === "voice") cycleVoice();
+  else if (entry.dataset.menu === "speech") showMenuPane("speech");
+  else if (entry.dataset.menu === "back") showMenuPane("main");
   else if (entry.dataset.menu === "engine") toggleNatural();
   else if (entry.dataset.menu === "test") speak("AMF is reading summaries aloud.");
-  if (!real) return; // these keep the menu open, to click again
+  if (!real) return;
   setOverlayMenu(false);
   $(real).click();
 });
+$("om-mode").addEventListener("change", (event) => setSpeakMode(event.target.value));
+$("om-voice-select").addEventListener("change", (event) => chooseVoice(event.target.value));
 document.addEventListener("click", () => setOverlayMenu(false));
 document.addEventListener("keydown", (event) => {
   if (event.key === "Escape" && !$("overlay-menu").hidden) {
+    if (!$("om-speech").hidden) {
+      showMenuPane("main");
+      return;
+    }
     setOverlayMenu(false);
     $("overlay-menu-btn").focus();
   }

@@ -56,8 +56,8 @@ are tagged.
   answering. Nothing leaves your computer. Needs `python3` with `venv`. Run
   your own service instead with `remote_tts_url`
   (`scripts/tts/kokoro-tts.py --serve`).
-- **Point the overlay at another computer.** The window has a **Menu** with
-  every action. **Switch computer** there or
+- **Point the overlay at another computer.** The window has a menu bar with
+  every action. **Switch computer** on the page, **Computers → Add or choose** or
   `Ctrl+Shift+H` (`--home-key`) opens a Computers screen: this computer, the
   computers on your tailnet and whether AMF answers on each, recent ones, or a
   new address. The choice is remembered. **Disconnect** unpairs from

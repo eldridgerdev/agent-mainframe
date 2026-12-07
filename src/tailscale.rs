@@ -201,6 +201,17 @@ impl TailscaleCli {
         }
     }
 
+    /// The other computers on this node's tailnet, for the PWA's
+    /// "Other computers" list. Only what the tailnet's access policy lets
+    /// this node see.
+    pub fn computers(&self) -> Computers {
+        match self.run(&["status", "--json"], PROBE_TIMEOUT) {
+            Ok(ran) => parse_computers(&ran.stdout),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Computers::missing(),
+            Err(_) => Computers::stopped(),
+        }
+    }
+
     /// Serve AMF's `port` on this node's tailnet HTTPS address, in the
     /// background (`--bg`), so it survives this process. Tailnet-only:
     /// this never enables Funnel.
@@ -255,6 +266,76 @@ fn expand_home(raw: &str) -> PathBuf {
     match raw.strip_prefix("~/") {
         Some(rest) => dirs::home_dir().map_or_else(|| PathBuf::from(raw), |home| home.join(rest)),
         None => PathBuf::from(raw),
+    }
+}
+
+// ---- other computers --------------------------------------------------
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct Computer {
+    pub name: String,
+    pub address: String,
+    pub online: bool,
+}
+
+/// `state` is `ok`, `missing` (no Tailscale) or `stopped`.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct Computers {
+    pub state: &'static str,
+    pub devices: Vec<Computer>,
+}
+
+impl Computers {
+    fn missing() -> Self {
+        Self {
+            state: "missing",
+            devices: Vec::new(),
+        }
+    }
+
+    fn stopped() -> Self {
+        Self {
+            state: "stopped",
+            devices: Vec::new(),
+        }
+    }
+}
+
+/// The peers in `tailscale status --json` that could run AMF, online first.
+/// The overlay app does the same for its own screen
+/// (`overlay/src/tailscale.rs`).
+fn parse_computers(json: &str) -> Computers {
+    let Ok(status) = serde_json::from_str::<StatusJson>(json) else {
+        return Computers::stopped();
+    };
+    if status.backend_state != "Running" {
+        return Computers::stopped();
+    }
+    let mut devices: Vec<Computer> = status
+        .peer
+        .into_iter()
+        .flatten()
+        .filter_map(|(_, peer)| {
+            if matches!(peer["OS"].as_str(), Some("android" | "iOS" | "tvOS")) {
+                return None;
+            }
+            let host = peer["DNSName"].as_str()?.trim_end_matches('.');
+            let valid = host.contains('.')
+                && !host.starts_with(['.', '-'])
+                && host
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-');
+            valid.then(|| Computer {
+                name: host.split('.').next().unwrap_or(host).to_string(),
+                address: format!("https://{host}"),
+                online: peer["Online"].as_bool().unwrap_or(false),
+            })
+        })
+        .collect();
+    devices.sort_by(|a, b| b.online.cmp(&a.online).then_with(|| a.name.cmp(&b.name)));
+    Computers {
+        state: "ok",
+        devices,
     }
 }
 
@@ -485,6 +566,29 @@ mod tests {
             }
         }
     }"#;
+
+    #[test]
+    fn other_computers_are_listed_online_first_without_phones() {
+        let found = parse_computers(
+            r#"{"BackendState":"Running","Peer":{
+                "a":{"DNSName":"zed.t.ts.net.","OS":"linux","Online":true},
+                "b":{"DNSName":"attic.t.ts.net.","OS":"windows","Online":false},
+                "c":{"DNSName":"phone.t.ts.net.","OS":"android","Online":true},
+                "d":{"DNSName":"desk.t.ts.net.","OS":"macOS","Online":true},
+                "e":{"DNSName":"bad host\".ts.net.","OS":"linux","Online":true}
+            }}"#,
+        );
+        assert_eq!(found.state, "ok");
+        let names: Vec<_> = found.devices.iter().map(|d| d.name.as_str()).collect();
+        assert_eq!(names, ["desk", "zed", "attic"]);
+        assert_eq!(found.devices[1].address, "https://zed.t.ts.net");
+        assert_eq!(parse_computers(RUNNING).devices, []);
+        assert_eq!(
+            parse_computers(r#"{"BackendState":"NeedsLogin"}"#).state,
+            "stopped"
+        );
+        assert_eq!(parse_computers("prose").state, "stopped");
+    }
 
     fn running(json: &str) -> TailnetNode {
         match parse_status(json) {

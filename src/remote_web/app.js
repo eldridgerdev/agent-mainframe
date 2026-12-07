@@ -115,6 +115,35 @@ function showView(name, title) {
   $("back").hidden = topLevel;
   $("unpair").hidden = name !== "home";
   document.body.classList.toggle("in-session", name === "session");
+  renderAppNav(name);
+}
+
+// ---- AMF Overlay app controls ----------------------------------------------
+//
+// The app (`overlay/`) sets `window.amfOverlayApp`; a browser never shows
+// these. Switching computer is the app's own screen, as this page belongs to
+// one computer. Each computer keeps its own pairing.
+
+function renderAppNav(view) {
+  const inApp = Boolean(window.amfOverlayApp);
+  $("app-nav").hidden = !inApp || !["pairing", "home", "overlay"].includes(view);
+  $("app-layout").textContent = overlayOn() ? "Full view" : "Compact view";
+  $("app-disconnect").hidden = view !== "overlay";
+  $("om-computer").hidden = !inApp;
+  // The app has its own Computers screen, and keeps its window on one AMF.
+  $("computers").hidden = inApp;
+}
+
+function toggleLayout() {
+  try {
+    if (overlayOn()) sessionStorage.removeItem(OVERLAY_KEY);
+    else sessionStorage.setItem(OVERLAY_KEY, "on");
+  } catch { return; }
+  location.reload();
+}
+
+function chooseComputer() {
+  window.ipc?.postMessage("choose-computer");
 }
 
 // ---- Overlay mode ---------------------------------------------------------
@@ -1074,11 +1103,12 @@ function applyTermMode() {
 // starts while the rest are made. Otherwise, or if the service stops
 // answering, it uses the browser's own `speechSynthesis` voices. Off, only
 // when the feature needs you, or always. The brief shown when a session
-// opens isn't spoken (you're looking at it), the same text is never spoken
+// opens isn't spoken unless "Read on open" is on, the same text is never spoken
 // twice, and Refresh speaks its result.
 
 const SPEAK_KEY = "amf-remote-speak";
 const SPEAK_RATE_KEY = "amf-remote-speak-rate";
+const SPEAK_OPEN_KEY = "amf-remote-speak-open";
 const SPEAK_VOICE_KEY = "amf-remote-speak-voice";
 const TTS_VOICE_KEY = "amf-remote-tts-voice";
 const NATURAL_KEY = "amf-remote-natural"; // "on" once the person has chosen the natural voice
@@ -1112,6 +1142,11 @@ function naturalOn() {
 // Whether speech comes from the speech service rather than the browser.
 function useEngine() {
   return tts.available && naturalOn();
+}
+
+// Opt-in: also read the summary that's already there when a session opens.
+function readOnOpen() {
+  return storageGet(SPEAK_OPEN_KEY) === "on";
 }
 
 function speakRate() {
@@ -1441,10 +1476,17 @@ function maybeSpeak(current) {
   const brief = current.brief;
   const mode = speakMode();
   if (mode === "off" || !brief.text || brief.pending || brief.dirty) return;
+  // Another computer is on screen in the overlay: this one counts as missed.
+  if (window.amfBackground) {
+    brief.spoken = brief.text;
+    return;
+  }
   // `null`: nothing shown yet. The first brief is the one on screen as the
-  // session opens, so it counts as heard.
+  // session opens, so it counts as heard unless "Read on open" is on, which
+  // reads it whether or not the session needs you.
   if (brief.spoken == null) {
     brief.spoken = brief.text;
+    if (readOnOpen()) speak(brief.text, { brief: true });
     return;
   }
   if (brief.spoken === brief.text) return;
@@ -1635,6 +1677,9 @@ function renderSpeechMenu() {
   $("om-speech-open").hidden = !available;
   $("om-speech-state").textContent = SPEAK_LABELS[mode];
   $("om-mode").value = mode;
+  $("om-autoread").hidden = mode === "off";
+  $("om-autoread").textContent = `Read on open: ${readOnOpen() ? "on" : "off"}`;
+  $("om-autoread").setAttribute("aria-checked", String(readOnOpen()));
   const speaking = mode !== "off";
   const entry = engineEntry();
   $("om-engine").hidden = !entry;
@@ -1694,7 +1739,13 @@ $("overlay-menu").addEventListener("click", (event) => {
   else if (entry.dataset.menu === "speech") showMenuPane("speech");
   else if (entry.dataset.menu === "back") showMenuPane("main");
   else if (entry.dataset.menu === "engine") toggleNatural();
+  else if (entry.dataset.menu === "autoread") {
+    storageSet(SPEAK_OPEN_KEY, readOnOpen() ? "off" : "on");
+    renderSpeechMenu();
+  }
   else if (entry.dataset.menu === "test") speak("AMF is reading summaries aloud.");
+  else if (entry.dataset.menu === "layout") toggleLayout();
+  else if (entry.dataset.menu === "computer") chooseComputer();
   if (!real) return;
   setOverlayMenu(false);
   $(real).click();
@@ -1744,6 +1795,8 @@ function noteFrameForBrief(current) {
 function autoBrief(current) {
   const brief = current.brief;
   if (term !== current || termMode() !== "brief" || !brief.dirty || brief.pending) return;
+  // Don't pay for summaries nobody is looking at; `amfForeground` catches up.
+  if (window.amfBackground) return;
   const wait = brief.lastRun + BRIEF_MIN_GAP_MS - Date.now();
   clearTimeout(brief.timer);
   if (wait > 0) {
@@ -1761,7 +1814,8 @@ async function requestBrief(current, { manual = false } = {}) {
   brief.lastRun = Date.now();
   renderBrief();
   try {
-    const reply = await action({ action: "summarize_session", session_id: current.sessionId });
+    // `fresh`: Refresh redoes it even if the terminal hasn't changed.
+    const reply = await action({ action: "summarize_session", session_id: current.sessionId, fresh: manual });
     brief.text = reply?.brief ?? "";
     brief.at = Date.now();
     brief.cost = reply?.cost_usd ?? 0;
@@ -2404,6 +2458,10 @@ $("brief-stop").addEventListener("click", stopSpeaking);
 // The overlay app's read hotkey calls this: stop if it's reading, else read
 // the brief on screen again. Works while locked, when the buttons can't be
 // clicked.
+// The overlay app stays connected to several computers and shows one. It sets
+// `window.amfBackground` on the others, and calls these as that changes.
+window.amfStopSpeaking = () => stopSpeaking();
+window.amfForeground = () => { if (term) autoBrief(term); };
 window.amfToggleRead = () => {
   if (speaking) {
     stopSpeaking();
@@ -2468,6 +2526,98 @@ $("unpair").addEventListener("click", async () => {
   $("push").hidden = true;
   route();
 });
+
+// ---- Other computers ---------------------------------------------------------
+//
+// The phone can't ask Tailscale itself, so the AMF serving this page lists the
+// tailnet (`GET /computers`) and the phone checks which answer. Typed addresses
+// are remembered here. Opening one leaves for that computer's own site, which
+// has its own pairing.
+
+const COMPUTERS_KEY = "amf-remote-computers";
+const COMPUTER_NOTES = {
+  missing: "Tailscale isn't installed on this computer, so type an address.",
+  stopped: "Tailscale isn't running on this computer, so type an address.",
+};
+
+function savedComputers() {
+  try {
+    const list = JSON.parse(localStorage.getItem(COMPUTERS_KEY));
+    return Array.isArray(list) ? list : [];
+  } catch { return []; }
+}
+
+// An origin from what was typed (https unless it says otherwise), or null.
+function computerAddress(typed) {
+  const text = typed.trim();
+  if (!text || /\s/.test(text)) return null;
+  try {
+    const url = new URL(text.includes("://") ? text : `https://${text}`);
+    return url.protocol === "https:" || url.protocol === "http:" ? url.origin : null;
+  } catch { return null; }
+}
+
+function computerRow(name, address, detail) {
+  const small = el("small", null, detail);
+  const button = el("button", "secondary", name);
+  button.append(small);
+  button.addEventListener("click", () => { location.href = address; });
+  const item = el("li");
+  item.append(button);
+  return { item, small };
+}
+
+// Any answer at all (it's another origin, so neither the status nor the body
+// can be read): that something responds there, not that it's AMF.
+function answers(address) {
+  return fetch(`${address}/health`, { mode: "no-cors", cache: "no-store", signal: AbortSignal.timeout(5000) })
+    .then(() => true, () => false);
+}
+
+async function loadComputers() {
+  $("computer-note").textContent = "Looking…";
+  let result = { state: "error", devices: [] };
+  try {
+    const response = await fetch("/computers", { headers: authHeaders() });
+    if (handleUnauthorized(response)) return;
+    if (response.ok) result = await response.json();
+  } catch { /* unreachable: the note says so */ }
+  const listed = new Set(result.devices.map((d) => d.address));
+  const rows = result.devices.map((device) => {
+    const row = computerRow(device.name, device.address, device.online ? "online, checking…" : "offline");
+    if (device.online) {
+      answers(device.address).then((yes) => { row.small.textContent = yes ? "online, responding" : "online, not responding"; });
+    }
+    return row.item;
+  });
+  const saved = savedComputers()
+    .filter((address) => !listed.has(address) && address !== location.origin)
+    .map((address) => computerRow(address.replace(/^https?:\/\//, ""), address, "used before").item);
+  $("computer-list").replaceChildren(...rows, ...saved);
+  $("computer-note").textContent = result.state === "ok"
+    ? (rows.length ? "" : "This computer sees no others on your tailnet.")
+    : COMPUTER_NOTES[result.state] ?? "Couldn't get the list. This AMF may be too old, or unreachable.";
+}
+
+$("computers").addEventListener("toggle", () => { if ($("computers").open) loadComputers(); });
+$("computer-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const address = computerAddress($("computer-address").value);
+  if (!address) {
+    $("computer-note").textContent = "That doesn't look like an address.";
+    return;
+  }
+  try {
+    const list = [address, ...savedComputers().filter((a) => a !== address)].slice(0, 5);
+    localStorage.setItem(COMPUTERS_KEY, JSON.stringify(list));
+  } catch { /* best effort */ }
+  location.href = address;
+});
+
+$("app-layout").addEventListener("click", toggleLayout);
+$("app-computer").addEventListener("click", chooseComputer);
+// Disconnect is Unpair, offered where the compact list has no header button.
+$("app-disconnect").addEventListener("click", () => $("unpair").click());
 
 document.documentElement.addEventListener("animationend", (e) => {
   if (e.animationName === "overlay-flash") document.documentElement.classList.remove("overlay-flash");

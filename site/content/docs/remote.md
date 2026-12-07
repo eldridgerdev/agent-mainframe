@@ -71,6 +71,13 @@ what AMF sees on this computer, or run `amf doctor`. Other tunnels
   <figcaption>A feature: its sessions, actions, and why it needs you.</figcaption>
 </figure>
 
+## Other computers
+
+**Other computers** at the bottom of the phone app's home screen lists the
+machines on your tailnet that the serving computer can see, shows which
+answer, and opens the one you tap. You can also type an address. Each computer
+is paired once, with its own code.
+
 ## Desktop overlay (Windows)
 
 > **Experimental.** The overlay, its read-aloud voices and the natural voice are new and still changing; expect rough edges, and settings or hotkeys may change between releases.
@@ -99,6 +106,8 @@ and **Full** are one tap away.
 |---|---|
 | `Ctrl+Shift+O` | Show or hide the overlay |
 | `Ctrl+Shift+K` | Lock or unlock it |
+| `Ctrl+Shift+H` | Choose which computer to show |
+| `Ctrl+Shift+Y` | Flip to the next connected computer |
 | `Ctrl+Shift+R` | Stop reading the summary aloud, or read it again |
 
 Locked, the overlay is a heads-up display: the background disappears, the
@@ -124,7 +133,8 @@ the menu included, and remembers your choice.
 **Read aloud ›** (experimental) in the menu opens a submenu that speaks each new brief with
 the Windows voices, which are free and stay on your computer. Use its
 dropdowns to choose when to read (off, only when the agent needs you, or
-every new summary) and the voice, and set the speed. The word being spoken is
+every new summary) and the voice, and set the speed. **Read on open** (off by
+default) also reads the summary already there when you open a session. The word being spoken is
 highlighted as it's read, **▶ Read** under the summary reads it again, and
 **■ Stop** ends it. For a more natural voice,
 switch **Natural voice** on in the same submenu. It's off until you do, and
@@ -135,6 +145,14 @@ voice are on. It needs
 Python 3 with venv; the
 [full guide](https://github.com/eldridgerdev/agent-mainframe/blob/main/docs/remote-control.md#better-voices-for-read-aloud)
 has the details.
+
+The window's menu bar has these actions and the hotkeys' ones. The overlay
+stays connected to up to four computers: switch from the **Computers** menu,
+which also shows where agents need you.
+**Switch computer** opens a screen for pointing the overlay at AMF on another
+computer. It lists the computers on your tailnet and whether AMF answers on
+each, or takes any other HTTPS address; pair it once and it's remembered. **Disconnect** unpairs from the one on screen, and **Full view**
+swaps the compact layout for the whole AMF Remote page.
 
 To show an agent a screenshot, take one (`Win+Shift+S`), unlock the overlay,
 and press `Ctrl+V` in the session. The image is added to the agent's input,

@@ -22,6 +22,13 @@
   </header>
 
   <main id="main">
+    <!-- AMF Overlay app only: layout, computer and pairing. -->
+    <nav id="app-nav" class="app-nav" hidden>
+      <button id="app-layout" class="secondary small">Full view</button>
+      <button id="app-computer" class="secondary small">Switch computer</button>
+      <button id="app-disconnect" class="secondary small">Disconnect</button>
+    </nav>
+
     <!-- Pairing: shown when this browser holds no device token. -->
     <section id="view-pairing" class="view" hidden>
       <div class="pair-hero">
@@ -69,6 +76,17 @@
       </div>
       <div id="projects"></div>
       <p id="status-empty" class="muted" hidden>No features yet.</p>
+      <!-- AMF on your other machines. Each is its own site, paired once. -->
+      <details id="computers" class="computers">
+        <summary>Other computers</summary>
+        <ul id="computer-list" class="list"></ul>
+        <p id="computer-note" class="muted small-text" role="status"></p>
+        <form id="computer-form" class="computer-form">
+          <input id="computer-address" placeholder="name.tailnet.ts.net" aria-label="Address"
+                 autocapitalize="off" autocorrect="off" spellcheck="false" required>
+          <button type="submit" class="secondary small">Open</button>
+        </form>
+      </details>
     </section>
 
     <!-- Overlay home: a narrow always-on-top window beside a game or editor.
@@ -198,6 +216,8 @@
               <button data-menu="history" id="om-history" role="menuitem">History</button>
               <button data-menu="refresh" id="om-refresh" role="menuitem">Refresh summary</button>
               <button data-menu="wrap" id="om-wrap" role="menuitem">Wrap</button>
+              <button data-menu="layout" role="menuitem">Full view</button>
+              <button data-menu="computer" id="om-computer" role="menuitem" hidden>Switch computer</button>
               <div class="menu-size" id="om-size-row">
                 <span>Text size</span>
                 <button id="om-down" aria-label="Smaller text">A&minus;</button>
@@ -217,6 +237,7 @@
                   <option value="always">Every new summary</option>
                 </select>
               </label>
+              <button id="om-autoread" data-menu="autoread" role="menuitemcheckbox">Read on open: off</button>
               <button data-menu="engine" id="om-engine" role="menuitem"></button>
               <label class="om-field" id="om-voice-field"><span>Voice</span><select id="om-voice-select"></select></label>
               <div class="menu-size" id="om-rate-row">

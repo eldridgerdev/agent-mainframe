@@ -25,8 +25,8 @@ are tagged.
   stands, and what it's asking, instead of the terminal: handy in a small
   window. It refreshes after each turn using the session's own harness
   (Claude uses its fast model), reuses the last brief while the terminal is
-  unchanged, and is the overlay's default. Edit its prompt as
-  `session.brief`.
+  unchanged, and is the overlay's default; **Refresh** redoes it regardless.
+  Edit its prompt as `session.brief`.
 - **A menu and text size in the overlay.** The session toolbar is now the
   Brief/Simple/Full switch and a `⋯` menu holding Prompts, History, Refresh,
   Wrap and a **Read aloud ›** submenu, so it fits a narrow window instead of
@@ -37,7 +37,10 @@ are tagged.
   speaks each new brief with the system's text-to-speech voices (free, and
   nothing leaves your computer): off, only when the agent needs you, or
   always, with a voice, a speed and a test line. The brief already on screen
-  as you open a session isn't read, and Refresh reads its result.
+  as you open a session isn't read unless **Read on open** is on, and Refresh
+  reads its result.
+- **Read on open.** An off-by-default switch in the Read aloud submenu reads
+  the summary that's already there when you open a session.
 - **Follow along, replay and stop.** The word being read aloud is highlighted
   in the brief (exact with the system voices; with the natural voice the
   sentence is exact and the word within it is estimated). **▶ Read** reads the
@@ -54,6 +57,19 @@ are tagged.
   answering. Nothing leaves your computer. Needs `python3` with `venv`. Run
   your own service instead with `remote_tts_url`
   (`scripts/tts/kokoro-tts.py --serve`).
+- **Point the overlay at another computer.** The window has a menu bar with
+  every action. **Switch computer** on the page, **Computers → Add or choose** or
+  `Ctrl+Shift+H` (`--home-key`) opens a Computers screen: this computer, the
+  computers on your tailnet and whether AMF answers on each, recent ones, or a
+  new address. The choice is remembered. **Disconnect** unpairs from
+  the computer on screen, and **Full view** / **Compact view** switches between
+  the overlay layout and the whole AMF Remote page.
+- **Stay connected to several computers in the overlay.** Up to four stay live;
+  switch from the **Computers** menu or with `Ctrl+Shift+Y`. The menu shows
+  where agents need you, and only the computer on screen reads aloud or asks
+  for summaries.
+- **Other computers in AMF Remote.** The home screen can list the machines on
+  your tailnet, show which answer, and open AMF there; each is paired once.
 - **Paste screenshots into AMF Remote and the overlay.** `Ctrl+V` with an
   image on the clipboard, in an open Claude Code, Codex, OpenCode or Pi
   session, adds it to the session's input, ready for your message. Text on

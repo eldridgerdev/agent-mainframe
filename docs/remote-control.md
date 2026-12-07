@@ -167,6 +167,22 @@ has to be on your tailnet). A failure does mean the phone can't connect
 either. If an installed AMF Remote can't reach AMF, it opens after a few
 seconds and shows "Can't reach AMF" instead of staying on its splash screen.
 
+## Other computers
+
+If you run AMF on more than one machine, **Other computers** at the bottom of
+the home screen lists the computers on your tailnet, says which answer, and
+opens the one you tap; you can also type any address. Each computer is its own
+site with its own pairing, so the first time you enter that computer's code.
+From the installed app it opens in a browser view you can close to come back.
+
+The list is what the AMF computer serving the page can see. With the
+restricted access policy above, tagged AMF computers can't see each other; to
+list them, add a second grant (they still need pairing to be controlled):
+
+```jsonc
+{ "src": ["tag:amf"], "dst": ["tag:amf"], "ip": ["tcp:443"] },
+```
+
 ## Desktop overlay
 
 > **Experimental.** The overlay, its read-aloud voices and the natural voice are new and still changing; expect rough edges, and settings or hotkeys may change between releases.

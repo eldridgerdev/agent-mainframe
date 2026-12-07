@@ -150,6 +150,7 @@ impl App {
                 vapid_public_key,
                 pane_io: std::sync::Arc::new(crate::remote_terminal::TmuxPaneIo),
                 tts: self.tts.shared.clone(),
+                tailscale: self.tailscale_cli(),
             },
         ));
         self.push_toast_info("Remote-control server starting…");

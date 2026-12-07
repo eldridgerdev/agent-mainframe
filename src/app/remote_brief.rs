@@ -7,7 +7,8 @@
 //! pane and resolves the prompt, then hands the reply to a worker thread.
 //! Two rules keep the cost down while the overlay asks after every turn:
 //! - A brief is reused while the terminal text and prompt template it was
-//!   made from are unchanged, so asking again costs nothing.
+//!   made from are unchanged, so asking again costs nothing. Refresh asks for
+//!   a `fresh` one, which runs again regardless.
 //! - One run per session at a time: a second ask while one runs waits for
 //!   it rather than starting another.
 
@@ -79,13 +80,14 @@ fn run_headless(
 }
 
 impl App {
-    pub(super) fn remote_summarize_session(&mut self, session_id: &str, reply: Reply) {
-        self.remote_summarize_session_with(session_id, reply, run_headless);
+    pub(super) fn remote_summarize_session(&mut self, session_id: &str, fresh: bool, reply: Reply) {
+        self.remote_summarize_session_with(session_id, fresh, reply, run_headless);
     }
 
     pub(super) fn remote_summarize_session_with(
         &mut self,
         session_id: &str,
+        fresh: bool,
         reply: Reply,
         generate: BriefGenerator,
     ) {
@@ -120,7 +122,8 @@ impl App {
         let hash = input_hash(&template, &content);
         {
             let mut state = self.remote_briefs.lock();
-            if let Some((made_from, brief, cost)) = state.done.get(session_id)
+            if !fresh
+                && let Some((made_from, brief, cost)) = state.done.get(session_id)
                 && *made_from == hash
             {
                 let _ = reply.send(Ok(
@@ -222,7 +225,7 @@ mod tests {
 
     fn ask(app: &mut App, id: &str) -> Result<Value, String> {
         let (tx, rx) = tokio::sync::oneshot::channel();
-        app.remote_summarize_session_with(id, tx, fake);
+        app.remote_summarize_session_with(id, false, tx, fake);
         rx.blocking_recv().expect("every ask is answered")
     }
 
@@ -244,6 +247,13 @@ mod tests {
             "the second ask is served from the cache"
         );
 
+        // Refresh runs again on the same screen.
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        app.remote_summarize_session_with(&id, true, tx, fake);
+        assert_eq!(rx.blocking_recv().unwrap().unwrap()["cached"], false);
+        assert_eq!(RUNS.load(Ordering::SeqCst) - before, 2);
+        assert_eq!(ask(&mut app, &id).unwrap()["cached"], true);
+
         let template = PromptId::SessionBrief.spec().default_template;
         app.db
             .as_ref()
@@ -258,7 +268,7 @@ mod tests {
         assert_eq!(ask(&mut app, &id).unwrap()["cached"], false);
         assert_eq!(
             RUNS.load(Ordering::SeqCst) - before,
-            2,
+            3,
             "an edited prompt makes a new brief"
         );
     }

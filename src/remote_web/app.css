@@ -844,6 +844,24 @@ html.overlay-glass .view:not(#view-overlay):not(.session) { background: var(--bg
 html.overlay-glass .list li.attention { background: #2b2416; }
 html.overlay-glass .list li { box-shadow: none; }
 
+/* Full view inside the app: an ordinary solid page, not see-through. */
+html.overlay-glass:not(.overlay),
+html.overlay-glass:not(.overlay) body,
+html.overlay-glass:not(.overlay) main { background: var(--bg); }
+
+.computers { margin: 20px 0 8px; }
+.computers[hidden] { display: none; }
+.computers summary { cursor: pointer; padding: 8px 0; font-weight: 600; }
+.computers .list button { display: block; width: 100%; text-align: left; overflow-wrap: anywhere; }
+.computers .list small { display: block; opacity: 0.75; }
+.computer-form { display: flex; gap: 8px; }
+.computer-form input { flex: 1; min-width: 0; }
+
+.app-nav { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 0; }
+.app-nav[hidden], .app-nav button[hidden] { display: none; }
+html.overlay .app-nav button { min-height: 26px; padding: 2px 8px; font-size: 12px; }
+html.overlay-locked .app-nav { display: none; }
+
 /* Locked: a heads-up display. Nothing can be clicked, so hide the controls. */
 html.overlay-locked header,
 html.overlay-locked .session-bar,

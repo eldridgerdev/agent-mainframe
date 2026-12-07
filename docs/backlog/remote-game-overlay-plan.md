@@ -84,7 +84,7 @@ easy to forget, and the phone app takes your hands off the keyboard.
   95%. That matches Discord's model: solid while you interact, a HUD
   otherwise. tao rewrites the extended style when it changes window
   flags, so the layer is reapplied after window events.
-- The webview stays on AMF: navigation to another origin and pop-ups are
+- Each webview stays on one AMF: navigation to another origin and pop-ups are
   refused, and devtools are off. The WebView2 profile, and so the pairing
   token, is kept in `%LOCALAPPDATA%\AMF Overlay\WebView2`, not next to the
   exe, which may sit on a WSL share.
@@ -95,6 +95,26 @@ easy to forget, and the phone app takes your hands off the keyboard.
   WebView2's loader statically, so the script copies Microsoft's
   redistributable `WebView2Loader.dll` (from `webview2-com-sys`) next to
   the exe.
+
+### Several computers
+
+- The app owns the choice of computer, because a page belongs to one AMF. Its
+  built-in **Computers** screen is the only page that may say where to connect;
+  a computer's page can only ask for that screen. It works even when the other
+  AMF is unreachable or too old.
+- One child webview per computer, up to four. The one in view fills the window
+  and the others sit just off its left edge rather than being hidden, so their
+  pages keep polling and their titles keep the attention count. Off-screen
+  pages are told (`window.amfBackground`) not to speak or request briefs; one
+  too old to understand is sent back to its list.
+- Each origin keeps its own pairing in the shared WebView2 profile. Connected
+  and recent computers are saved beside it.
+- The tailnet list comes from `tailscale status --json`: Windows' own for the
+  overlay, and the serving AMF's (`GET /computers`) for the phone. A tagged
+  AMF computer under the recommended access policy can't see other tagged
+  ones, so the phone also takes a typed address.
+- A combined list across computers was rejected for now: it needs AMF to
+  accept requests from other computers' pages.
 
 ## Progress
 
@@ -112,6 +132,12 @@ easy to forget, and the phone app takes your hands off the keyboard.
       Read and Stop, `Ctrl+Shift+R`
 - [x] Natural voice (experimental, opt-in): AMF installs and runs Kokoro
 - [x] Paste a screenshot into a session with `Ctrl+V`
+- [x] **Read on open** (off by default)
+- [x] Menu bar for every action, so no hotkey has to be remembered
+- [x] Computers screen: this computer, tailnet machines, recent, typed address
+- [x] **Other computers** list in the phone app
+- [x] Stay connected to up to four computers, with attention counts
+- [ ] Try switching and background counts against a real second computer
 - [x] Cross-build script; smoke-tested on Windows 11 (window opens on top,
       lock and unlock change the window styles as intended, clean exit)
 - [ ] Use it over a real game session and tune sizes and defaults
@@ -125,6 +151,6 @@ easy to forget, and the phone app takes your hands off the keyboard.
   warning on first run.
 - Should the overlay start AMF's Remote server, or explain how when it
   can't reach it? Today WebView2 shows its own error page until the
-  server is up, and the overlay has to be restarted.
+  server is up, then **Menu → Reload** or another computer.
 - Does Web Push work for the overlay's WebView2 profile? If it does,
   Windows toasts would cover attention while the overlay is hidden.

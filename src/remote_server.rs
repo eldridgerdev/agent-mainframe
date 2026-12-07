@@ -264,6 +264,9 @@ pub enum RemoteAction {
     /// `{brief}`. Answered off the main loop: see `app/remote_brief.rs`.
     SummarizeSession {
         session_id: String,
+        /// Run again even if the terminal hasn't changed (Refresh).
+        #[serde(default)]
+        fresh: bool,
     },
     /// Put an image into an agent session's input, as if pasted with
     /// Ctrl+V. The bytes come from `POST /sessions/{id}/image`, not JSON,
@@ -470,6 +473,7 @@ pub fn start(bind_addr: SocketAddr, config: ServerConfig) -> RemoteServerHandle 
                 vapid_public_key: config.vapid_public_key.map(Arc::from),
                 pane_io: config.pane_io,
                 tts: config.tts,
+                tailscale: config.tailscale,
             };
             runtime.block_on(run_server(
                 bind_addr,
@@ -505,6 +509,8 @@ pub struct ServerConfig {
     /// The managed speech service `/tts` reports on and forwards to
     /// (`tts_service.rs`).
     pub tts: crate::tts_service::SharedTts,
+    /// What `/computers` asks for the tailnet's other machines.
+    pub tailscale: crate::tailscale::TailscaleCli,
 }
 
 /// State shared across axum handlers. The `mpsc` senders/handles here are
@@ -528,6 +534,7 @@ struct ServerState {
     vapid_public_key: Option<Arc<str>>,
     pane_io: Arc<dyn PaneIo>,
     tts: crate::tts_service::SharedTts,
+    tailscale: crate::tailscale::TailscaleCli,
 }
 
 /// What a terminal socket sees of the server: the auth table and the
@@ -627,6 +634,10 @@ async fn run_server(
             axum::routing::get(tts_info_handler)
                 .post(tts_handler)
                 .route_layer(device_auth()),
+        )
+        .route(
+            "/computers",
+            axum::routing::get(computers_handler).route_layer(device_auth()),
         )
         // Authenticates inside the socket (first message), not by header:
         // see `remote_terminal::ClientMessage::Auth`.
@@ -1007,6 +1018,16 @@ struct TtsRequest {
     text: String,
     voice: Option<String>,
     speed: Option<f64>,
+}
+
+/// The other computers on the tailnet, so the page can offer to open AMF
+/// there. Each still needs its own pairing.
+async fn computers_handler(State(state): State<ServerState>) -> Response {
+    let tailscale = state.tailscale.clone();
+    match tokio::task::spawn_blocking(move || tailscale.computers()).await {
+        Ok(computers) => Json(computers).into_response(),
+        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
 }
 
 /// What the page needs to decide how to speak: `{available, voices, state,
@@ -1507,6 +1528,24 @@ mod tests {
 
     /// A stand-in speech service: answers `GET /voices` and `POST /speak`,
     /// and records the bodies it was sent. Serves until the test ends.
+    #[test]
+    fn computers_needs_a_paired_device_and_says_when_tailscale_is_missing() {
+        let handle = start(any_local_addr(), test_config(None));
+        let addr = wait_for_started(&handle);
+        let token = publish_one_authorized_device(&handle, addr);
+        let url = format!("http://{addr}/computers");
+        assert!(matches!(
+            ureq::get(&url).call(),
+            Err(ureq::Error::StatusCode(401))
+        ));
+        let mut response = ureq::get(&url)
+            .header("Authorization", &format!("Bearer {token}"))
+            .call()
+            .unwrap();
+        let body = response.body_mut().read_to_string().unwrap();
+        assert_eq!(body, r#"{"state":"missing","devices":[]}"#);
+    }
+
     fn fake_speech_service() -> (String, Arc<Mutex<Vec<String>>>) {
         use std::io::{BufRead, BufReader, Read, Write};
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -1729,6 +1768,10 @@ mod tests {
             ServerConfig {
                 vapid_public_key: None,
                 pane_io: Arc::new(FakePanes::default()),
+                tailscale: crate::tailscale::TailscaleCli::new(
+                    Some("/nonexistent/tailscale"),
+                    None,
+                ),
                 tts: crate::tts_service::SharedTts::new(
                     crate::tts_service::TtsState::NotInstalled,
                     None,
@@ -1767,6 +1810,10 @@ mod tests {
             ServerConfig {
                 vapid_public_key: None,
                 pane_io: panes.clone(),
+                tailscale: crate::tailscale::TailscaleCli::new(
+                    Some("/nonexistent/tailscale"),
+                    None,
+                ),
                 tts: crate::tts_service::SharedTts::new(
                     crate::tts_service::TtsState::NotInstalled,
                     None,
@@ -1847,6 +1894,7 @@ mod tests {
         ServerConfig {
             vapid_public_key,
             pane_io: Arc::new(NoPanes),
+            tailscale: crate::tailscale::TailscaleCli::new(Some("/nonexistent/tailscale"), None),
             tts: crate::tts_service::SharedTts::new(
                 crate::tts_service::TtsState::NotInstalled,
                 None,

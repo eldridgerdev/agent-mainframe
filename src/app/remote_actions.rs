@@ -47,9 +47,9 @@ impl App {
             reply,
         } in commands
         {
-            if let RemoteAction::SummarizeSession { session_id } = &action {
+            if let RemoteAction::SummarizeSession { session_id, fresh } = &action {
                 self.log_info("remote_actions", format!("Device {device_id}: {action:?}"));
-                self.remote_summarize_session(session_id, reply);
+                self.remote_summarize_session(session_id, *fresh, reply);
                 continue;
             }
             if let RemoteAction::PasteImage {

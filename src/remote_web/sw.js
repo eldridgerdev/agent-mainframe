@@ -3,9 +3,9 @@
 // page). API routes are never cached — status is live or nothing.
 "use strict";
 
-// v7: adds the maskable icon to the shell. (v6 dropped any tunnel error
+// v8: Other computers list. v7: adds the maskable icon to the shell. (v6 dropped any tunnel error
 // page an earlier worker cached as the shell.)
-const CACHE = "amf-remote-v7";
+const CACHE = "amf-remote-v8";
 // How long a page load waits on AMF before an installed app opens from its
 // cached shell instead.
 const NETWORK_TIMEOUT_MS = 4000;

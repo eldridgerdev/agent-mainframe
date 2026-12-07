@@ -121,7 +121,7 @@ The `⋯` menu next to the Brief, Simple and Full switch holds Prompts, History,
 Refresh and Wrap, and a **Text size** control that resizes the whole overlay,
 the menu included, and remembers your choice.
 
-**Read aloud ›** in the menu opens a submenu that speaks each new brief with
+**Read aloud ›** (experimental) in the menu opens a submenu that speaks each new brief with
 the Windows voices, which are free and stay on your computer. Use its
 dropdowns to choose when to read (off, only when the agent needs you, or
 every new summary) and the voice, and set the speed. The word being spoken is

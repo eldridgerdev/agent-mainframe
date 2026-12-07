@@ -169,6 +169,8 @@ seconds and shows "Can't reach AMF" instead of staying on its splash screen.
 
 ## Desktop overlay
 
+> **Experimental.** The overlay, its read-aloud voices and the natural voice are new and still changing; expect rough edges, and settings or hotkeys may change between releases.
+
 **AMF Overlay** (Windows) puts AMF Remote in a small always-on-top window, so
 you can watch and answer agents beside a fullscreen game or app. It has
 hotkeys to show or hide it and to lock it: see-through, and click-through so
@@ -177,6 +179,8 @@ a compact, always-dark layout that lists only the agents that need you and
 the ones running. Build and setup are in [`overlay/README.md`](../overlay/README.md).
 
 ### Better voices for read-aloud
+
+*Experimental.*
 
 The overlay's **Read aloud** speaks briefs with the system voices by default.
 For a much more natural voice, AMF can install and run

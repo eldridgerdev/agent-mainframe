@@ -73,6 +73,8 @@ what AMF sees on this computer, or run `amf doctor`. Other tunnels
 
 ## Desktop overlay (Windows)
 
+> **Experimental.** The overlay, its read-aloud voices and the natural voice are new and still changing; expect rough edges, and settings or hotkeys may change between releases.
+
 **AMF Overlay** puts AMF Remote in a small always-on-top Windows window, so you
 can watch agents and answer them beside a fullscreen game or another app
 instead of alt-tabbing out. It is an ordinary window that shows the page AMF

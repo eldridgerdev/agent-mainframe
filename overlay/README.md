@@ -3,6 +3,8 @@
 AMF Remote in a small always-on-top Windows window, so you can see which
 agent needs you, and answer it, without leaving a fullscreen game or app.
 
+> **Experimental.** The overlay, its read-aloud voices and the natural voice are new and still changing; expect rough edges, and settings or hotkeys may change between releases.
+
 It's an ordinary window that shows the page AMF already serves for
 [AMF Remote](../docs/remote-control.md), in its compact overlay layout. It
 never reads, hooks or sends input to another program, which is what keeps

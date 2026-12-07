@@ -12,7 +12,7 @@ are tagged.
 
 ### Added
 
-- **AMF Overlay (Windows).** A small always-on-top window showing AMF Remote,
+- **AMF Overlay (Windows, experimental).** A small always-on-top window showing AMF Remote,
   for watching and answering agents beside a fullscreen game or app.
   `Ctrl+Shift+O` shows or hides it. `Ctrl+Shift+K` locks it into a
   heads-up display: the background disappears, the cards float over the
@@ -33,7 +33,7 @@ are tagged.
   scrolling sideways. The menu's **Text size** resizes the whole overlay (the
   brief, the reply box, the menu and the Simple terminal), and is
   remembered. Read aloud's *Read* and *Voice* settings are dropdowns. The brief's footer is one compact line.
-- **Read briefs aloud in the overlay.** A `Read aloud` switch in the `⋯` menu
+- **Read briefs aloud in the overlay (experimental).** A `Read aloud` switch in the `⋯` menu
   speaks each new brief with the system's text-to-speech voices (free, and
   nothing leaves your computer): off, only when the agent needs you, or
   always, with a voice, a speed and a test line. The brief already on screen
@@ -44,7 +44,7 @@ are tagged.
   brief on screen again and **■ Stop** ends it. `Ctrl+Shift+R`
   (`--read-key`) does either from anywhere, including while the overlay is
   locked and click-through.
-- **Natural voices for read-aloud (Kokoro), opt-in from the overlay.**
+- **Natural voices for read-aloud (Kokoro), opt-in from the overlay (experimental).**
   Switching **Natural voice** on in the overlay's `⋯` menu (off by default,
   saved per device) has AMF ask, then set up Kokoro, a free CPU-only neural voice, on the computer running AMF, with a
   progress line in the menu. AMF starts it only while read-aloud and the natural voice are on and stops

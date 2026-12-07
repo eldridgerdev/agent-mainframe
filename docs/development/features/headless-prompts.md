@@ -20,7 +20,7 @@ when it disagrees; update this file in the same change.
 
 **Prompt registry** (`src/prompts/`): the single home for every headless
 prompt AMF sends (see "Editable Headless Prompts" below). `mod.rs` holds
-`PromptId` (31 stable ids), `PromptSpec` (title/summary/placeholders/
+`PromptId` (34 stable ids), `PromptSpec` (title/summary/placeholders/
 `default_template`/`harness_variants`), and `resolve_template_layered` /
 `resolve_prompt_layered`. `defaults.rs` is the built-in template text moved
 out of the call sites. `resolve.rs` has `PromptContext` +
@@ -37,7 +37,7 @@ registry that the user can view and override. See
 `docs/backlog/editable-prompts-call-site-inventory.md` for the call-site map
 and `AMF_PLAN.md` for the design decisions.
 
-- **Registry (`src/prompts/`).** `PromptId::ALL` is the 33 stable ids
+- **Registry (`src/prompts/`).** `PromptId::ALL` is the 34 stable ids
   (`model_analysis.recommend`,
   `plan_interview.round`/`.synthesis`/`.critique`/`.directed_revision`/
   `.investigation`/`.investigation_merge`/`.quick_round`/`.quick_synthesis`,
@@ -46,7 +46,8 @@ and `AMF_PLAN.md` for the design decisions.
   `review.question`/`.question_draft` (review questions,
   `app/review_questions/`),
   `pr_review.ai_review`, `review_memory.bootstrap`/`.compact`/`.ai_summary`,
-  `session.summary`, and the batched-review set
+  `session.summary`, `session.brief` (AMF Remote's Brief view,
+  `app/remote_brief.rs`), and the batched-review set
   `review.batch`/`.hunk_split`/`.synthesis`/`.findings_summary`, and the Design
   Review packet set `design_review.brief`/`.architecture`/`.key_flow`/`.fit`/
   `.unexplained`/`.plan_drift` and the question ladder's
@@ -58,7 +59,7 @@ and `AMF_PLAN.md` for the design decisions.
   the exact JSON payload the models see today (the drift-guard test
   `plan_interview_defaults_stay_in_sync_with_the_tuned_prose` pins the six
   full-mode ones to the `plan_interview::*_PROMPT` prose, which is duplicated because a `const`
-  can't be `concat!`-ed); the other 25 use granular tokens.
+  can't be `concat!`-ed); the other 26 use granular tokens.
 - **Interpolation is unvalidated.** `render_template` substitutes `{{name}}`
   from a `PromptContext`; a token with no value — declared or not — is left
   literally, and substituted values are never re-scanned. An override may drop
@@ -98,8 +99,11 @@ and `AMF_PLAN.md` for the design decisions.
   notice back on close). `precall_cleared` is wiped after every
   `dispatch_precall` so a fall-through (e.g. a round with no harness →
   synthesis) can't leave a stale clearance. **Automated** runs
-  (`learning.answer`, `session.summary`) call `announce_headless_run` — a
-  toast, never the modal — so a queued batch can't deadlock.
+  (`learning.answer`, `session.summary`, `session.brief`) call
+  `announce_headless_run` — a toast, never the modal — so a queued batch
+  can't deadlock. `session.brief` runs at a remote device's request with
+  nobody at the desk, and is cached per session by the terminal text it
+  was made from, so a repeat ask with an unchanged screen makes no run.
 
 ## Reasoning level (headless runs)
 

@@ -631,3 +631,233 @@ label.check input { width: auto; accent-color: var(--accent); }
 }
 .sheet-panel h2 { margin-top: 4px; }
 .prompt-body { white-space: pre-wrap; font-size: 13px; color: var(--muted); max-height: 4.5em; overflow: hidden; margin-top: 4px; }
+
+/* Brief: a few readable lines on where the session stands, instead of the
+   terminal (session.brief, refreshed when the screen settles). */
+.brief {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overflow: hidden;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 14px 16px;
+}
+/* Only the text scrolls; the footer (updated time, cost, Refresh) stays put. */
+.brief-text {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  margin: 0;
+  font-size: var(--brief-font, 17px);
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.brief[hidden] { display: none; }
+.brief-actions { display: flex; gap: 6px; flex: none; }
+.brief-actions button[hidden] { display: none; }
+/* The word being read aloud. */
+.brief-text .w.speaking {
+  background: rgba(245, 158, 11, 0.32);
+  box-shadow: 0 0 0 2px rgba(245, 158, 11, 0.32);
+  border-radius: 3px;
+  color: #fff;
+}
+.brief.stale .brief-text { opacity: 0.6; }
+.brief-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex: none;
+}
+
+/* ---- Overlay mode -----------------------------------------------------------
+   The AMF Overlay desktop app's layout (see the overlay section in app.js). Always dark, whatever the system theme, so it doesn't glare
+   over a game; tighter spacing so a ~360px-wide window shows several rows. */
+
+html.overlay {
+  color-scheme: dark;
+  --bg: #0b0e11;
+  --surface: #12161b;
+  --surface-2: #181d24;
+  --text: #d8dee6;
+  --muted: #8a94a3;
+  --border: #232a32;
+  --accent: #5eead4;
+  --accent-soft: rgba(94, 234, 212, 0.1);
+  --on-accent: #04201c;
+  --attention: #f5c26b;
+  --attention-soft: rgba(245, 194, 107, 0.08);
+  --danger: #f87171;
+  --danger-soft: rgba(248, 113, 113, 0.1);
+  --stopped: #4b5563;
+  --term-bg: #05070a;
+  --shadow: none;
+  --radius: 8px;
+}
+html.overlay body { font-size: 14px; }
+html.overlay header { min-height: 36px; padding: 4px 8px; gap: 6px; }
+html.overlay h1 { font-size: 14px; }
+html.overlay .brand { width: 20px; height: 20px; border-radius: 5px; }
+html.overlay .view { padding: 8px; }
+html.overlay h2 { margin: 14px 0 6px; }
+
+html.overlay .list { gap: 4px; }
+html.overlay .list li { padding: 6px 10px; }
+html.overlay .feature-row { gap: 8px; }
+html.overlay .feature-row::after { display: none; }
+html.overlay .item-sub { font-size: 12px; }
+html.overlay .item-reason { font-size: 12px; margin-top: 2px; }
+html.overlay .chip { padding: 3px 6px; font-size: 11px; }
+html.overlay .status-dot { width: 8px; height: 8px; }
+#overlay-meta { margin: 0 0 6px; }
+
+/* Overlay rows: one chip per live session when a feature has several. */
+.session-chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+.session-chip {
+  min-height: 0;
+  padding: 2px 8px;
+  font: 500 12px/1.5 var(--mono);
+  border-radius: 6px;
+  background: var(--surface-2);
+  color: var(--muted);
+  border: 1px solid var(--border);
+}
+.session-chip.current { color: var(--text); border-color: var(--accent); }
+
+html.overlay .view.session { padding: 4px; gap: 4px; }
+/* One toolbar row: the view switch and a menu. Prompts, History, Wrap and the
+   text size live in the menu rather than as a row of buttons that overflows. */
+html.overlay .session-bar { flex-wrap: nowrap; }
+html.overlay .session-tools { display: none; }
+html.overlay .segmented { flex: none; padding: 2px; }
+.overlay-menu-wrap { display: none; }
+html.overlay .overlay-menu-wrap { display: block; position: relative; flex: none; }
+html.overlay #overlay-menu-btn { min-height: 28px; min-width: 34px; padding: 0 8px; font-size: 18px; line-height: 1; }
+/* The menu follows the text size (--brief-font, set by A−/A+), and scrolls
+   inside a small window rather than running off it. */
+.overlay-menu {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 4px);
+  z-index: 20;
+  min-width: 15em;
+  max-width: calc(100vw - 16px);
+  max-height: calc(100vh - 56px);
+  overflow-y: auto;
+  font-size: calc(var(--brief-font, 15px) * 0.87);
+  padding: 4px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.5);
+}
+.overlay-menu[hidden], .om-pane[hidden] { display: none; }
+.om-pane { display: grid; gap: 2px; }
+.overlay-menu button {
+  background: none;
+  color: var(--text);
+  text-align: left;
+  min-height: 2.4em;
+  padding: 0.3em 0.8em;
+  border-radius: 7px;
+  font-size: inherit;
+  font-weight: 500;
+}
+.overlay-menu button:hover:not(:disabled) { background: var(--surface); }
+.overlay-menu button:disabled { color: var(--muted); }
+.overlay-menu button[hidden], .menu-size[hidden], .om-field[hidden] { display: none; }
+/* A submenu entry: label, its current value, an arrow. */
+.om-sub { display: flex; align-items: center; gap: 0.6em; }
+.om-sub > span:first-child { flex: 1; }
+.om-state { color: var(--muted); font-weight: 400; }
+.om-back { color: var(--muted); border-bottom: 1px solid var(--border); border-radius: 7px 7px 0 0; margin-bottom: 2px; }
+.om-field { display: grid; gap: 0.2em; padding: 0.3em 0.4em; font-size: inherit; color: var(--muted); }
+.om-field select {
+  width: 100%;
+  min-height: 2.2em;
+  font-size: inherit;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 0.2em 0.5em;
+  color-scheme: dark;
+}
+.menu-size { display: flex; align-items: center; gap: 4px; padding: 0.2em 0.3em 0.2em 0.8em; font-size: inherit; color: var(--muted); }
+.menu-size span { flex: 1; }
+.menu-size button { min-height: 2.2em; min-width: 2.6em; text-align: center; padding: 0.1em 0.4em; background: var(--surface); }
+.menu-size output { min-width: 2.2em; text-align: center; color: var(--text); font-variant-numeric: tabular-nums; }
+/* Compact footer: the time and cost on one line, a small refresh button. */
+html.overlay .brief-foot { gap: 6px; }
+html.overlay #brief-meta { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; }
+html.overlay .brief-actions button { flex: none; min-height: 24px; padding: 2px 8px; font-size: 12px; }
+html.overlay .segmented button { min-height: 26px; padding: 2px 10px; font-size: 12px; }
+html.overlay .keys { gap: 4px; }
+html.overlay .brief { padding: 10px 12px; }
+html.overlay .brief-text { font-size: var(--brief-font, 15px); }
+html.overlay .keys button { font-size: 12px; padding: 3px 8px; min-width: 32px; min-height: 28px; }
+html.overlay .send textarea { min-height: 34px; padding: 6px 10px; border-radius: 8px; font-size: var(--brief-font, 15px); }
+html.overlay .send button { min-height: 34px; border-radius: 8px; }
+
+/* Something newly needs you: one amber pulse around the window's edge. */
+html.overlay.overlay-flash body { animation: overlay-flash 1.6s ease-out 2; }
+@keyframes overlay-flash {
+  0% { box-shadow: inset 0 0 0 3px var(--attention); }
+  100% { box-shadow: inset 0 0 0 3px transparent; }
+}
+@media (prefers-reduced-motion: reduce) {
+  html.overlay.overlay-flash body { animation: none; }
+}
+
+/* ---- Overlay glass ------------------------------------------------------------
+   Set by the AMF Overlay app only (`overlay-glass` and `overlay-locked` come
+   from overlay/src/main.rs). Its window makes one exact color invisible
+   (and click-through) and fades the rest, so the page paints its background
+   in that key color and keeps panels solid: only the cards show over the
+   game. Keep --overlay-key equal to KEY_RGB there. Locked, the window is
+   click-through, so the controls are hidden. */
+
+html.overlay-glass { --overlay-key: #010203; }
+html.overlay-glass,
+html.overlay-glass body,
+html.overlay-glass main { background: var(--overlay-key); }
+html.overlay-glass header {
+  background: var(--bg);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+/* Text that sits straight on the see-through background needs an outline. */
+html.overlay-glass #overlay-meta,
+html.overlay-glass #overlay-empty {
+  color: #e6ebf1;
+  text-shadow: 0 0 2px #000, 0 1px 3px #000;
+}
+/* Every page but the overlay list and a session gets one solid sheet. */
+html.overlay-glass .view:not(#view-overlay):not(.session) { background: var(--bg); }
+/* Attention rows need an opaque tint, not one blended over the key color. */
+html.overlay-glass .list li.attention { background: #2b2416; }
+html.overlay-glass .list li { box-shadow: none; }
+
+/* Locked: a heads-up display. Nothing can be clicked, so hide the controls. */
+html.overlay-locked header,
+html.overlay-locked .session-bar,
+html.overlay-locked .overlay-menu,
+html.overlay-locked #term-status,
+html.overlay-locked .keys,
+html.overlay-locked .send,
+html.overlay-locked .brief-actions { display: none; }
+/* Locked, the brief card is only as tall as its text, so the rest of the
+   window shows the game. */
+html.overlay-locked .brief { flex: none; }
+
+/* Esc, Tab, arrows and Ctrl stand in for a keyboard the phone doesn't have.
+   With a mouse and a real keyboard they only take room. */
+@media (hover: hover) and (pointer: fine) {
+  .keys { display: none; }
+}

@@ -16,11 +16,57 @@ starts the server and `Ctrl+Space Q` shows the pairing QR code.
 - **Triage at a glance.** Features waiting on you are pinned to the top, with
   the agent's question. Tap one to open that agent's session.
 - **Answer in the real terminal.** A readable Simple view with quick keys
-  (Esc, Tab, arrows, Ctrl, 1/2/3, y/n) and a reply box, or a Full xterm.js
-  terminal. The phone and the desk share the same tmux session.
+  (Esc, Tab, arrows, Ctrl, 1/2/3, y/n; shown on touch devices only) and a reply box, or a Full xterm.js
+  terminal. The phone and the desk share the same tmux session. Brief
+  shows a few lines on where the agent stands instead (`summarize_session`,
+  the `session.brief` prompt), refreshed once the screen settles after a
+  change: at most once per 20 seconds on its own, and free when the
+  terminal hasn't changed. It's the default in overlay mode.
+- **Follow along.** The brief is rendered as word `<span>`s (`renderBriefText`).
+  `speakableText` only turns symbols into spaces or punctuation, so the
+  spoken words line up one for one with the shown ones; `speak(text,
+  {brief: true})` checks that and highlights `children[i]`. The browser's
+  `boundary` events give the word; the speech service makes one clip per
+  sentence and the word within it is estimated from playback position
+  (`wordTimeline`: syllables plus pauses). **Read** replays, **Stop** ends; `window.amfToggleRead()` does either, for
+  the overlay app's read hotkey.
+- **Overlay menu.** In overlay mode the session toolbar folds Prompts,
+  History, Wrap and text size into one `⋯` menu (its entries click the real,
+  hidden buttons), with a **Read aloud ›** submenu (`#om-main` / `#om-speech`
+  panes) for the speech settings. Text size sets `--brief-font`
+  (`amf-remote-brief-font`) and the terminal font together; the brief, reply
+  box and menu all follow it, and only a size the person picked is applied.
+  The voice `<select>` is rebuilt only when its choices change, so a redraw
+  doesn't close an open dropdown.
+- **Read aloud.** The overlay menu can speak each new brief with the
+  browser's `speechSynthesis` (off / when the feature needs attention /
+  always), keyed on `needs_attention` from the status feed and never the
+  same text twice. Settings: `amf-remote-speak`, `-speak-rate`,
+  `-speak-voice`.
+- **Natural voice.** Opt-in per device (`amf-remote-natural`; a service from
+  `remote_tts_url` counts as chosen), so nothing installs or starts until the
+  menu's **Natural voice** is switched on. That sends `setup_tts` first if
+  needed (after a `confirm()` about the ~350 MB download); AMF installs Kokoro on a worker
+  thread and the page watches `GET /tts` (`{available, voices, state, detail,
+  progress}`). `tts_wanted` says read-aloud is on or off: AMF runs the
+  service while it's wanted (10 minute idle limit, refreshed by each
+  `POST /tts`). Audio is `POST /tts` (`{text, voice, speed}` → `audio/wav`),
+  played a sentence at a time, one ahead; the page falls back to
+  `speechSynthesis` when no service answers. `tts_service.rs` owns the
+  install and the child process. Voice: `amf-remote-tts-voice`.
+- **Paste screenshots.** Ctrl+V with an image on the clipboard, in an open
+  agent session, adds it to the session's input (`POST
+  /sessions/{id}/image`, a raw body up to 16 MiB, then `paste_image`).
+  AMF puts it on its computer's clipboard and presses Ctrl+V in the pane, as
+  the desk's compose box does, and sends nothing. Text on the clipboard
+  wins, so pasting copied text is unchanged.
 - **Review and steer.** Read a feature's diff against its base branch, manage
   worktree/project/global TODOs, start an agent on a TODO, and insert prompts
   from your library.
+- **Overlay mode.** `?overlay=1` switches that window to a dense,
+  always-dark layout for [AMF Overlay](../../overlay/README.md), the
+  always-on-top Windows window. The flag is kept in sessionStorage, so it
+  belongs to that window alone.
 - **Run the fleet.** Create, start, stop and delete features, and add or
   remove sessions.
 

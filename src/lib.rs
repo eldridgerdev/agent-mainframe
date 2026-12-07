@@ -106,6 +106,7 @@ mod token_cost;
 mod token_tracking;
 mod traits;
 mod transcript;
+mod tts_service;
 mod ui;
 mod upgrade;
 mod usage;

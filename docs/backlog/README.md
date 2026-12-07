@@ -239,6 +239,13 @@ doc always says exactly what remains.
   _Backlog._ Render the Remote Control session URL as a scannable QR in
   a TUI overlay. Pays off most with server mode, which prints a stable
   URL.
+- [AMF Overlay — desktop overlay](remote-game-overlay-plan.md) —
+  _In progress._ Watch and answer agents from a small always-on-top
+  Windows window beside a fullscreen game or app. The native app
+  (`overlay/`, wry + tao, with show/hide and lock/click-through hotkeys)
+  and AMF Remote's compact `?overlay=1` layout are built. A Windows CI
+  build and a release asset remain. Records why it isn't an in-game addon,
+  an injected overlay or `amf-gui` under WSLg.
 - [Expanded keybindings](expanded-keybindings-plan.md) — _Backlog._
   Grow config wizard keybinding support beyond dashboard actions to
   leader commands and other scoped command surfaces.

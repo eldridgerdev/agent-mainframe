@@ -52,7 +52,9 @@ mod prompt_override_state;
 pub(crate) mod prompt_overrides;
 pub(crate) mod remote_actions;
 pub(crate) mod remote_attention;
+pub(crate) mod remote_brief;
 pub mod remote_control;
+pub(crate) mod remote_image;
 pub(crate) mod remote_push;
 pub(crate) mod remote_reach;
 pub(crate) mod remote_server;
@@ -662,6 +664,11 @@ pub struct AppConfig {
     /// `tailscale` on `PATH`, then the macOS app's bundled CLI.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub remote_tailscale_cli: Option<String>,
+    /// Base URL of a local text-to-speech service (`scripts/tts/kokoro-tts.py
+    /// --serve`) that AMF Remote's read-aloud uses instead of the browser's
+    /// own voices. Unset leaves read-aloud on the system voices.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote_tts_url: Option<String>,
     /// `tailscaled`'s socket, for a daemon not at its platform default —
     /// one the user starts themselves with its own `--socket`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -845,6 +852,7 @@ impl Default for AppConfig {
             remote_bind: default_remote_bind(),
             remote_public_url: None,
             remote_tailscale_cli: None,
+            remote_tts_url: None,
             remote_tailscale_socket: None,
             plan_interview_mcp: None,
         }
@@ -1247,6 +1255,12 @@ pub struct App {
     pub ipc_tool_feature_sessions: std::collections::HashSet<String>,
     pub summary_state: SummaryState,
     pub summary_rx: Option<std::sync::mpsc::Receiver<(String, Result<String, anyhow::Error>)>>,
+    /// AMF Remote's Brief view: the last brief per session and the runs in
+    /// flight (`app/remote_brief.rs`).
+    pub(crate) remote_briefs: remote_brief::BriefCache,
+    /// The natural read-aloud voice: installed on request and run while
+    /// wanted (`tts_service.rs`).
+    pub(crate) tts: crate::tts_service::TtsManager,
     pub tmux: Box<dyn TmuxOps>,
     /// Which features run in a container; shared with the tmux decorator.
     pub sandbox: std::sync::Arc<crate::container::tmux::SandboxRegistry>,

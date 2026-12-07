@@ -8,7 +8,10 @@ const CREDENTIAL_KEY = "amf-remote-credential";
 const TERM_MODE_KEY = "amf-remote-term-mode";
 const TERM_WRAP_KEY = "amf-remote-term-wrap";
 const TERM_FONT_KEY = "amf-remote-term-font";
+const BRIEF_FONT_KEY = "amf-remote-brief-font";
 const COLLAPSED_PROJECTS_KEY = "amf-remote-collapsed-projects";
+const OVERLAY_KEY = "amf-remote-overlay";
+const OVERLAY_LAST_SESSION_KEY = "amf-remote-overlay-last-session";
 const HISTORY_LINES = 2000;
 const POLL_MS = 3000;
 const XTERM_VERSION = "5.5.0";
@@ -96,21 +99,49 @@ async function action(body) {
 
 // ---- Routing -------------------------------------------------------------
 //
-// #/            home
+// #/            home (the compact overlay list when overlay mode is on)
 // #/f/<id>      a feature
 // #/s/<id>      a live session
 // #/d/<id>      a feature's changes
 // #/t/<id>      a feature's TODO lists
 // #/new         create a feature
 
-const VIEWS = ["pairing", "home", "feature", "new", "session", "diff", "todos"];
+const VIEWS = ["pairing", "home", "overlay", "feature", "new", "session", "diff", "todos"];
 
 function showView(name, title) {
   for (const view of VIEWS) $(`view-${view}`).hidden = view !== name;
   $("title").textContent = title ?? "AMF Remote";
-  $("back").hidden = name === "home" || name === "pairing";
+  const topLevel = name === "home" || name === "overlay" || name === "pairing";
+  $("back").hidden = topLevel;
   $("unpair").hidden = name !== "home";
   document.body.classList.toggle("in-session", name === "session");
+}
+
+// ---- Overlay mode ---------------------------------------------------------
+//
+// A compact, dark layout for the AMF Overlay desktop app (`overlay/`), a
+// small always-on-top window beside a game or editor. The app loads
+// `/?overlay=1`. The flag lives in sessionStorage, so it belongs to that one
+// window: it survives in-page navigation and reloads there, and never leaks
+// into an ordinary browser tab or the phone app.
+
+function overlayOn() {
+  try { return sessionStorage.getItem(OVERLAY_KEY) === "on"; } catch { return false; }
+}
+
+// Reads and strips `?overlay=`, keeping any other query (a pairing `code`)
+// and the hash.
+function applyOverlayParam() {
+  const params = new URLSearchParams(location.search);
+  if (!params.has("overlay")) return;
+  const value = params.get("overlay");
+  try {
+    if (value === "1" || value === "on" || value === "true") sessionStorage.setItem(OVERLAY_KEY, "on");
+    else sessionStorage.removeItem(OVERLAY_KEY);
+  } catch { /* storage blocked: the layout just stays full */ }
+  params.delete("overlay");
+  const query = params.toString();
+  history.replaceState(null, "", `${location.pathname}${query ? `?${query}` : ""}${location.hash}`);
 }
 
 function currentRoute() {
@@ -138,6 +169,7 @@ function route() {
   else if (kind === "new") showNewFeature();
   else if (kind === "d") showDiff(id);
   else if (kind === "t") showTodos(id);
+  else if (overlayOn()) showOverlay();
   else showHome();
   startPolling();
 }
@@ -166,6 +198,7 @@ async function refresh() {
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     snapshot = await response.json();
     lastOk = Date.now();
+    updateDocumentTitle();
     setConnection(true);
     renderCurrent();
   } catch (e) {
@@ -185,14 +218,27 @@ function setConnection(ok, detail) {
   if (!ok && !$("view-home").hidden) {
     $("status-meta").textContent = `Can't reach AMF (${detail}) — retrying`;
   }
+  if (!ok && !$("view-overlay").hidden) {
+    $("overlay-meta").textContent = `Can't reach AMF (${detail}) — retrying`;
+  }
+}
+
+// The window title carries the attention count, so a desktop taskbar or
+// window switcher shows "(2) AMF Remote" without the window in front.
+function updateDocumentTitle() {
+  const waiting = features().filter((f) => f.needs_attention).length;
+  document.title = waiting ? `(${waiting}) AMF Remote` : "AMF Remote";
 }
 
 function renderCurrent() {
   const { kind, id } = currentRoute();
   if (!$("view-home").hidden) renderHome();
+  else if (!$("view-overlay").hidden) renderOverlay();
   else if (!$("view-feature").hidden && kind === "f") renderFeature(id);
   else if (!$("view-new").hidden) renderNewProjects();
   else if (!$("view-session").hidden && kind === "s") renderSessionHeader(id);
+  // Attention can arrive just after the brief that explains it.
+  if (term) maybeSpeak(term);
 }
 
 const features = () => snapshot?.features ?? [];
@@ -222,6 +268,7 @@ const PAIRING_ERRORS = {
 };
 
 function defaultDeviceName() {
+  if (overlayOn()) return "AMF Overlay";
   const ua = navigator.userAgent;
   if (/Android/i.test(ua)) return "Android phone";
   if (/iPhone|iPad/i.test(ua)) return "iPhone";
@@ -230,6 +277,7 @@ function defaultDeviceName() {
 
 function showPairing() {
   showView("pairing");
+  document.title = "AMF Remote";
   // A QR scan lands here as /?code=123456 — prefill it and drop it from
   // the URL so a reload or an installed-app launch doesn't resubmit it.
   const params = new URLSearchParams(location.search);
@@ -413,6 +461,101 @@ function renderHome() {
   $("projects").replaceChildren(...groups);
   focusedToggle?.focus({ preventScroll: true });
   $("status-empty").hidden = all.length > 0;
+}
+
+// ---- Overlay home ----------------------------------------------------------
+
+let lastOverlaySignature = null;
+// Feature ids that needed attention at the last render; null until the
+// first one, so opening the overlay doesn't flash for what's already there.
+let overlayAttentionSeen = null;
+
+function showOverlay() {
+  showView("overlay");
+  lastOverlaySignature = null;
+  if (snapshot) renderOverlay();
+}
+
+function renderOverlay() {
+  const all = features();
+  const attention = all.filter((f) => f.needs_attention);
+  const running = all.filter((f) => !f.needs_attention && f.status !== "stopped")
+    .sort((a, b) => statusRank(a) - statusRank(b));
+  const shown = [...attention, ...running];
+
+  $("overlay-meta").textContent = `${attention.length} need you · ${running.length} running · `
+    + new Date(lastOk).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  $("overlay-empty").hidden = shown.length > 0;
+
+  // Flash once when something newly needs you; the dot keeps pulsing after.
+  const ids = new Set(attention.map((f) => f.feature_id));
+  if (overlayAttentionSeen && [...ids].some((id) => !overlayAttentionSeen.has(id))) {
+    flashOverlay();
+  }
+  overlayAttentionSeen = ids;
+
+  // Rebuild only when a row would change, so polling doesn't steal focus.
+  const signature = JSON.stringify(shown.map((f) => [
+    f.feature_id, f.feature_name, f.project_name, f.status, f.agent,
+    f.needs_attention, f.attention_reason, f.attention_detail, overlaySession(f)?.id,
+    liveSessions(f).map((s) => [s.id, s.label]),
+  ]));
+  if (signature === lastOverlaySignature) return;
+  lastOverlaySignature = signature;
+  $("overlay-list").replaceChildren(...shown.map(overlayRow));
+}
+
+const liveSessions = (feature) => (feature.sessions ?? []).filter((s) => s.live);
+
+// Which session a row opens: the one last opened from this overlay for that
+// feature, if it's still live, else the feature's primary session.
+function overlayLastSessions() {
+  try { return JSON.parse(sessionStorage.getItem(OVERLAY_LAST_SESSION_KEY)) ?? {}; } catch { return {}; }
+}
+
+function rememberOverlaySession(featureId, sessionId) {
+  const last = overlayLastSessions();
+  if (last[featureId] === sessionId) return;
+  last[featureId] = sessionId;
+  try { sessionStorage.setItem(OVERLAY_LAST_SESSION_KEY, JSON.stringify(last)); } catch { /* best effort */ }
+}
+
+function overlaySession(feature) {
+  const remembered = overlayLastSessions()[feature.feature_id];
+  return liveSessions(feature).find((s) => s.id === remembered) ?? primarySession(feature);
+}
+
+// A feature row, plus a chip per live session when there's more than one,
+// so "Claude 2" is one click away rather than behind the feature page.
+function overlayRow(feature) {
+  const target = overlaySession(feature);
+  const li = featureItem(feature, {
+    showProject: true,
+    href: target ? `#/s/${encodeURIComponent(target.id)}` : undefined,
+  });
+  const sessions = liveSessions(feature);
+  if (sessions.length > 1) {
+    const chips = el("div", "session-chips");
+    for (const session of sessions) {
+      const chip = el("button", "session-chip", session.label);
+      chip.type = "button";
+      if (session.id === target?.id) chip.classList.add("current");
+      chip.addEventListener("click", (event) => {
+        event.stopPropagation();
+        navigate(`#/s/${encodeURIComponent(session.id)}`);
+      });
+      chips.append(chip);
+    }
+    li.querySelector(".grow").append(chips);
+  }
+  return li;
+}
+
+function flashOverlay() {
+  const root = document.documentElement;
+  root.classList.remove("overlay-flash");
+  void root.offsetWidth; // restart the animation if it's mid-flash
+  root.classList.add("overlay-flash");
 }
 
 // ---- Feature ------------------------------------------------------------
@@ -723,12 +866,17 @@ let term = null; // { sessionId, socket, retry, gone, frame, xterm, history }
 let pendingPrompt = null;
 let ctrlSticky = false;
 
+// Brief is the overlay's default: its window is usually too small to read
+// a terminal in. Elsewhere the default stays Simple.
 function termMode() {
-  return storageGet(TERM_MODE_KEY) === "full" ? "full" : "simple";
+  const stored = storageGet(TERM_MODE_KEY);
+  if (stored === "full" || stored === "simple" || stored === "brief") return stored;
+  return overlayOn() ? "brief" : "simple";
 }
 
 function showSession(id) {
   const found = findSession(id);
+  if (found && overlayOn()) rememberOverlaySession(found.feature.feature_id, id);
   showView("session", found ? `${found.feature.feature_name} · ${found.session.label}` : "Session");
   applyTermMode();
   if (term?.sessionId !== id) {
@@ -755,9 +903,14 @@ function setTermStatus(text) {
 }
 
 function openTerminal(sessionId) {
-  term = { sessionId, socket: null, retry: null, gone: false, frame: null, xterm: null, history: null };
+  syncTtsWanted(); // warm a stopped natural voice before the first brief
+  term = {
+    sessionId, socket: null, retry: null, gone: false, frame: null, xterm: null, history: null,
+    brief: newBrief(),
+  };
   setHistoryButton();
   $("screen").textContent = "";
+  renderBrief();
   connectTerminal();
 }
 
@@ -780,6 +933,7 @@ function connectTerminal() {
     if (message.type === "frame") {
       current.frame = message;
       renderFrame();
+      noteFrameForBrief(current);
     } else if (message.type === "history") {
       current.history = message.ansi;
       setHistoryButton();
@@ -810,7 +964,9 @@ function closeTerminal() {
   if (!term) return;
   const current = term;
   term = null;
+  stopSpeaking();
   clearTimeout(current.retry);
+  clearTimeout(current.brief.timer);
   current.gone = true;
   current.socket?.close();
   current.xterm?.dispose();
@@ -854,20 +1010,43 @@ function toggleHistory() {
   sendTerminal({ type: "history", lines: HISTORY_LINES });
 }
 
+const BRIEF_FONT_DEFAULT = 15;
+
+function briefFontSize() {
+  return Number(storageGet(BRIEF_FONT_KEY)) || BRIEF_FONT_DEFAULT;
+}
+
 function applyFontSize() {
   const size = Number(storageGet(TERM_FONT_KEY)) || 12;
   $("screen").style.fontSize = `${size}px`;
+  // The brief and the reply box follow their own size (set only once the
+  // person has picked one), so the phone's layout is left as it was.
+  const root = document.documentElement.style;
+  if (storageGet(BRIEF_FONT_KEY)) root.setProperty("--brief-font", `${briefFontSize()}px`);
+  else root.removeProperty("--brief-font");
 }
 
+// A−/A+ resize what the open view shows: the brief, or the simple terminal.
 function bumpFont(delta) {
-  const size = Math.max(7, Math.min(22, (Number(storageGet(TERM_FONT_KEY)) || 12) + delta));
-  storageSet(TERM_FONT_KEY, String(size));
+  const bump = (key, current, min, max) => storageSet(key, String(Math.max(min, Math.min(max, current + delta))));
+  const termSize = Number(storageGet(TERM_FONT_KEY)) || 12;
+  if (overlayOn()) {
+    // One control for the whole overlay: the brief, the reply box, the menu
+    // and the simple terminal grow together.
+    bump(BRIEF_FONT_KEY, briefFontSize(), 11, 32);
+    bump(TERM_FONT_KEY, termSize, 7, 22);
+  } else {
+    bump(TERM_FONT_KEY, termSize, 7, 22);
+  }
   applyFontSize();
+  renderOverlayMenu();
 }
 
 function applyTermMode() {
   applyFontSize();
   const mode = termMode();
+  $("mode-brief").setAttribute("aria-selected", String(mode === "brief"));
+  $("brief").hidden = mode !== "brief";
   $("mode-simple").setAttribute("aria-selected", String(mode === "simple"));
   $("mode-full").setAttribute("aria-selected", String(mode === "full"));
   $("screen").hidden = mode !== "simple";
@@ -878,8 +1057,763 @@ function applyTermMode() {
   const wrap = storageGet(TERM_WRAP_KEY) !== "off";
   $("screen").classList.toggle("wrap", wrap);
   $("fit-toggle").textContent = wrap ? "No wrap" : "Wrap";
+  renderOverlayMenu();
   if (mode === "full") ensureXterm().then(renderFrame);
   else renderFrame();
+  if (mode === "brief" && term) {
+    renderBrief();
+    if (term.frame && (term.brief.dirty || !term.brief.text)) autoBrief(term);
+  }
+}
+
+// ---- Read aloud ------------------------------------------------------------
+//
+// Overlay menu: speak a new brief. With a local speech service configured
+// (`remote_tts_url`, e.g. Kokoro: scripts/tts/kokoro-tts.py), AMF makes the
+// audio and the page plays it a sentence at a time, so the first sentence
+// starts while the rest are made. Otherwise, or if the service stops
+// answering, it uses the browser's own `speechSynthesis` voices. Off, only
+// when the feature needs you, or always. The brief shown when a session
+// opens isn't spoken (you're looking at it), the same text is never spoken
+// twice, and Refresh speaks its result.
+
+const SPEAK_KEY = "amf-remote-speak";
+const SPEAK_RATE_KEY = "amf-remote-speak-rate";
+const SPEAK_VOICE_KEY = "amf-remote-speak-voice";
+const TTS_VOICE_KEY = "amf-remote-tts-voice";
+const NATURAL_KEY = "amf-remote-natural"; // "on" once the person has chosen the natural voice
+const SPEAK_MODES = ["off", "needs", "always"];
+const SPEAK_LABELS = { off: "Off", needs: "When it needs me", always: "Every new summary" };
+const TTS_DEFAULT_VOICE = "af_heart";
+const TTS_RECHECK_MS = 60_000;
+const speechOk = "speechSynthesis" in window && "SpeechSynthesisUtterance" in window;
+
+// What `GET /tts` last said; `at` is when we asked.
+const tts = { available: false, voices: [], at: 0, asking: null, state: "not_installed", detail: "", progress: null };
+let ttsWantedSent = 0; // when we last told AMF read-aloud is on (0: not on)
+let ttsPoll = null;
+let ttsAnnounce = false; // say "ready" when a just-installed voice comes up
+let speakGen = 0; // bumped to cancel whatever is being spoken
+let ttsAudio = null;
+let ttsAbort = null;
+
+function speakMode() {
+  const stored = storageGet(SPEAK_KEY);
+  return (speechOk || tts.available) && SPEAK_MODES.includes(stored) ? stored : "off";
+}
+
+// The natural voice is opt-in, per device: nothing is installed or started
+// until it's switched on. A service the person runs themselves
+// (`remote_tts_url`) counts as their choice already.
+function naturalOn() {
+  return tts.state === "external" || storageGet(NATURAL_KEY) === "on";
+}
+
+// Whether speech comes from the speech service rather than the browser.
+function useEngine() {
+  return tts.available && naturalOn();
+}
+
+function speakRate() {
+  return Math.max(0.6, Math.min(2, Number(storageGet(SPEAK_RATE_KEY)) || 1));
+}
+
+// Ask AMF whether a speech service is there. Resolves true when the answer
+// changed, so the menu can redraw.
+function refreshTts(force = false) {
+  if (tts.asking) return tts.asking;
+  // Not paired yet: nothing to ask, and a 401 would send the page to pairing.
+  if (!loadCredential()?.token) return Promise.resolve(false);
+  const ttl = ttsComingUp() || (!tts.available && tts.state === "installed") ? 2500 : TTS_RECHECK_MS;
+  if (!force && tts.at && Date.now() - tts.at < ttl) return Promise.resolve(false);
+  tts.asking = (async () => {
+    const view = () => JSON.stringify([tts.available, tts.voices, tts.state, tts.detail, tts.progress]);
+    const before = view();
+    try {
+      const response = await fetch("/tts", { headers: authHeaders() });
+      if (handleUnauthorized(response)) throw new Error("unpaired");
+      const info = response.ok ? await response.json() : {};
+      tts.available = !!info.available;
+      tts.voices = tts.available ? (info.voices ?? []) : [];
+      tts.state = info.state ?? "not_installed";
+      tts.detail = info.detail ?? "";
+      tts.progress = info.progress ?? null;
+    } catch {
+      tts.available = false;
+      tts.voices = [];
+    }
+    tts.at = Date.now();
+    tts.asking = null;
+    pollTtsWhileComingUp();
+    return before !== view();
+  })();
+  return tts.asking;
+}
+
+function ttsVoice() {
+  const saved = storageGet(TTS_VOICE_KEY);
+  if (tts.voices.includes(saved)) return saved;
+  return tts.voices.includes(TTS_DEFAULT_VOICE) ? TTS_DEFAULT_VOICE : tts.voices[0];
+}
+
+// Voices in the page's language first; the list can be empty until the
+// browser has loaded them (`voiceschanged`).
+function speechVoices() {
+  if (!speechOk) return [];
+  const voices = speechSynthesis.getVoices();
+  const lang = (navigator.language || "en").split("-")[0].toLowerCase();
+  const local = voices.filter((v) => v.lang.toLowerCase().startsWith(lang));
+  return local.length ? local : voices;
+}
+
+function chosenVoice() {
+  const voices = speechVoices();
+  return voices.find((v) => v.name === storageGet(SPEAK_VOICE_KEY)) ?? voices.find((v) => v.default) ?? voices[0];
+}
+
+// "Microsoft Zira - English (United States)" → "Zira"
+function shortVoiceName(voice) {
+  return voice ? voice.name.replace(/^Microsoft\s+/, "").split(/\s+-\s+/)[0] : "none found";
+}
+
+// Kokoro names its voices "af_heart": accent (a American, b British), sex
+// (f, m), then a name. → "Heart (US, female)"
+function ttsVoiceName(name) {
+  const match = /^([ab])([fm])_(.+)$/.exec(name ?? "");
+  if (!match) return name ?? "none found";
+  const word = match[3][0].toUpperCase() + match[3].slice(1);
+  return `${word} (${match[1] === "a" ? "US" : "UK"}, ${match[2] === "f" ? "female" : "male"})`;
+}
+
+function currentVoiceLabel() {
+  return useEngine() ? ttsVoiceName(ttsVoice()) : shortVoiceName(chosenVoice());
+}
+
+// The text to speak for a brief. It only ever turns symbols into spaces or
+// punctuation, never adds or merges words, so its words line up one for one
+// with the brief's: that's how the word being spoken is found on screen.
+function speakableText(text) {
+  return text
+    .replace(/[`*_#>]/g, " ")
+    .replace(/\s*·\s*/g, ", ")
+    .replace(/\n+/g, ". ")
+    .replace(/[ \t]{2,}/g, " ")
+    .replace(/\.\s*\./g, ".")
+    .trim();
+}
+
+// ---- Following along ---------------------------------------------------------
+//
+// While a brief is read, the word being spoken is highlighted. The browser
+// reports each word's position exactly. The speech service makes one clip per
+// sentence, so the sentence is exact and the word within it is estimated from
+// how far through the clip playback is, weighted by syllables and pauses.
+
+const WORD_RE = /[\p{L}\p{N}]+(?:['’][\p{L}\p{N}]+)*/gu;
+function wordTokens(text) {
+  return [...text.matchAll(WORD_RE)].map((m) => ({ start: m.index, end: m.index + m[0].length, word: m[0] }));
+}
+
+// Cumulative share of a sentence's time at the end of each of its words.
+function wordTimeline(sentence) {
+  const tokens = wordTokens(sentence);
+  const weights = tokens.map((t) => {
+    const base = /\d/.test(t.word) ? Math.max(1, t.word.length * 0.8) : (t.word.toLowerCase().match(/[aeiouy]+/g) ?? []).length || 1;
+    const pause = /[,;:]/.test(sentence[t.end] ?? "") ? 0.6 : 0;
+    return base + pause;
+  });
+  const total = weights.reduce((a, b) => a + b, 0) || 1;
+  let sum = 0;
+  return weights.map((w) => (sum += w) / total);
+}
+
+function wordAtFraction(timeline, fraction) {
+  const at = timeline.findIndex((end) => fraction <= end);
+  return at === -1 ? Math.max(0, timeline.length - 1) : at;
+}
+
+let speaking = false;
+let followedText = null; // the brief whose words are being highlighted
+let highlighted = null;
+
+function clearHighlight() {
+  highlighted?.classList.remove("speaking");
+  highlighted = null;
+  followedText = null;
+}
+
+function highlightWord(index) {
+  const node = $("brief-text");
+  // Only while the brief on screen is the one being read.
+  if (followedText == null || node.dataset.text !== followedText) return;
+  const word = node.children[index];
+  if (!word || word === highlighted) return;
+  highlighted?.classList.remove("speaking");
+  word.classList.add("speaking");
+  highlighted = word;
+  word.scrollIntoView({ block: "nearest" });
+}
+
+function setSpeaking(on) {
+  speaking = on;
+  if (!on) clearHighlight();
+  updateSpeakButtons();
+}
+
+// Read replays the brief on screen; Stop is there while it's being read.
+function updateSpeakButtons() {
+  $("brief-read").hidden = speakMode() === "off" || !term?.brief.text;
+  $("brief-stop").hidden = !speaking;
+}
+
+// The brief as words in spans (everything between them stays text), so a word
+// can be highlighted. Rebuilt only when the text changes.
+function renderBriefText(text) {
+  const node = $("brief-text");
+  if (node.dataset.text === text) return;
+  node.dataset.text = text;
+  const parts = [];
+  let at = 0;
+  for (const token of wordTokens(text)) {
+    if (token.start > at) parts.push(text.slice(at, token.start));
+    parts.push(el("span", "w", token.word));
+    at = token.end;
+  }
+  if (at < text.length) parts.push(text.slice(at));
+  highlighted = null;
+  node.replaceChildren(...parts);
+}
+
+// Sentences, with fragments folded into a neighbour so each request is worth
+// making.
+function sentences(text) {
+  const raw = text.match(/[^.!?]+[.!?]+["')\]]*\s*|[^.!?]+$/g) ?? [text];
+  const out = [];
+  for (const part of raw.map((p) => p.trim()).filter(Boolean)) {
+    if (out.length && (out[out.length - 1].length < 25 || part.length < 12)) out[out.length - 1] += ` ${part}`;
+    else out.push(part);
+  }
+  return out;
+}
+
+async function fetchClip(text, signal) {
+  const response = await fetch("/tts", {
+    method: "POST",
+    headers: authHeaders({ "Content-Type": "application/json" }),
+    body: JSON.stringify({ text, voice: ttsVoice(), speed: speakRate() }),
+    signal,
+  });
+  if (handleUnauthorized(response)) throw new Error("This device is no longer paired.");
+  if (!response.ok) throw new Error(await responseError(response));
+  return URL.createObjectURL(await response.blob());
+}
+
+// Play one clip. `follow` ({base, timeline}) highlights the word being spoken.
+function playClip(url, follow) {
+  return new Promise((resolve) => {
+    const audio = new Audio(url);
+    ttsAudio = audio;
+    let frame = 0;
+    const tick = () => {
+      if (follow && audio.duration > 0) {
+        highlightWord(follow.base + wordAtFraction(follow.timeline, audio.currentTime / audio.duration));
+      }
+      frame = requestAnimationFrame(tick);
+    };
+    const done = () => {
+      cancelAnimationFrame(frame);
+      URL.revokeObjectURL(url);
+      if (ttsAudio === audio) ttsAudio = null;
+      resolve();
+    };
+    audio.onended = done;
+    audio.onerror = done;
+    audio.onplay = () => { frame = requestAnimationFrame(tick); };
+    if (follow) highlightWord(follow.base);
+    audio.play().catch(done);
+  });
+}
+
+// Resolves true when it handed the rest to the system voice, which is still
+// talking and will clear `speaking` itself.
+async function speakWithEngine(text, gen, follow) {
+  const parts = sentences(text);
+  // Where each sentence's words start in the whole text.
+  let base = 0;
+  const bases = parts.map((part) => {
+    const at = base;
+    base += wordTokens(part).length;
+    return at;
+  });
+  ttsAbort = new AbortController();
+  const { signal } = ttsAbort;
+  // One sentence ahead: the next is being made while this one plays.
+  let next = fetchClip(parts[0], signal);
+  for (let i = 0; i < parts.length; i++) {
+    let url;
+    try {
+      url = await next;
+    } catch (e) {
+      if (gen !== speakGen) return;
+      // The service stopped answering: finish with the system voice.
+      tts.available = false;
+      tts.voices = [];
+      tts.at = Date.now();
+      toast("Speech service isn't answering — using the system voice", true);
+      speakWithBrowser(parts.slice(i).join(" "), { gen, base: bases[i], follow });
+      return true;
+    }
+    if (gen !== speakGen) {
+      URL.revokeObjectURL(url);
+      return;
+    }
+    if (i + 1 < parts.length) {
+      next = fetchClip(parts[i + 1], signal);
+      next.catch(() => {}); // reported when it's awaited
+    }
+    await playClip(url, follow ? { base: bases[i], timeline: wordTimeline(parts[i]) } : null);
+    if (gen !== speakGen) return;
+  }
+}
+
+// `base` is how many words precede `text` in the brief, for a resumed read.
+function speakWithBrowser(text, { gen = speakGen, base = 0, follow = false } = {}) {
+  if (!speechOk || !text) {
+    if (gen === speakGen) setSpeaking(false);
+    return;
+  }
+  speechSynthesis.cancel();
+  const utterance = new SpeechSynthesisUtterance(text);
+  utterance.rate = speakRate();
+  const voice = chosenVoice();
+  if (voice) utterance.voice = voice;
+  if (follow) {
+    const starts = wordTokens(text).map((t) => t.start);
+    utterance.onboundary = (event) => {
+      if (event.name !== "word" || gen !== speakGen) return;
+      let at = 0; // the last word that starts at or before the spoken position
+      for (let i = 0; i < starts.length && starts[i] <= event.charIndex; i++) at = i;
+      highlightWord(base + at);
+    };
+  }
+  const end = () => { if (gen === speakGen) setSpeaking(false); };
+  utterance.onend = end;
+  utterance.onerror = end;
+  speechSynthesis.speak(utterance);
+}
+
+// `brief`: this is the brief on screen, so follow along in it.
+async function speak(text, { brief = false } = {}) {
+  const spoken = speakableText(text ?? "");
+  if (!spoken) return;
+  stopSpeaking();
+  const gen = speakGen;
+  // Only highlight when the words line up one for one.
+  const follow = brief && wordTokens(text).length === wordTokens(spoken).length;
+  if (follow) followedText = text;
+  setSpeaking(true);
+  await refreshTts();
+  syncTtsWanted(); // wakes a stopped service for the next brief
+  if (gen !== speakGen) return;
+  if (useEngine()) {
+    const handedOff = await speakWithEngine(spoken, gen, follow);
+    if (!handedOff && gen === speakGen) setSpeaking(false);
+  } else {
+    speakWithBrowser(spoken, { gen, follow });
+  }
+}
+
+function stopSpeaking() {
+  speakGen++;
+  setSpeaking(false);
+  ttsAbort?.abort();
+  ttsAbort = null;
+  const audio = ttsAudio;
+  ttsAudio = null;
+  if (audio) {
+    audio.pause();
+    audio.onended?.();
+  }
+  if (speechOk) speechSynthesis.cancel();
+}
+
+function maybeSpeak(current) {
+  const brief = current.brief;
+  const mode = speakMode();
+  if (mode === "off" || !brief.text || brief.pending || brief.dirty) return;
+  // `null`: nothing shown yet. The first brief is the one on screen as the
+  // session opens, so it counts as heard.
+  if (brief.spoken == null) {
+    brief.spoken = brief.text;
+    return;
+  }
+  if (brief.spoken === brief.text) return;
+  if (mode === "needs" && !findSession(current.sessionId)?.feature.needs_attention) return;
+  brief.spoken = brief.text;
+  speak(brief.text, { brief: true });
+}
+
+function setSpeakMode(next) {
+  if (!SPEAK_MODES.includes(next)) return;
+  storageSet(SPEAK_KEY, next);
+  // A device without the natural voice has no service of its own to stop.
+  syncTtsWanted({ turnedOff: next === "off" && naturalOn() });
+  if (next === "off") stopSpeaking();
+  else if (term) {
+    // Switching on mid-session shouldn't read out the brief already shown.
+    term.brief.spoken = term.brief.text || null;
+    speak(`Reading aloud ${SPEAK_LABELS[next].toLowerCase()}.`);
+  }
+  renderOverlayMenu();
+}
+
+function chooseVoice(value) {
+  if (!value) return;
+  storageSet(useEngine() ? TTS_VOICE_KEY : SPEAK_VOICE_KEY, value);
+  speak("This is how I sound.");
+}
+
+function bumpSpeakRate(delta) {
+  storageSet(SPEAK_RATE_KEY, String(Math.round((speakRate() + delta) * 10) / 10));
+  speak("This is how fast I read.");
+  renderOverlayMenu();
+}
+
+if (speechOk) speechSynthesis.addEventListener("voiceschanged", () => renderOverlayMenu());
+
+// ---- Natural voice: install and start ---------------------------------------
+//
+// AMF installs Kokoro on request (`setup_tts`, after the person agrees to the
+// ~350 MB download) and runs it while read-aloud is on (`tts_wanted`). The
+// page only asks, then watches `GET /tts` until the voice is up.
+
+// `turnedOff`: the person just switched it off. AMF is told even if this page
+// never asked for the service (it may have been reloaded since it did).
+async function syncTtsWanted({ turnedOff = false } = {}) {
+  await refreshTts();
+  const on = speakMode() !== "off" && naturalOn();
+  if (!on) {
+    if (turnedOff || ttsWantedSent) {
+      ttsWantedSent = 0;
+      action({ action: "tts_wanted", wanted: false }).catch(() => {});
+    }
+    return;
+  }
+  // Only a voice AMF manages needs asking for; refresh well inside its idle limit.
+  if (!["installed", "starting", "failed"].includes(tts.state)) return;
+  if (Date.now() - ttsWantedSent < 120_000) return;
+  ttsWantedSent = Date.now();
+  action({ action: "tts_wanted", wanted: true }).catch(() => {});
+}
+
+async function installNaturalVoice() {
+  const ok = confirm(
+    "Download a natural-sounding voice (Kokoro)?\n\nAbout 350 MB, installed once on the computer running AMF. " +
+    "It runs there, and nothing is sent anywhere. Needs Python 3 with venv.",
+  );
+  if (!ok) return false;
+  try {
+    await action({ action: "setup_tts" });
+  } catch (e) {
+    toast(e.message, true);
+    return false;
+  }
+  return true;
+}
+
+// The menu entry: switch the natural voice on (installing it first, after
+// asking) or off (which stops AMF's service).
+async function toggleNatural() {
+  const needsInstall = ["not_installed", "failed"].includes(tts.state);
+  if (naturalOn() && !needsInstall) {
+    storageSet(NATURAL_KEY, "off");
+    stopSpeaking();
+    ttsAnnounce = false;
+    await syncTtsWanted({ turnedOff: true });
+    renderOverlayMenu();
+    return;
+  }
+  if (needsInstall && !(await installNaturalVoice())) return;
+  storageSet(NATURAL_KEY, "on");
+  ttsAnnounce = true;
+  ttsWantedSent = 0;
+  await refreshTts(true);
+  await syncTtsWanted();
+  renderOverlayMenu();
+}
+
+// A voice that is installing, or installed and about to start or loading.
+function ttsComingUp() {
+  if (tts.available) return false;
+  return tts.state === "installing" || tts.state === "starting" || (tts.state === "installed" && ttsAnnounce);
+}
+
+// While a voice is coming up, keep the menu's status current, and say when
+// it's ready.
+function pollTtsWhileComingUp() {
+  if (!ttsComingUp() || ttsPoll) return;
+  const giveUp = Date.now() + 15 * 60_000;
+  ttsPoll = setInterval(async () => {
+    await refreshTts(true);
+    if (tts.state === "installed" && ttsAnnounce) syncTtsWanted(); // installed: start it
+    renderOverlayMenu();
+    if (ttsComingUp() && Date.now() < giveUp) return;
+    clearInterval(ttsPoll);
+    ttsPoll = null;
+    if (tts.state === "failed") {
+      ttsAnnounce = false;
+      toast(`Voice setup failed: ${tts.detail}`, true);
+    } else if (tts.available && ttsAnnounce) {
+      ttsAnnounce = false;
+      speak("Natural voice ready.");
+    }
+  }, 1500);
+}
+
+// The install entry's text for the voice's state, or null for no entry.
+function engineEntry() {
+  if (speakMode() === "off" || tts.state === "external") return null;
+  if (!naturalOn()) {
+    return {
+      text: "Natural voice: Off",
+      title: "Free, and it runs on the computer running AMF. Installs about 350 MB the first time.",
+      enabled: true,
+    };
+  }
+  if (tts.available) return { text: "Natural voice: On", title: "Click to turn off", enabled: true };
+  switch (tts.state) {
+    case "not_installed": return { text: "Get the natural voice (≈350 MB)…", enabled: true };
+    case "installing": {
+      const pct = tts.progress == null ? "" : ` ${Math.round(tts.progress * 100)}%`;
+      return { text: `Installing voice…${pct}`, title: tts.detail, enabled: false };
+    }
+    case "installed":
+    case "starting": return { text: "Natural voice starting…", title: "Click to turn off", enabled: true };
+    case "failed": return { text: "Voice setup failed. Try again", title: tts.detail, enabled: true };
+    default: return null;
+  }
+}
+
+// ---- Overlay session menu --------------------------------------------------
+//
+// In overlay mode the toolbar's Prompts, History, Wrap and text-size buttons
+// are folded into one menu (`⋯`). Its entries click the real buttons, which
+// stay in the page, hidden, so there is one implementation of each.
+
+function renderOverlayMenu() {
+  const mode = termMode();
+  $("om-history").textContent = $("history-toggle").textContent === "Live" ? "Back to live" : "History";
+  $("om-refresh").hidden = mode !== "brief";
+  $("om-wrap").hidden = mode !== "simple";
+  $("om-wrap").textContent = $("fit-toggle").textContent === "Wrap" ? "Wrap lines" : "Don't wrap lines";
+  $("om-size").textContent = `${briefFontSize()}`;
+  // Learn whether a speech service is there; redraw if that changes.
+  refreshTts().then((changed) => { if (changed && !$("overlay-menu").hidden) renderOverlayMenu(); });
+  renderSpeechMenu();
+  updateSpeakButtons();
+}
+
+// The Read aloud submenu. A <select> is only rebuilt when its choices change,
+// so a redraw (the voice list loading, an install ticking) doesn't close a
+// dropdown the person has open.
+function fillSelect(select, options, value) {
+  const signature = JSON.stringify(options);
+  if (select.dataset.signature !== signature) {
+    select.replaceChildren(...options.map(([val, label]) => {
+      const option = el("option", null, label);
+      option.value = val;
+      return option;
+    }));
+    select.dataset.signature = signature;
+  }
+  if (select.value !== value) select.value = value;
+}
+
+function renderSpeechMenu() {
+  const mode = speakMode();
+  const available = speechOk || tts.available;
+  $("om-speech-open").hidden = !available;
+  $("om-speech-state").textContent = SPEAK_LABELS[mode];
+  $("om-mode").value = mode;
+  const speaking = mode !== "off";
+  const entry = engineEntry();
+  $("om-engine").hidden = !entry;
+  if (entry) {
+    $("om-engine").textContent = entry.text;
+    $("om-engine").title = entry.title ?? "";
+    $("om-engine").disabled = !entry.enabled;
+  }
+  $("om-voice-field").hidden = !speaking;
+  if (useEngine()) {
+    fillSelect($("om-voice-select"), tts.voices.map((v) => [v, ttsVoiceName(v)]), ttsVoice() ?? "");
+  } else {
+    const voices = speechVoices();
+    fillSelect(
+      $("om-voice-select"),
+      voices.length ? voices.map((v) => [v.name, shortVoiceName(v)]) : [["", "none found"]],
+      chosenVoice()?.name ?? "",
+    );
+  }
+  $("om-rate-row").hidden = !speaking;
+  $("om-rate").textContent = `${speakRate().toFixed(1)}×`;
+  $("om-test").hidden = !speaking;
+}
+
+function showMenuPane(pane) {
+  $("om-main").hidden = pane !== "main";
+  $("om-speech").hidden = pane !== "speech";
+  if (pane === "speech") renderSpeechMenu();
+}
+
+function setOverlayMenu(open) {
+  if (open) {
+    showMenuPane("main");
+    renderOverlayMenu();
+  }
+  $("overlay-menu").hidden = !open;
+  $("overlay-menu-btn").setAttribute("aria-expanded", String(open));
+}
+
+$("overlay-menu-btn").addEventListener("click", (event) => {
+  event.stopPropagation();
+  setOverlayMenu($("overlay-menu").hidden);
+});
+$("overlay-menu").addEventListener("click", (event) => {
+  // Anything inside the menu (a dropdown included) keeps it open; only the
+  // entries that run something close it.
+  event.stopPropagation();
+  const entry = event.target.closest("button");
+  if (!entry) return;
+  const real = { prompts: "prompts-open", history: "history-toggle", refresh: "brief-refresh", wrap: "fit-toggle" }[
+    entry.dataset.menu
+  ];
+  if (entry.id === "om-down") bumpFont(-1);
+  else if (entry.id === "om-up") bumpFont(1);
+  else if (entry.id === "om-rate-down") bumpSpeakRate(-0.1);
+  else if (entry.id === "om-rate-up") bumpSpeakRate(0.1);
+  else if (entry.dataset.menu === "speech") showMenuPane("speech");
+  else if (entry.dataset.menu === "back") showMenuPane("main");
+  else if (entry.dataset.menu === "engine") toggleNatural();
+  else if (entry.dataset.menu === "test") speak("AMF is reading summaries aloud.");
+  if (!real) return;
+  setOverlayMenu(false);
+  $(real).click();
+});
+$("om-mode").addEventListener("change", (event) => setSpeakMode(event.target.value));
+$("om-voice-select").addEventListener("change", (event) => chooseVoice(event.target.value));
+document.addEventListener("click", () => setOverlayMenu(false));
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && !$("overlay-menu").hidden) {
+    if (!$("om-speech").hidden) {
+      showMenuPane("main");
+      return;
+    }
+    setOverlayMenu(false);
+    $("overlay-menu-btn").focus();
+  }
+});
+
+// ---- Brief -----------------------------------------------------------------
+//
+// A few readable lines on where the session stands (`summarize_session`, a
+// headless run on the desktop), instead of the terminal. It refreshes once
+// the screen has changed and then held still for BRIEF_SETTLE_MS, which is
+// when an agent has finished a turn or stopped to ask. AMF reuses a brief
+// while the terminal is unchanged, and this page asks at most once per
+// BRIEF_MIN_GAP_MS on its own, so a working agent costs few runs.
+
+const BRIEF_SETTLE_MS = 3000;
+const BRIEF_MIN_GAP_MS = 20000;
+
+function newBrief() {
+  return { text: "", at: 0, error: null, pending: false, dirty: false, lastAnsi: null, timer: null, lastRun: 0, spoken: null };
+}
+
+function noteFrameForBrief(current) {
+  const brief = current.brief;
+  if (brief.lastAnsi === current.frame.ansi) return;
+  const first = brief.lastAnsi == null;
+  brief.lastAnsi = current.frame.ansi;
+  brief.dirty = true;
+  if (termMode() !== "brief") return;
+  clearTimeout(brief.timer);
+  brief.timer = setTimeout(() => autoBrief(current), first ? 0 : BRIEF_SETTLE_MS);
+  if (!first) renderBrief();
+}
+
+function autoBrief(current) {
+  const brief = current.brief;
+  if (term !== current || termMode() !== "brief" || !brief.dirty || brief.pending) return;
+  const wait = brief.lastRun + BRIEF_MIN_GAP_MS - Date.now();
+  clearTimeout(brief.timer);
+  if (wait > 0) {
+    brief.timer = setTimeout(() => autoBrief(current), wait);
+    return;
+  }
+  requestBrief(current);
+}
+
+async function requestBrief(current, { manual = false } = {}) {
+  const brief = current.brief;
+  if (brief.pending) return;
+  brief.pending = true;
+  brief.dirty = false;
+  brief.lastRun = Date.now();
+  renderBrief();
+  try {
+    const reply = await action({ action: "summarize_session", session_id: current.sessionId });
+    brief.text = reply?.brief ?? "";
+    brief.at = Date.now();
+    brief.cost = reply?.cost_usd ?? 0;
+    brief.cached = !!reply?.cached;
+    if (!brief.cached) brief.totalCost = (brief.totalCost ?? 0) + brief.cost;
+    brief.error = null;
+  } catch (e) {
+    brief.error = e.message;
+  }
+  brief.pending = false;
+  if (term !== current) return;
+  renderBrief();
+  if (manual && brief.text && !brief.error && speakMode() !== "off") {
+    brief.spoken = brief.text;
+    speak(brief.text, { brief: true });
+  } else {
+    maybeSpeak(current);
+  }
+  // The screen moved while this ran: brief again once it settles.
+  if (brief.dirty) {
+    clearTimeout(brief.timer);
+    brief.timer = setTimeout(() => autoBrief(current), BRIEF_SETTLE_MS);
+  }
+}
+
+// Briefs cost a fraction of a cent, so show enough digits to tell them apart.
+function formatBriefCost(usd) {
+  if (usd < 0.0001) return "<$0.0001";
+  if (usd < 0.01) return `$${usd.toFixed(4)}`;
+  return `$${usd.toFixed(2)}`;
+}
+
+function renderBrief() {
+  const brief = term?.brief;
+  if (!brief) return;
+  renderBriefText(brief.text || (brief.pending ? "" : brief.error ?? ""));
+  let meta = "";
+  if (brief.pending) meta = "Summarizing…";
+  else if (brief.error && brief.text) meta = brief.error;
+  else if (brief.dirty && brief.text) meta = "Working…";
+  else if (brief.at) {
+    meta = `Updated ${new Date(brief.at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`;
+    meta += ` · ~${formatBriefCost(brief.cost)}${brief.cached ? " (reused)" : ""}`;
+    if (brief.totalCost > brief.cost || (brief.cached && brief.totalCost > 0)) {
+      meta += ` · ${formatBriefCost(brief.totalCost)} total`;
+    }
+  }
+  $("brief-meta").textContent = meta;
+  $("brief-meta").title = meta;
+  $("brief").classList.toggle("stale", brief.pending || (brief.dirty && !!brief.text));
+  $("brief-refresh").disabled = brief.pending;
+  updateSpeakButtons();
 }
 
 function renderFrame() {
@@ -1216,6 +2150,58 @@ function autosize(box) {
   box.style.height = `${Math.min(box.scrollHeight, window.innerHeight * 0.3)}px`;
 }
 
+// ---- Pasting images ------------------------------------------------------
+//
+// Ctrl+V with a screenshot on the clipboard (Win+Shift+S, Print Screen) adds
+// the image to the open agent session, as if pasted at the desk: AMF puts it
+// on its computer's clipboard and presses Ctrl+V in the session
+// (`app/remote_image.rs`). Nothing is sent; the reply box stays yours. Text
+// on the clipboard wins, so copying from a page or spreadsheet still pastes
+// text.
+
+const IMAGE_TYPES = ["image/png", "image/jpeg", "image/webp", "image/gif"];
+let imageUploading = false;
+
+function clipboardImage(event) {
+  const data = event.clipboardData;
+  if (!data || data.getData("text/plain")) return null;
+  return [...data.files].find((file) => IMAGE_TYPES.includes(file.type)) ?? null;
+}
+
+async function pasteImage(file) {
+  const current = term;
+  if (!current || current.gone) return;
+  if (imageUploading) {
+    toast("Still adding the last image…");
+    return;
+  }
+  imageUploading = true;
+  toast("Adding image…");
+  try {
+    const response = await fetch(`/sessions/${encodeURIComponent(current.sessionId)}/image`, {
+      method: "POST",
+      headers: authHeaders({ "Content-Type": file.type }),
+      body: file,
+    });
+    if (handleUnauthorized(response)) throw new Error("This device is no longer paired.");
+    if (!response.ok) throw new Error(await responseError(response));
+    toast((await response.json()).message);
+    $("send-text").focus();
+  } catch (e) {
+    toast(e.message, true);
+  } finally {
+    imageUploading = false;
+  }
+}
+
+document.addEventListener("paste", (event) => {
+  if ($("view-session").hidden) return;
+  const file = clipboardImage(event);
+  if (!file) return;
+  event.preventDefault();
+  pasteImage(file);
+});
+
 // ---- Push notifications -------------------------------------------------
 //
 // AMF pushes when a feature starts needing attention (`app/remote_push.rs`).
@@ -1357,7 +2343,8 @@ $("pair-form").addEventListener("submit", pair);
 $("back").addEventListener("click", () => {
   const { kind, id } = currentRoute();
   if (kind === "s") {
-    const found = findSession(id);
+    // The overlay opens sessions straight from its list, so Back returns there.
+    const found = overlayOn() ? null : findSession(id);
     navigate(found ? `#/f/${encodeURIComponent(found.feature.feature_id)}` : "#/");
   } else if (kind === "d" || kind === "t") {
     navigate(`#/f/${encodeURIComponent(id)}`);
@@ -1407,6 +2394,25 @@ document.querySelectorAll("[data-add]").forEach((button) => {
   });
 });
 
+$("mode-brief").addEventListener("click", () => { storageSet(TERM_MODE_KEY, "brief"); applyTermMode(); });
+$("brief-read").addEventListener("click", () => {
+  if (!term?.brief.text) return;
+  term.brief.spoken = term.brief.text;
+  speak(term.brief.text, { brief: true });
+});
+$("brief-stop").addEventListener("click", stopSpeaking);
+// The overlay app's read hotkey calls this: stop if it's reading, else read
+// the brief on screen again. Works while locked, when the buttons can't be
+// clicked.
+window.amfToggleRead = () => {
+  if (speaking) {
+    stopSpeaking();
+  } else if (term?.brief.text && speakMode() !== "off") {
+    term.brief.spoken = term.brief.text;
+    speak(term.brief.text, { brief: true });
+  }
+};
+$("brief-refresh").addEventListener("click", () => { if (term) requestBrief(term, { manual: true }); });
 $("mode-simple").addEventListener("click", () => { storageSet(TERM_MODE_KEY, "simple"); applyTermMode(); });
 $("mode-full").addEventListener("click", () => { storageSet(TERM_MODE_KEY, "full"); applyTermMode(); });
 $("fit-toggle").addEventListener("click", () => {
@@ -1463,6 +2469,10 @@ $("unpair").addEventListener("click", async () => {
   route();
 });
 
+document.documentElement.addEventListener("animationend", (e) => {
+  if (e.animationName === "overlay-flash") document.documentElement.classList.remove("overlay-flash");
+});
+
 window.addEventListener("hashchange", route);
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) {
@@ -1478,6 +2488,8 @@ document.addEventListener("visibilitychange", () => {
   }
 });
 
+applyOverlayParam();
+document.documentElement.classList.toggle("overlay", overlayOn());
 route();
 
 // Service workers need a secure context (HTTPS or localhost). Over plain

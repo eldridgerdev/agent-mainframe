@@ -259,7 +259,48 @@ pub enum RemoteAction {
         #[serde(default)]
         values: HashMap<String, String>,
     },
+    /// A few readable lines on where a session stands (`session.brief`),
+    /// for a window too small to read the terminal in. Replies
+    /// `{brief}`. Answered off the main loop: see `app/remote_brief.rs`.
+    SummarizeSession {
+        session_id: String,
+    },
+    /// Put an image into an agent session's input, as if pasted with
+    /// Ctrl+V. The bytes come from `POST /sessions/{id}/image`, not JSON,
+    /// so a JSON body leaves them empty and is refused. Answered off the
+    /// main loop: see `app/remote_image.rs`.
+    PasteImage {
+        session_id: String,
+        mime: String,
+        #[serde(skip)]
+        data: ImageBytes,
+    },
+    /// Install the natural read-aloud voice (Kokoro). The page asks the
+    /// person first: it downloads about 350 MB. Progress is on `GET /tts`.
+    SetupTts,
+    /// Read-aloud is on (start the speech service, keep it up) or off.
+    TtsWanted {
+        wanted: bool,
+    },
 }
+
+/// Image bytes carried by a [`RemoteAction`]. `Debug` prints the size, not
+/// the bytes: actions are logged.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct ImageBytes(pub std::sync::Arc<Vec<u8>>);
+
+impl std::fmt::Debug for ImageBytes {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "<{} bytes>", self.0.len())
+    }
+}
+
+/// The largest image `POST /sessions/{id}/image` accepts. A full-screen
+/// PNG screenshot is a few MB; this leaves room for a 4K one.
+pub const MAX_IMAGE_BYTES: usize = 16 * 1024 * 1024;
+
+/// Image types the page may send (`Content-Type` of the request).
+pub const IMAGE_MIME_TYPES: [&str; 4] = ["image/png", "image/jpeg", "image/webp", "image/gif"];
 
 pub struct RemoteCommand {
     pub device_id: String,
@@ -428,6 +469,7 @@ pub fn start(bind_addr: SocketAddr, config: ServerConfig) -> RemoteServerHandle 
                 command_tx,
                 vapid_public_key: config.vapid_public_key.map(Arc::from),
                 pane_io: config.pane_io,
+                tts: config.tts,
             };
             runtime.block_on(run_server(
                 bind_addr,
@@ -460,6 +502,9 @@ pub struct ServerConfig {
     pub vapid_public_key: Option<String>,
     /// How terminal sockets reach tmux.
     pub pane_io: Arc<dyn PaneIo>,
+    /// The managed speech service `/tts` reports on and forwards to
+    /// (`tts_service.rs`).
+    pub tts: crate::tts_service::SharedTts,
 }
 
 /// State shared across axum handlers. The `mpsc` senders/handles here are
@@ -482,6 +527,7 @@ struct ServerState {
     command_tx: tokio::sync::mpsc::UnboundedSender<RemoteCommand>,
     vapid_public_key: Option<Arc<str>>,
     pane_io: Arc<dyn PaneIo>,
+    tts: crate::tts_service::SharedTts,
 }
 
 /// What a terminal socket sees of the server: the auth table and the
@@ -569,6 +615,18 @@ async fn run_server(
         .route(
             "/actions",
             axum::routing::post(action_handler).route_layer(device_auth()),
+        )
+        .route(
+            "/sessions/{session_id}/image",
+            axum::routing::post(image_handler)
+                .layer(axum::extract::DefaultBodyLimit::max(MAX_IMAGE_BYTES))
+                .route_layer(device_auth()),
+        )
+        .route(
+            "/tts",
+            axum::routing::get(tts_info_handler)
+                .post(tts_handler)
+                .route_layer(device_auth()),
         )
         // Authenticates inside the socket (first message), not by header:
         // see `remote_terminal::ClientMessage::Auth`.
@@ -898,6 +956,162 @@ async fn action_handler(
     }
 }
 
+/// A pasted screenshot: the raw image as the body, its type as the
+/// `Content-Type`. Checked here so nothing odd reaches the main loop.
+async fn image_handler(
+    State(state): State<ServerState>,
+    Extension(device): Extension<AuthorizedDevice>,
+    Path(session_id): Path<String>,
+    headers: axum::http::HeaderMap,
+    body: axum::body::Bytes,
+) -> Response {
+    let mime = headers
+        .get(axum::http::header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .map(|value| value.split(';').next().unwrap_or("").trim().to_lowercase())
+        .unwrap_or_default();
+    if !IMAGE_MIME_TYPES.contains(&mime.as_str()) {
+        return bad_request_response("That isn't a PNG, JPEG, WebP or GIF image.");
+    }
+    if body.is_empty() {
+        return bad_request_response("The image is empty.");
+    }
+    let (reply_tx, reply_rx) = tokio::sync::oneshot::channel();
+    let command = RemoteCommand {
+        device_id: device.device_id,
+        action: RemoteAction::PasteImage {
+            session_id,
+            mime,
+            data: ImageBytes(Arc::new(body.to_vec())),
+        },
+        reply: reply_tx,
+    };
+    if state.command_tx.send(command).is_err() {
+        return unavailable_response();
+    }
+    match tokio::time::timeout(ACTION_REPLY_TIMEOUT, reply_rx).await {
+        Ok(Ok(Ok(message))) => Json(serde_json::json!({"message": message})).into_response(),
+        Ok(Ok(Err(reason))) => push_error_response(&reason),
+        _ => unavailable_response(),
+    }
+}
+
+/// How long AMF waits on the speech service before giving up on a clip.
+const TTS_TIMEOUT: Duration = Duration::from_secs(60);
+/// The longest text one `/tts` request speaks. The page sends a sentence or
+/// two at a time so the first one can play while the rest are made.
+const TTS_MAX_CHARS: usize = 1000;
+
+#[derive(Debug, Deserialize)]
+struct TtsRequest {
+    text: String,
+    voice: Option<String>,
+    speed: Option<f64>,
+}
+
+/// What the page needs to decide how to speak: `{available, voices, state,
+/// detail, progress}`. `available` means a speech service answered just now;
+/// `state` and `detail` describe the managed install for the menu.
+async fn tts_info_handler(State(state): State<ServerState>) -> Response {
+    let (url, managed, detail, progress) = {
+        let shared = state.tts.lock();
+        (
+            shared.url.clone(),
+            shared.state,
+            shared.detail.clone(),
+            shared.progress,
+        )
+    };
+    let voices = match url {
+        Some(base) => tokio::task::spawn_blocking(move || -> Option<Vec<String>> {
+            let mut response = ureq::get(format!("{base}/voices"))
+                .config()
+                .timeout_global(Some(Duration::from_secs(2)))
+                .build()
+                .call()
+                .ok()?;
+            serde_json::from_str(&response.body_mut().read_to_string().ok()?).ok()
+        })
+        .await
+        .ok()
+        .flatten(),
+        None => None,
+    };
+    Json(serde_json::json!({
+        "available": voices.is_some(),
+        "voices": voices.unwrap_or_default(),
+        "state": managed,
+        "detail": detail,
+        "progress": progress,
+    }))
+    .into_response()
+}
+
+/// Speak one piece of text through the configured service: the audio comes
+/// back as the response body (`audio/wav`).
+async fn tts_handler(
+    State(state): State<ServerState>,
+    Json(request): Json<TtsRequest>,
+) -> Response {
+    let base = {
+        let mut shared = state.tts.lock();
+        // Speaking keeps a managed service running.
+        shared.last_used = Some(std::time::Instant::now());
+        shared.url.clone()
+    };
+    let Some(base) = base else {
+        return bad_request_response("No speech service is running.");
+    };
+    let text = request.text.trim();
+    if text.is_empty() || text.chars().count() > TTS_MAX_CHARS {
+        return bad_request_response("The text to speak is empty or too long.");
+    }
+    let voice_ok = |voice: &str| {
+        !voice.is_empty()
+            && voice.len() <= 40
+            && voice
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+    };
+    if request
+        .voice
+        .as_deref()
+        .is_some_and(|voice| !voice_ok(voice))
+    {
+        return bad_request_response("That isn't a voice name.");
+    }
+    let body = serde_json::json!({
+        "text": text,
+        "voice": request.voice,
+        "speed": request.speed.map(|speed| speed.clamp(0.5, 2.0)),
+    })
+    .to_string();
+    let audio = tokio::task::spawn_blocking(move || -> Result<Vec<u8>, String> {
+        let mut response = ureq::post(format!("{base}/speak"))
+            .header("Content-Type", "application/json")
+            .config()
+            .timeout_global(Some(TTS_TIMEOUT))
+            .build()
+            .send(body)
+            .map_err(|e| format!("The speech service didn't answer: {e}"))?;
+        response
+            .body_mut()
+            .with_config()
+            .limit(MAX_TTS_AUDIO_BYTES)
+            .read_to_vec()
+            .map_err(|e| format!("The speech service's reply was unusable: {e}"))
+    })
+    .await;
+    match audio {
+        Ok(Ok(audio)) => ([(axum::http::header::CONTENT_TYPE, "audio/wav")], audio).into_response(),
+        Ok(Err(reason)) => push_error_response(&reason),
+        Err(_) => unavailable_response(),
+    }
+}
+
+/// The largest clip taken from the speech service (~10 minutes of 24 kHz audio).
+const MAX_TTS_AUDIO_BYTES: u64 = 32 * 1024 * 1024;
+
 async fn push_key_handler(State(state): State<ServerState>) -> Response {
     match &state.vapid_public_key {
         Some(key) => Json(serde_json::json!({"public_key": key.as_ref()})).into_response(),
@@ -1222,6 +1436,203 @@ mod tests {
         handle.stop();
     }
 
+    #[test]
+    fn the_image_route_checks_the_upload_and_forwards_it_as_a_paste() {
+        let mut handle = start(any_local_addr(), test_config(None));
+        let addr = wait_for_started(&handle);
+        let url = format!("http://{addr}/sessions/s1/image");
+        let unauthenticated = ureq::post(&url)
+            .content_type("image/png")
+            .send(vec![1u8, 2, 3]);
+        assert!(matches!(unauthenticated, Err(ureq::Error::StatusCode(401))));
+        let token = publish_one_authorized_device(&handle, addr);
+        let bearer = format!("Bearer {token}");
+
+        // Refused before reaching the main loop: not an image, or empty.
+        let not_an_image = ureq::post(&url)
+            .header("Authorization", &bearer)
+            .content_type("text/html")
+            .send(vec![1u8, 2, 3]);
+        assert!(matches!(not_an_image, Err(ureq::Error::StatusCode(400))));
+        let empty = ureq::post(&url)
+            .header("Authorization", &bearer)
+            .content_type("image/png")
+            .send(Vec::<u8>::new());
+        assert!(matches!(empty, Err(ureq::Error::StatusCode(400))));
+        let too_large = ureq::post(&url)
+            .header("Authorization", &bearer)
+            .content_type("image/png")
+            .send(vec![0u8; MAX_IMAGE_BYTES + 1]);
+        assert!(matches!(too_large, Err(ureq::Error::StatusCode(413))));
+        assert!(handle.try_recv_command().is_none());
+
+        // A real one reaches the main loop, with its bytes and type, as the
+        // authenticated device; the main loop's answer is relayed.
+        let client = std::thread::spawn(move || {
+            ureq::post(url)
+                .header("Authorization", bearer)
+                .content_type("image/png; charset=binary")
+                .send(vec![9u8; 2_500_000])
+        });
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        let command = loop {
+            if let Some(command) = handle.try_recv_command() {
+                break command;
+            }
+            assert!(std::time::Instant::now() < deadline, "no command");
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        assert_eq!(command.device_id, "dev-1");
+        let RemoteAction::PasteImage {
+            session_id,
+            mime,
+            data,
+        } = command.action
+        else {
+            panic!("not a paste");
+        };
+        assert_eq!((session_id.as_str(), mime.as_str()), ("s1", "image/png"));
+        assert_eq!(data.0.len(), 2_500_000, "bigger than a JSON body may be");
+        command.reply.send(Ok(serde_json::json!("added"))).unwrap();
+        let mut response = client.join().unwrap().unwrap();
+        assert!(
+            response
+                .body_mut()
+                .read_to_string()
+                .unwrap()
+                .contains("added")
+        );
+        handle.stop();
+    }
+
+    /// A stand-in speech service: answers `GET /voices` and `POST /speak`,
+    /// and records the bodies it was sent. Serves until the test ends.
+    fn fake_speech_service() -> (String, Arc<Mutex<Vec<String>>>) {
+        use std::io::{BufRead, BufReader, Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let log = seen.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let mut reader = BufReader::new(stream);
+                let mut request_line = String::new();
+                reader.read_line(&mut request_line).unwrap();
+                let mut length = 0;
+                loop {
+                    let mut header = String::new();
+                    reader.read_line(&mut header).unwrap();
+                    if header.trim().is_empty() {
+                        break;
+                    }
+                    if let Some(value) = header.to_lowercase().strip_prefix("content-length:") {
+                        length = value.trim().parse().unwrap();
+                    }
+                }
+                let mut body = vec![0; length];
+                reader.read_exact(&mut body).unwrap();
+                let (content_type, payload): (&str, Vec<u8>) = if request_line.contains("/voices") {
+                    ("application/json", br#"["af_heart","am_adam"]"#.to_vec())
+                } else {
+                    log.lock().unwrap().push(String::from_utf8(body).unwrap());
+                    ("audio/wav", b"RIFFfake-audio".to_vec())
+                };
+                let mut stream = reader.into_inner();
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    payload.len()
+                );
+                let _ = stream.write_all(&payload);
+            }
+        });
+        (url, seen)
+    }
+
+    #[test]
+    fn tts_reports_whether_a_speech_service_is_there_and_forwards_text_to_it() {
+        // No service configured: nothing to use, and nothing to forward to.
+        let mut plain = start(any_local_addr(), test_config(None));
+        let addr = wait_for_started(&plain);
+        let token = publish_one_authorized_device(&plain, addr);
+        let bearer = format!("Bearer {token}");
+        let mut info = ureq::get(format!("http://{addr}/tts"))
+            .header("Authorization", &bearer)
+            .call()
+            .unwrap();
+        let info: serde_json::Value =
+            serde_json::from_str(&info.body_mut().read_to_string().unwrap()).unwrap();
+        assert_eq!(info["available"], false);
+        assert_eq!(
+            info["state"], "not_installed",
+            "the menu offers the install"
+        );
+        let none = ureq::post(format!("http://{addr}/tts"))
+            .header("Authorization", &bearer)
+            .content_type("application/json")
+            .send(r#"{"text":"hi"}"#);
+        assert!(matches!(none, Err(ureq::Error::StatusCode(400))));
+        plain.stop();
+
+        let (service, seen) = fake_speech_service();
+        let mut config = test_config(None);
+        let shared = crate::tts_service::SharedTts::new(
+            crate::tts_service::TtsState::Starting,
+            Some(service),
+        );
+        config.tts = shared.clone();
+        let mut handle = start(any_local_addr(), config);
+        let addr = wait_for_started(&handle);
+        let token = publish_one_authorized_device(&handle, addr);
+        let bearer = format!("Bearer {token}");
+        let url = format!("http://{addr}/tts");
+        assert!(matches!(
+            ureq::get(&url).call(),
+            Err(ureq::Error::StatusCode(401))
+        ));
+
+        let mut info = ureq::get(&url)
+            .header("Authorization", &bearer)
+            .call()
+            .unwrap();
+        let info: serde_json::Value =
+            serde_json::from_str(&info.body_mut().read_to_string().unwrap()).unwrap();
+        assert_eq!(info["available"], true);
+        assert_eq!(info["state"], "starting");
+        assert_eq!(info["voices"], serde_json::json!(["af_heart", "am_adam"]));
+
+        let mut spoken = ureq::post(&url)
+            .header("Authorization", &bearer)
+            .content_type("application/json")
+            .send(r#"{"text":"  Hello there. ","voice":"af_heart","speed":9}"#)
+            .unwrap();
+        assert_eq!(spoken.headers()["content-type"], "audio/wav");
+        assert_eq!(spoken.body_mut().read_to_vec().unwrap(), b"RIFFfake-audio");
+        let sent: serde_json::Value = serde_json::from_str(&seen.lock().unwrap()[0]).unwrap();
+        assert_eq!(sent["text"], "Hello there.", "trimmed");
+        assert_eq!(sent["voice"], "af_heart");
+        assert_eq!(sent["speed"], 2.0, "clamped");
+        assert!(
+            shared.lock().last_used.is_some(),
+            "speaking keeps a managed service running"
+        );
+
+        // Refused before reaching the service.
+        for body in [
+            r#"{"text":"  "}"#.to_string(),
+            serde_json::json!({"text": "x".repeat(1001)}).to_string(),
+            r#"{"text":"hi","voice":"../etc/passwd"}"#.to_string(),
+        ] {
+            let refused = ureq::post(&url)
+                .header("Authorization", &bearer)
+                .content_type("application/json")
+                .send(body);
+            assert!(matches!(refused, Err(ureq::Error::StatusCode(400))));
+        }
+        assert_eq!(seen.lock().unwrap().len(), 1);
+        handle.stop();
+    }
+
     struct NoPanes;
 
     impl PaneIo for NoPanes {
@@ -1318,6 +1729,10 @@ mod tests {
             ServerConfig {
                 vapid_public_key: None,
                 pane_io: Arc::new(FakePanes::default()),
+                tts: crate::tts_service::SharedTts::new(
+                    crate::tts_service::TtsState::NotInstalled,
+                    None,
+                ),
             },
         );
         let addr = wait_for_started(&handle);
@@ -1352,6 +1767,10 @@ mod tests {
             ServerConfig {
                 vapid_public_key: None,
                 pane_io: panes.clone(),
+                tts: crate::tts_service::SharedTts::new(
+                    crate::tts_service::TtsState::NotInstalled,
+                    None,
+                ),
             },
         );
         let addr = wait_for_started(&handle);
@@ -1428,6 +1847,10 @@ mod tests {
         ServerConfig {
             vapid_public_key,
             pane_io: Arc::new(NoPanes),
+            tts: crate::tts_service::SharedTts::new(
+                crate::tts_service::TtsState::NotInstalled,
+                None,
+            ),
         }
     }
 

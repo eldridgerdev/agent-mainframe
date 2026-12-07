@@ -10,7 +10,58 @@ are tagged.
 
 ## [Unreleased]
 
-_No unreleased changes yet._
+### Added
+
+- **AMF Overlay (Windows, experimental).** A small always-on-top window showing AMF Remote,
+  for watching and answering agents beside a fullscreen game or app.
+  `Ctrl+Shift+O` shows or hides it. `Ctrl+Shift+K` locks it into a
+  heads-up display: the background disappears, the cards float over the
+  game, and clicks pass through. It lists only the agents that need you and
+  the ones running, with a chip for each live session, in a compact,
+  always-dark layout. AMF Remote shows the same layout at
+  `?overlay=1`. Build it from WSL or Linux with `overlay/build-windows.sh`; see
+  [`overlay/README.md`](overlay/README.md).
+- **Brief view in AMF Remote.** A few readable lines on where an agent
+  stands, and what it's asking, instead of the terminal: handy in a small
+  window. It refreshes after each turn using the session's own harness
+  (Claude uses its fast model), reuses the last brief while the terminal is
+  unchanged, and is the overlay's default. Edit its prompt as
+  `session.brief`.
+- **A menu and text size in the overlay.** The session toolbar is now the
+  Brief/Simple/Full switch and a `⋯` menu holding Prompts, History, Refresh,
+  Wrap and a **Read aloud ›** submenu, so it fits a narrow window instead of
+  scrolling sideways. The menu's **Text size** resizes the whole overlay (the
+  brief, the reply box, the menu and the Simple terminal), and is
+  remembered. Read aloud's *Read* and *Voice* settings are dropdowns. The brief's footer is one compact line.
+- **Read briefs aloud in the overlay (experimental).** A `Read aloud` switch in the `⋯` menu
+  speaks each new brief with the system's text-to-speech voices (free, and
+  nothing leaves your computer): off, only when the agent needs you, or
+  always, with a voice, a speed and a test line. The brief already on screen
+  as you open a session isn't read, and Refresh reads its result.
+- **Follow along, replay and stop.** The word being read aloud is highlighted
+  in the brief (exact with the system voices; with the natural voice the
+  sentence is exact and the word within it is estimated). **▶ Read** reads the
+  brief on screen again and **■ Stop** ends it. `Ctrl+Shift+R`
+  (`--read-key`) does either from anywhere, including while the overlay is
+  locked and click-through.
+- **Natural voices for read-aloud (Kokoro), opt-in from the overlay (experimental).**
+  Switching **Natural voice** on in the overlay's `⋯` menu (off by default,
+  saved per device) has AMF ask, then set up Kokoro, a free CPU-only neural voice, on the computer running AMF, with a
+  progress line in the menu. AMF starts it only while read-aloud and the natural voice are on and stops
+  it about 10 minutes after the last request, when either is turned off, or
+  when AMF quits; it also exits on its own if AMF crashes. The overlay plays
+  it a sentence at a time and falls back to the system voice if it stops
+  answering. Nothing leaves your computer. Needs `python3` with `venv`. Run
+  your own service instead with `remote_tts_url`
+  (`scripts/tts/kokoro-tts.py --serve`).
+- **Paste screenshots into AMF Remote and the overlay.** `Ctrl+V` with an
+  image on the clipboard, in an open Claude Code, Codex, OpenCode or Pi
+  session, adds it to the session's input, ready for your message. Text on
+  the clipboard still pastes as text. AMF puts the image on its computer's
+  clipboard to do this, as the desk's compose box does, so it replaces what
+  was there.
+- AMF Remote's page title now shows how many agents need you, for example
+  `(2) AMF Remote`.
 
 ## [v0.53.0] - 2026-12-01
 

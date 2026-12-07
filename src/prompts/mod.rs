@@ -91,6 +91,9 @@ pub enum PromptId {
     ReviewMemoryAiSummary,
     /// One-line session summary from tmux pane content (`summary.rs`).
     SessionSummary,
+    /// A few readable lines on where one session stands, for AMF Remote's
+    /// Brief view (`summary.rs`, `app/remote_brief.rs`).
+    SessionBrief,
     /// Batched review: one bounded slice of an oversized diff
     /// (`review_batch.rs`).
     ReviewBatch,
@@ -122,7 +125,7 @@ pub enum PromptId {
 
 impl PromptId {
     /// Every registered prompt, in registry (and manager-list) order.
-    pub const ALL: [PromptId; 33] = [
+    pub const ALL: [PromptId; 34] = [
         PromptId::ModelAnalysis,
         PromptId::PlanInterviewRound,
         PromptId::PlanInterviewSynthesis,
@@ -144,6 +147,7 @@ impl PromptId {
         PromptId::ReviewMemoryCompact,
         PromptId::ReviewMemoryAiSummary,
         PromptId::SessionSummary,
+        PromptId::SessionBrief,
         PromptId::ReviewBatch,
         PromptId::ReviewHunkSplit,
         PromptId::ReviewSynthesis,
@@ -183,6 +187,7 @@ impl PromptId {
             PromptId::ReviewMemoryCompact => "review_memory.compact",
             PromptId::ReviewMemoryAiSummary => "review_memory.ai_summary",
             PromptId::SessionSummary => "session.summary",
+            PromptId::SessionBrief => "session.brief",
             PromptId::ReviewBatch => "review.batch",
             PromptId::ReviewHunkSplit => "review.hunk_split",
             PromptId::ReviewSynthesis => "review.synthesis",
@@ -259,7 +264,7 @@ pub fn spec(id: PromptId) -> &'static PromptSpec {
 
 const NO_HARNESS_VARIANTS: &[(AgentKind, &str)] = &[];
 
-static SPECS: [PromptSpec; 33] = [
+static SPECS: [PromptSpec; 34] = [
     PromptSpec {
         id: PromptId::ModelAnalysis,
         title: "Implementation model advice",
@@ -461,6 +466,14 @@ static SPECS: [PromptSpec; 33] = [
         summary: "One-line summary of a session's recent tmux output.",
         placeholders: &["harness_name", "max_chars", "recent_lines"],
         default_template: defaults::SESSION_SUMMARY,
+        harness_variants: NO_HARNESS_VARIANTS,
+    },
+    PromptSpec {
+        id: PromptId::SessionBrief,
+        title: "Session brief",
+        summary: "A few lines on where one session stands, for AMF Remote's Brief view.",
+        placeholders: &["harness_name", "max_chars", "recent_lines"],
+        default_template: defaults::SESSION_BRIEF,
         harness_variants: NO_HARNESS_VARIANTS,
     },
     PromptSpec {

@@ -47,6 +47,21 @@ impl App {
             reply,
         } in commands
         {
+            if let RemoteAction::SummarizeSession { session_id } = &action {
+                self.log_info("remote_actions", format!("Device {device_id}: {action:?}"));
+                self.remote_summarize_session(session_id, reply);
+                continue;
+            }
+            if let RemoteAction::PasteImage {
+                session_id,
+                mime,
+                data,
+            } = &action
+            {
+                self.log_info("remote_actions", format!("Device {device_id}: {action:?}"));
+                self.remote_paste_image(session_id, mime, data.clone(), reply);
+                continue;
+            }
             let result = self.apply_remote_action(action.clone());
             match &result {
                 Ok(_) => self.log_info("remote_actions", format!("Device {device_id}: {action:?}")),
@@ -125,6 +140,19 @@ impl App {
                 Ok(Value::String(crate::prompt_library::render_template(
                     &body, &values,
                 )))
+            }
+            // Runs a headless model, so `drain_remote_commands` answers it
+            // from a worker thread instead.
+            RemoteAction::SummarizeSession { .. } => {
+                Err("Summaries are answered asynchronously.".into())
+            }
+            // Waits on the harness to take the image, so
+            // `drain_remote_commands` answers it from a worker thread.
+            RemoteAction::PasteImage { .. } => Err("Images are pasted asynchronously.".into()),
+            RemoteAction::SetupTts => self.tts.begin_install().map(Value::String),
+            RemoteAction::TtsWanted { wanted } => {
+                self.tts.set_wanted(wanted, std::time::Instant::now());
+                Ok(Value::Null)
             }
         };
         // Adding a session moves the dashboard cursor onto it; a phone

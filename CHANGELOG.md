@@ -54,7 +54,8 @@ are tagged.
   answering. Nothing leaves your computer. Needs `python3` with `venv`. Run
   your own service instead with `remote_tts_url`
   (`scripts/tts/kokoro-tts.py --serve`).
-- **Point the overlay at another computer.** **Switch computer** or
+- **Point the overlay at another computer.** The window has a **Menu** with
+  every action. **Switch computer** there or
   `Ctrl+Shift+H` (`--home-key`) opens a Computers screen: this computer, recent
   ones, or a new address. The choice is remembered. **Disconnect** unpairs from
   the computer on screen, and **Full view** / **Compact view** switches between

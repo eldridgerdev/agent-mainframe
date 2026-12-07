@@ -31,6 +31,7 @@ mod app {
 
     use global_hotkey::hotkey::HotKey;
     use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
+    use muda::{Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
     use tao::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
     use tao::event::{Event, WindowEvent};
     use tao::event_loop::{ControlFlow, EventLoopBuilder};
@@ -60,6 +61,12 @@ mod app {
     const KEY_RGB: (u8, u8, u8) = (1, 2, 3);
     const TITLE: &str = "AMF Overlay";
     /// How a second launch finds the running overlay's window.
+    /// Menu entries that act on the page. They use only what any AMF with the
+    /// overlay layout has, so they work against an older one too.
+    const TOGGLE_LAYOUT_SCRIPT: &str = "(()=>{const k='amf-remote-overlay';\
+        if(sessionStorage.getItem(k)==='on')sessionStorage.removeItem(k);\
+        else sessionStorage.setItem(k,'on');location.reload();})()";
+    const DISCONNECT_SCRIPT: &str = "document.getElementById('unpair')?.click()";
     const WINDOW_CLASS: &str = "AMFOverlayWindow";
     const LOCKED_SUFFIX: &str = " · locked";
 
@@ -93,13 +100,106 @@ Keys use the W3C code names, e.g. alt+shift+F9, ctrl+Backquote.";
         locked_alpha: u8,
     }
 
+    #[derive(Debug, Clone, Copy)]
+    enum Action {
+        Computers,
+        Layout,
+        Disconnect,
+        Lock,
+        Read,
+        Reload,
+        Hide,
+        Quit,
+    }
+
+    impl Action {
+        const ALL: [Action; 8] = [
+            Action::Computers,
+            Action::Layout,
+            Action::Disconnect,
+            Action::Lock,
+            Action::Read,
+            Action::Reload,
+            Action::Hide,
+            Action::Quit,
+        ];
+
+        fn id(self) -> String {
+            format!("{self:?}")
+        }
+    }
+
+    /// "ctrl+shift+KeyK" as a menu shows it: "Ctrl+Shift+K".
+    pub(crate) fn key_label(keys: &str) -> String {
+        keys.split('+')
+            .map(|part| {
+                let part = part.strip_prefix("Key").unwrap_or(part);
+                let mut chars = part.chars();
+                chars
+                    .next()
+                    .map(|first| first.to_uppercase().chain(chars).collect::<String>())
+                    .unwrap_or_default()
+            })
+            .collect::<Vec<_>>()
+            .join("+")
+    }
+
+    /// The window's menu bar, so nothing depends on knowing a hotkey. Locked
+    /// hides it, along with the title bar.
+    fn build_menu(options: &Options) -> Result<Menu, muda::Error> {
+        // A tab puts the hotkey in the menu's right column. These are labels
+        // only: the global hotkeys do the work.
+        let item = |action: Action, text: &str, keys: Option<&str>| {
+            let text = match keys {
+                Some(keys) => format!("{text}\t{}", key_label(keys)),
+                None => text.to_string(),
+            };
+            MenuItem::with_id(action.id(), text, true, None)
+        };
+        let computers = item(
+            Action::Computers,
+            "Switch computer\u{2026}",
+            Some(&options.home_key_name),
+        );
+        let layout = item(Action::Layout, "Full / compact view", None);
+        let disconnect = item(Action::Disconnect, "Disconnect (unpair)\u{2026}", None);
+        let lock = item(Action::Lock, "Lock", Some(&options.lock_key_name));
+        let read = item(
+            Action::Read,
+            "Stop / replay read aloud",
+            Some(&options.read_key_name),
+        );
+        let reload = item(Action::Reload, "Reload", None);
+        let hide = item(Action::Hide, "Hide", Some(&options.show_key_name));
+        let quit = item(Action::Quit, "Quit", None);
+        let entries = Submenu::with_items(
+            "Menu",
+            true,
+            &[
+                &computers,
+                &layout,
+                &disconnect,
+                &PredefinedMenuItem::separator(),
+                &lock,
+                &read,
+                &reload,
+                &hide,
+                &PredefinedMenuItem::separator(),
+                &quit,
+            ],
+        )?;
+        let menu = Menu::new();
+        menu.append(&entries)?;
+        Ok(menu)
+    }
+
     #[derive(Debug)]
     enum UserEvent {
         HotKey(GlobalHotKeyEvent),
         Title(String),
         PageLoaded,
-        /// The page or the home hotkey asked for the Computers screen.
-        ChooseComputer,
+        /// From a hotkey, the menu or (for `Computers`) the page.
+        Do(Action),
         /// An address chosen on that screen.
         Connect(String),
     }
@@ -268,7 +368,16 @@ Keys use the W3C code names, e.g. alt+shift+F9, ctrl+Backquote.";
     /// Unlocked: a normal window with a title bar to move, resize and click.
     /// Locked: frameless and click-through, a heads-up display. The page
     /// hides its controls to match (see `page_state_script`).
-    fn set_locked(window: &Window, page_title: &str, locked: bool, alpha: u8) {
+    fn set_locked(window: &Window, menu: &Menu, page_title: &str, locked: bool, alpha: u8) {
+        let hwnd = window.hwnd();
+        // SAFETY: `hwnd` is this live window, which the menu was added to.
+        let _ = unsafe {
+            if locked {
+                menu.hide_for_hwnd(hwnd)
+            } else {
+                menu.show_for_hwnd(hwnd)
+            }
+        };
         window.set_decorations(!locked);
         window.set_undecorated_shadow(!locked);
         let _ = window.set_ignore_cursor_events(locked);
@@ -376,6 +485,20 @@ Keys use the W3C code names, e.g. alt+shift+F9, ctrl+Backquote.";
             .with_min_inner_size(LogicalSize::new(260.0, 240.0))
             .build(&event_loop)
             .map_err(|e| format!("Could not open the window: {e}"))?;
+        // Before restoring the size, so the menu bar is counted in it.
+        let menu = build_menu(&options).map_err(|e| format!("Could not build the menu: {e}"))?;
+        // SAFETY: the window outlives the menu; both live in the event loop.
+        unsafe { menu.init_for_hwnd(window.hwnd()) }
+            .map_err(|e| format!("Could not add the menu: {e}"))?;
+        // muda wants a `Sync` handler; the proxy alone isn't.
+        let menu_proxy = Mutex::new(event_loop.create_proxy());
+        MenuEvent::set_event_handler(Some(Arc::new(move |event: MenuEvent| {
+            if let Some(action) = Action::ALL.into_iter().find(|a| event.id == a.id())
+                && let Ok(proxy) = menu_proxy.lock()
+            {
+                let _ = proxy.send_event(UserEvent::Do(action));
+            }
+        })));
         if let Some((pos, size)) = load_geometry()
             && on_a_monitor(&window, pos, size)
         {
@@ -416,7 +539,7 @@ Keys use the W3C code names, e.g. alt+shift+F9, ctrl+Backquote.";
                     origin(&request.uri().to_string()) == origin(address::CONNECT_URL);
                 let message = request.body();
                 if message == "choose-computer" {
-                    let _ = ipc_proxy.send_event(UserEvent::ChooseComputer);
+                    let _ = ipc_proxy.send_event(UserEvent::Do(Action::Computers));
                 } else if let Some(to) = message.strip_prefix("connect:")
                     && from_screen
                 {
@@ -482,7 +605,7 @@ Keys use the W3C code names, e.g. alt+shift+F9, ctrl+Backquote.";
             options.read_key.id(),
             options.home_key.id(),
         );
-        let home_proxy = event_loop.create_proxy();
+        let action_proxy = event_loop.create_proxy();
         let mut locked = false;
         let mut page_title = String::new();
 
@@ -490,18 +613,32 @@ Keys use the W3C code names, e.g. alt+shift+F9, ctrl+Backquote.";
             *control_flow = ControlFlow::Wait;
             // The loop owns these: dropping them would close the page and
             // unregister the hotkeys.
-            let _ = (&webview, &hotkeys, &context);
+            let _ = (&webview, &hotkeys, &context, &menu);
             match event {
                 Event::UserEvent(UserEvent::HotKey(e)) if e.state == HotKeyState::Pressed => {
+                    let action = [
+                        (show_id, Action::Hide),
+                        (lock_id, Action::Lock),
+                        (read_id, Action::Read),
+                        (home_id, Action::Computers),
+                    ]
+                    .into_iter()
+                    .find(|(id, _)| *id == e.id);
+                    if let Some((_, action)) = action {
+                        let _ = action_proxy.send_event(UserEvent::Do(action));
+                    }
+                }
+                Event::UserEvent(UserEvent::Do(action)) => match action {
                     // Ask the window rather than tracking it: a second
                     // launch can show it too (see `already_running`).
-                    if e.id == show_id {
+                    Action::Hide => {
                         let visible = !window.is_visible();
                         window.set_visible(visible);
                         if visible && !locked {
                             window.set_focus();
                         }
-                    } else if e.id == lock_id {
+                    }
+                    Action::Lock => {
                         locked = !locked;
                         window.set_visible(true);
                         let alpha = if locked {
@@ -509,26 +646,38 @@ Keys use the W3C code names, e.g. alt+shift+F9, ctrl+Backquote.";
                         } else {
                             UNLOCKED_ALPHA
                         };
-                        set_locked(&window, &page_title, locked, alpha);
+                        set_locked(&window, &menu, &page_title, locked, alpha);
                         let _ = webview.evaluate_script(&page_state_script(locked));
                         save_geometry(&window);
-                    } else if e.id == read_id {
-                        // Works locked, when the buttons can't be clicked.
+                    }
+                    Action::Computers => {
+                        // It has to be clickable, so unlock and show.
+                        window.set_visible(true);
+                        if locked {
+                            locked = false;
+                            set_locked(&window, &menu, &page_title, locked, UNLOCKED_ALPHA);
+                        }
+                        window.set_focus();
+                        let _ = webview.load_url(address::CONNECT_URL);
+                    }
+                    // Works locked, when the page's buttons can't be clicked.
+                    Action::Read => {
                         let _ = webview.evaluate_script(TOGGLE_READ_SCRIPT);
-                    } else if e.id == home_id {
-                        let _ = home_proxy.send_event(UserEvent::ChooseComputer);
                     }
-                }
-                Event::UserEvent(UserEvent::ChooseComputer) => {
-                    // It has to be clickable, so unlock and show.
-                    window.set_visible(true);
-                    if locked {
-                        locked = false;
-                        set_locked(&window, &page_title, locked, UNLOCKED_ALPHA);
+                    Action::Layout => {
+                        let _ = webview.evaluate_script(TOGGLE_LAYOUT_SCRIPT);
                     }
-                    window.set_focus();
-                    let _ = webview.load_url(address::CONNECT_URL);
-                }
+                    Action::Disconnect => {
+                        let _ = webview.evaluate_script(DISCONNECT_SCRIPT);
+                    }
+                    Action::Reload => {
+                        let _ = webview.reload();
+                    }
+                    Action::Quit => {
+                        save_geometry(&window);
+                        *control_flow = ControlFlow::Exit;
+                    }
+                },
                 Event::UserEvent(UserEvent::Connect(to)) => match address::normalize(&to) {
                     Ok(url) => {
                         let to_origin = origin(&url).to_string();
@@ -573,6 +722,12 @@ Keys use the W3C code names, e.g. alt+shift+F9, ctrl+Backquote.";
 #[cfg(all(test, windows))]
 mod tests {
     use super::app::*;
+
+    #[test]
+    fn menu_shows_hotkeys_readably() {
+        assert_eq!(key_label("ctrl+shift+KeyK"), "Ctrl+Shift+K");
+        assert_eq!(key_label("alt+F9"), "Alt+F9");
+    }
 
     #[test]
     fn page_state() {

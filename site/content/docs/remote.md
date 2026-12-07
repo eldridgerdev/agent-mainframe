@@ -137,6 +137,7 @@ Python 3 with venv; the
 [full guide](https://github.com/eldridgerdev/agent-mainframe/blob/main/docs/remote-control.md#better-voices-for-read-aloud)
 has the details.
 
+The window's **Menu** has these actions and the hotkeys' ones.
 **Switch computer** opens a screen for pointing the overlay at AMF on another
 computer, by its Tailscale or other HTTPS address; pair it once and it's
 remembered. **Disconnect** unpairs from the one on screen, and **Full view**

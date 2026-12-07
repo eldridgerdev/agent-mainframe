@@ -41,7 +41,7 @@ it doesn't affect `amf` builds.
 
 ### Another computer
 
-**Switch computer** (under the list, or in a session's `⋯` menu), or
+**Menu → Switch computer** (also under the list and in a session's `⋯` menu), or
 `Ctrl+Shift+H`, opens the **Computers** screen: this computer, the last few you
 used, or a new address. The other computer needs AMF with its Remote server on
 and an address this PC can reach, normally its
@@ -54,6 +54,10 @@ remembered for the next launch unless you pass `--url`.
 whole AMF Remote page in the overlay window, and **Compact view** goes back.
 If the other computer's AMF is too old for these buttons, `Ctrl+Shift+H` still
 works.
+
+The window's **Menu** (top left, while unlocked) has **Switch computer**,
+**Full / compact view**, **Disconnect**, **Lock**, read-aloud stop/replay,
+**Reload**, **Hide** and **Quit**, so you don't need to remember a hotkey.
 
 | Hotkey | Does |
 | --- | --- |

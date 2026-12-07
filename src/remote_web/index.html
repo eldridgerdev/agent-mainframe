@@ -22,6 +22,13 @@
   </header>
 
   <main id="main">
+    <!-- AMF Overlay app only: layout, computer and pairing. -->
+    <nav id="app-nav" class="app-nav" hidden>
+      <button id="app-layout" class="secondary small">Full view</button>
+      <button id="app-computer" class="secondary small">Switch computer</button>
+      <button id="app-disconnect" class="secondary small">Disconnect</button>
+    </nav>
+
     <!-- Pairing: shown when this browser holds no device token. -->
     <section id="view-pairing" class="view" hidden>
       <div class="pair-hero">
@@ -270,12 +277,6 @@
         <button type="submit">Send</button>
       </form>
     </section>
-    <!-- AMF Overlay app only: layout, computer and pairing. -->
-    <nav id="app-nav" class="app-nav" hidden>
-      <button id="app-layout" class="secondary small">Full view</button>
-      <button id="app-computer" class="secondary small">Switch computer</button>
-      <button id="app-disconnect" class="secondary small">Disconnect</button>
-    </nav>
   </main>
 
   <!-- Prompt library sheet (session view). -->

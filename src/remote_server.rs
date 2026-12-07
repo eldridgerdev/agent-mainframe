@@ -264,6 +264,9 @@ pub enum RemoteAction {
     /// `{brief}`. Answered off the main loop: see `app/remote_brief.rs`.
     SummarizeSession {
         session_id: String,
+        /// Run again even if the terminal hasn't changed (Refresh).
+        #[serde(default)]
+        fresh: bool,
     },
     /// Put an image into an agent session's input, as if pasted with
     /// Ctrl+V. The bytes come from `POST /sessions/{id}/image`, not JSON,

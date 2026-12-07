@@ -1814,7 +1814,8 @@ async function requestBrief(current, { manual = false } = {}) {
   brief.lastRun = Date.now();
   renderBrief();
   try {
-    const reply = await action({ action: "summarize_session", session_id: current.sessionId });
+    // `fresh`: Refresh redoes it even if the terminal hasn't changed.
+    const reply = await action({ action: "summarize_session", session_id: current.sessionId, fresh: manual });
     brief.text = reply?.brief ?? "";
     brief.at = Date.now();
     brief.cost = reply?.cost_usd ?? 0;

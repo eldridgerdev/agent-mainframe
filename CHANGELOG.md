@@ -25,8 +25,8 @@ are tagged.
   stands, and what it's asking, instead of the terminal: handy in a small
   window. It refreshes after each turn using the session's own harness
   (Claude uses its fast model), reuses the last brief while the terminal is
-  unchanged, and is the overlay's default. Edit its prompt as
-  `session.brief`.
+  unchanged, and is the overlay's default; **Refresh** redoes it regardless.
+  Edit its prompt as `session.brief`.
 - **A menu and text size in the overlay.** The session toolbar is now the
   Brief/Simple/Full switch and a `⋯` menu holding Prompts, History, Refresh,
   Wrap and a **Read aloud ›** submenu, so it fits a narrow window instead of

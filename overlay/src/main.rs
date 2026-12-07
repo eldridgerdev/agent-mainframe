@@ -8,6 +8,8 @@
 
 #[cfg(any(windows, test))]
 mod address;
+#[cfg(any(windows, test))]
+mod tailscale;
 
 #[cfg(not(windows))]
 fn main() {
@@ -25,9 +27,13 @@ fn main() {
 #[cfg(windows)]
 mod app {
     use std::borrow::Cow;
-    use std::path::PathBuf;
+    use std::io::Read;
+    use std::os::windows::process::CommandExt;
+    use std::path::{Path, PathBuf};
+    use std::process::{Command, Stdio};
     use std::str::FromStr;
     use std::sync::{Arc, Mutex};
+    use std::time::Duration;
 
     use global_hotkey::hotkey::HotKey;
     use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
@@ -40,6 +46,7 @@ mod app {
     use wry::{NewWindowResponse, PageLoadEvent, WebContext, WebViewBuilder};
 
     use crate::address::{self, origin, with_overlay_param};
+    use crate::tailscale::{self, Tailnet};
 
     const DEFAULT_URL: &str = "http://localhost:47800/?overlay=1";
     const DEFAULT_HOME_KEY: &str = "ctrl+shift+KeyH";
@@ -202,6 +209,9 @@ Keys use the W3C code names, e.g. alt+shift+F9, ctrl+Backquote.";
         Do(Action),
         /// An address chosen on that screen.
         Connect(String),
+        /// That screen asked for the tailnet's computers.
+        FindDevices,
+        Devices(Tailnet),
     }
 
     pub fn fatal(message: &str) {
@@ -317,6 +327,70 @@ Keys use the W3C code names, e.g. alt+shift+F9, ctrl+Backquote.";
         let list = address::remember(&load_recent(), origin);
         let _ = std::fs::create_dir_all(data_dir());
         let _ = std::fs::write(recent_file(), list.join("\n"));
+    }
+
+    // ---- Tailnet computers -----------------------------------------------------
+
+    /// Runs a console program without flashing a window, giving up after
+    /// `timeout`. `None` if it couldn't start.
+    fn run_quietly(program: &Path, args: &[&str], timeout: Duration) -> Option<String> {
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let mut child = Command::new(program)
+            .args(args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+            .ok()?;
+        let mut stdout = child.stdout.take()?;
+        let (send, receive) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut text = String::new();
+            let _ = stdout.read_to_string(&mut text);
+            let _ = send.send(text);
+        });
+        let text = receive.recv_timeout(timeout).unwrap_or_default();
+        let _ = child.kill();
+        let _ = child.wait();
+        Some(text)
+    }
+
+    fn tailscale_status() -> Tailnet {
+        let installed = std::env::var_os("ProgramFiles")
+            .map(|dir| PathBuf::from(dir).join("Tailscale").join("tailscale.exe"))
+            .filter(|path| path.is_file());
+        let program = installed.unwrap_or_else(|| PathBuf::from("tailscale.exe"));
+        match run_quietly(&program, &["status", "--json"], Duration::from_secs(8)) {
+            Some(text) => tailscale::parse_status(&text),
+            None => Tailnet::Missing,
+        }
+    }
+
+    /// Whether AMF Remote answers at `host`, using the curl Windows ships.
+    fn amf_answers(host: &str) -> bool {
+        let curl = std::env::var_os("SystemRoot")
+            .map(|dir| PathBuf::from(dir).join("System32").join("curl.exe"))
+            .unwrap_or_else(|| PathBuf::from("curl.exe"));
+        let url = format!("https://{host}/health");
+        let args = ["-s", "-m", "5", "-o", "NUL", "-w", "%{http_code}", &url];
+        run_quietly(&curl, &args, Duration::from_secs(7)).is_some_and(|code| code == "200")
+    }
+
+    /// Reports the list as soon as Tailscale answers, then again once each
+    /// online computer has been asked for AMF.
+    fn find_devices(report: impl Fn(Tailnet)) {
+        let found = tailscale_status();
+        report(found.clone());
+        let Tailnet::Devices(mut devices) = found else {
+            return;
+        };
+        std::thread::scope(|scope| {
+            for device in devices.iter_mut().filter(|d| d.online) {
+                scope.spawn(|| device.ready = Some(amf_answers(&device.host)));
+            }
+        });
+        report(Tailnet::Devices(devices));
     }
 
     // ---- Window position, remembered between launches -----------------------
@@ -540,6 +614,8 @@ Keys use the W3C code names, e.g. alt+shift+F9, ctrl+Backquote.";
                 let message = request.body();
                 if message == "choose-computer" {
                     let _ = ipc_proxy.send_event(UserEvent::Do(Action::Computers));
+                } else if message == "devices" && from_screen {
+                    let _ = ipc_proxy.send_event(UserEvent::FindDevices);
                 } else if let Some(to) = message.strip_prefix("connect:")
                     && from_screen
                 {
@@ -606,6 +682,7 @@ Keys use the W3C code names, e.g. alt+shift+F9, ctrl+Backquote.";
             options.home_key.id(),
         );
         let action_proxy = event_loop.create_proxy();
+        let device_proxy = event_loop.create_proxy();
         let mut locked = false;
         let mut page_title = String::new();
 
@@ -689,6 +766,24 @@ Keys use the W3C code names, e.g. alt+shift+F9, ctrl+Backquote.";
                     }
                     Err(message) => warn(&message),
                 },
+                Event::UserEvent(UserEvent::FindDevices) => {
+                    let proxy = device_proxy.clone();
+                    // Off the UI thread: Tailscale and the checks can be slow.
+                    std::thread::spawn(move || {
+                        find_devices(|found| {
+                            let _ = proxy.send_event(UserEvent::Devices(found));
+                        });
+                    });
+                }
+                Event::UserEvent(UserEvent::Devices(found)) => {
+                    // Only into the screen that asked, if it's still up.
+                    if webview
+                        .url()
+                        .is_ok_and(|url| origin(&url) == origin(address::CONNECT_URL))
+                    {
+                        let _ = webview.evaluate_script(&tailscale::show_script(&found));
+                    }
+                }
                 Event::UserEvent(UserEvent::PageLoaded) => {
                     let _ = webview.evaluate_script(&page_state_script(locked));
                 }

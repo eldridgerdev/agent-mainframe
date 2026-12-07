@@ -42,8 +42,10 @@ it doesn't affect `amf` builds.
 ### Another computer
 
 **Menu → Switch computer** (also under the list and in a session's `⋯` menu), or
-`Ctrl+Shift+H`, opens the **Computers** screen: this computer, the last few you
-used, or a new address. The other computer needs AMF with its Remote server on
+`Ctrl+Shift+H`, opens the **Computers** screen: this computer, the computers on your
+tailnet (with whether AMF answers on each), the last few you used, or a new
+address. The tailnet list needs Tailscale installed and signed in on Windows;
+phones are left out. The other computer needs AMF with its Remote server on
 and an address this PC can reach, normally its
 [Tailscale](../docs/remote-control.md) one (`name.tailnet.ts.net`; Windows
 itself must be on the tailnet, not only WSL). Pair it once with

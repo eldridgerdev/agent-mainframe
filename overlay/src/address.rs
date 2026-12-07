@@ -111,16 +111,18 @@ fn computer_button(address: &str, label: &str) -> String {
     )
 }
 
-/// The "Computers" screen: this computer, recent ones, or type an address.
+/// The "Computers" screen: this computer, the tailnet's computers, recent
+/// ones, or type an address.
 pub fn connect_page(recent: &[String]) -> String {
-    let buttons: String = std::iter::once(computer_button(LOCAL, "This computer"))
-        .chain(
-            recent
-                .iter()
-                .filter(|o| *o != LOCAL)
-                .map(|o| computer_button(o, o)),
-        )
+    let local = computer_button(LOCAL, "This computer");
+    let mut recent: String = recent
+        .iter()
+        .filter(|o| *o != LOCAL)
+        .map(|o| computer_button(o, o))
         .collect();
+    if !recent.is_empty() {
+        recent.insert_str(0, "<h2>Recent</h2>");
+    }
     format!(
         r#"<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>Computers</title>
@@ -128,6 +130,9 @@ pub fn connect_page(recent: &[String]) -> String {
 html, body {{ margin: 0; background: #12161b !important; color: #e6ebf1; font: 14px system-ui, sans-serif; }}
 body {{ padding: 14px; }}
 h1 {{ font-size: 16px; margin: 0 0 10px; }}
+h2 {{ font-size: 12px; margin: 14px 0 6px; color: #98a4b3; text-transform: uppercase; }}
+small {{ display: block; color: #98a4b3; }}
+.ready small {{ color: #4ade80; }}
 p {{ color: #98a4b3; margin: 10px 0; line-height: 1.4; }}
 button, input {{ display: block; box-sizing: border-box; width: 100%; margin: 0 0 6px; padding: 9px 11px;
   font: inherit; color: inherit; background: #1d232b; border: 1px solid #333c47; border-radius: 8px; }}
@@ -135,14 +140,53 @@ button {{ cursor: pointer; text-align: left; overflow-wrap: anywhere; }}
 button:hover {{ border-color: #5b8def; }}
 </style></head><body>
 <h1>Computers</h1>
-{buttons}
-<p>Another computer: its AMF Remote address, for example
-<code>my-desktop.tailnet.ts.net</code>. Pair it there with Ctrl+Space&nbsp;Q.</p>
+{local}
+<h2>On your tailnet</h2>
+<div id="devices"></div>
+<p id="note">Asking Tailscale&hellip;</p>
+<button type="button" id="refresh">Refresh</button>
+{recent}
+<p>Any other computer: its AMF Remote address. The first time, pair it with
+the code from Ctrl+Space&nbsp;Q on that computer.</p>
 <form><input id="address" placeholder="Address" autocomplete="off" spellcheck="false" required>
 <button type="submit">Connect</button></form>
 <script>
 const go = (to) => window.ipc.postMessage("connect:" + to);
-document.querySelectorAll("[data-to]").forEach((b) => b.addEventListener("click", () => go(b.dataset.to)));
+document.addEventListener("click", (e) => {{
+  const to = e.target.closest("[data-to]")?.dataset.to;
+  if (to) go(to);
+}});
+const note = document.getElementById("note");
+const NOTES = {{
+  missing: "Tailscale isn't installed in Windows. Get it from tailscale.com/download, sign in, then Refresh.",
+  stopped: "Tailscale isn't signed in or running. Open it from the system tray, then Refresh.",
+}};
+// Called by the app with what `tailscale status` said.
+window.showDevices = (result) => {{
+  const devices = result.devices ?? [];
+  document.getElementById("devices").replaceChildren(...devices.map((d) => {{
+    const button = document.createElement("button");
+    const detail = document.createElement("small");
+    button.type = "button";
+    button.dataset.to = d.address;
+    button.textContent = d.name;
+    detail.textContent = !d.online ? "offline"
+      : d.ready === null ? "online, checking\u2026"
+      : d.ready ? "AMF ready" : "online, AMF not answering";
+    if (d.ready) button.className = "ready";
+    button.append(detail);
+    return button;
+  }}));
+  note.textContent = NOTES[result.state] ?? (devices.length ? "" : "No other computers on your tailnet.");
+  note.hidden = !note.textContent;
+}};
+const ask = () => window.ipc.postMessage("devices");
+document.getElementById("refresh").addEventListener("click", () => {{
+  note.hidden = false;
+  note.textContent = "Asking Tailscale\u2026";
+  ask();
+}});
+ask();
 document.querySelector("form").addEventListener("submit", (e) => {{
   e.preventDefault();
   go(document.getElementById("address").value);

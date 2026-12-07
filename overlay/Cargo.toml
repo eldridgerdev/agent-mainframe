@@ -8,6 +8,10 @@ publish = false
 # Its own workspace, so it never joins `amf`'s (wherever this folder sits).
 [workspace]
 
+# Reads `tailscale status`; not Windows-only so its tests run anywhere.
+[dependencies]
+serde_json = "1"
+
 # Windows only. On other targets the binary just explains that and exits, so
 # `cargo check` still works anywhere.
 [target.'cfg(windows)'.dependencies]

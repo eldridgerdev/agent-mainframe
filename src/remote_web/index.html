@@ -76,6 +76,17 @@
       </div>
       <div id="projects"></div>
       <p id="status-empty" class="muted" hidden>No features yet.</p>
+      <!-- AMF on your other machines. Each is its own site, paired once. -->
+      <details id="computers" class="computers">
+        <summary>Other computers</summary>
+        <ul id="computer-list" class="list"></ul>
+        <p id="computer-note" class="muted small-text" role="status"></p>
+        <form id="computer-form" class="computer-form">
+          <input id="computer-address" placeholder="name.tailnet.ts.net" aria-label="Address"
+                 autocapitalize="off" autocorrect="off" spellcheck="false" required>
+          <button type="submit" class="secondary small">Open</button>
+        </form>
+      </details>
     </section>
 
     <!-- Overlay home: a narrow always-on-top window beside a game or editor.

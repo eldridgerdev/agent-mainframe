@@ -56,10 +56,13 @@ are tagged.
   (`scripts/tts/kokoro-tts.py --serve`).
 - **Point the overlay at another computer.** The window has a **Menu** with
   every action. **Switch computer** there or
-  `Ctrl+Shift+H` (`--home-key`) opens a Computers screen: this computer, recent
-  ones, or a new address. The choice is remembered. **Disconnect** unpairs from
+  `Ctrl+Shift+H` (`--home-key`) opens a Computers screen: this computer, the
+  computers on your tailnet and whether AMF answers on each, recent ones, or a
+  new address. The choice is remembered. **Disconnect** unpairs from
   the computer on screen, and **Full view** / **Compact view** switches between
   the overlay layout and the whole AMF Remote page.
+- **Other computers in AMF Remote.** The home screen can list the machines on
+  your tailnet, show which answer, and open AMF there; each is paired once.
 - **Paste screenshots into AMF Remote and the overlay.** `Ctrl+V` with an
   image on the clipboard, in an open Claude Code, Codex, OpenCode or Pi
   session, adds it to the session's input, ready for your message. Text on

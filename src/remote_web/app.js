@@ -130,6 +130,8 @@ function renderAppNav(view) {
   $("app-layout").textContent = overlayOn() ? "Full view" : "Compact view";
   $("app-disconnect").hidden = view !== "overlay";
   $("om-computer").hidden = !inApp;
+  // The app has its own Computers screen, and keeps its window on one AMF.
+  $("computers").hidden = inApp;
 }
 
 function toggleLayout() {
@@ -2496,6 +2498,92 @@ $("unpair").addEventListener("click", async () => {
   pushChecked = false;
   $("push").hidden = true;
   route();
+});
+
+// ---- Other computers ---------------------------------------------------------
+//
+// The phone can't ask Tailscale itself, so the AMF serving this page lists the
+// tailnet (`GET /computers`) and the phone checks which answer. Typed addresses
+// are remembered here. Opening one leaves for that computer's own site, which
+// has its own pairing.
+
+const COMPUTERS_KEY = "amf-remote-computers";
+const COMPUTER_NOTES = {
+  missing: "Tailscale isn't installed on this computer, so type an address.",
+  stopped: "Tailscale isn't running on this computer, so type an address.",
+};
+
+function savedComputers() {
+  try {
+    const list = JSON.parse(localStorage.getItem(COMPUTERS_KEY));
+    return Array.isArray(list) ? list : [];
+  } catch { return []; }
+}
+
+// An origin from what was typed (https unless it says otherwise), or null.
+function computerAddress(typed) {
+  const text = typed.trim();
+  if (!text || /\s/.test(text)) return null;
+  try {
+    const url = new URL(text.includes("://") ? text : `https://${text}`);
+    return url.protocol === "https:" || url.protocol === "http:" ? url.origin : null;
+  } catch { return null; }
+}
+
+function computerRow(name, address, detail) {
+  const small = el("small", null, detail);
+  const button = el("button", "secondary", name);
+  button.append(small);
+  button.addEventListener("click", () => { location.href = address; });
+  const item = el("li");
+  item.append(button);
+  return { item, small };
+}
+
+// Any answer at all (it's another origin, so the body can't be read).
+function answers(address) {
+  return fetch(`${address}/health`, { mode: "no-cors", cache: "no-store", signal: AbortSignal.timeout(5000) })
+    .then(() => true, () => false);
+}
+
+async function loadComputers() {
+  $("computer-note").textContent = "Looking…";
+  let result = { state: "error", devices: [] };
+  try {
+    const response = await fetch("/computers", { headers: authHeaders() });
+    if (handleUnauthorized(response)) return;
+    if (response.ok) result = await response.json();
+  } catch { /* unreachable: the note says so */ }
+  const listed = new Set(result.devices.map((d) => d.address));
+  const rows = result.devices.map((device) => {
+    const row = computerRow(device.name, device.address, device.online ? "online, checking…" : "offline");
+    if (device.online) {
+      answers(device.address).then((yes) => { row.small.textContent = yes ? "answering" : "online, not answering"; });
+    }
+    return row.item;
+  });
+  const saved = savedComputers()
+    .filter((address) => !listed.has(address) && address !== location.origin)
+    .map((address) => computerRow(address.replace(/^https?:\/\//, ""), address, "used before").item);
+  $("computer-list").replaceChildren(...rows, ...saved);
+  $("computer-note").textContent = result.state === "ok"
+    ? (rows.length ? "" : "This computer sees no others on your tailnet.")
+    : COMPUTER_NOTES[result.state] ?? "Couldn't get the list. This AMF may be too old, or unreachable.";
+}
+
+$("computers").addEventListener("toggle", () => { if ($("computers").open) loadComputers(); });
+$("computer-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const address = computerAddress($("computer-address").value);
+  if (!address) {
+    $("computer-note").textContent = "That doesn't look like an address.";
+    return;
+  }
+  try {
+    const list = [address, ...savedComputers().filter((a) => a !== address)].slice(0, 5);
+    localStorage.setItem(COMPUTERS_KEY, JSON.stringify(list));
+  } catch { /* best effort */ }
+  location.href = address;
 });
 
 $("app-layout").addEventListener("click", toggleLayout);

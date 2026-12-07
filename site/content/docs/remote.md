@@ -71,6 +71,13 @@ what AMF sees on this computer, or run `amf doctor`. Other tunnels
   <figcaption>A feature: its sessions, actions, and why it needs you.</figcaption>
 </figure>
 
+## Other computers
+
+**Other computers** at the bottom of the phone app's home screen lists the
+machines on your tailnet that the serving computer can see, shows which
+answer, and opens the one you tap. You can also type an address. Each computer
+is paired once, with its own code.
+
 ## Desktop overlay (Windows)
 
 > **Experimental.** The overlay, its read-aloud voices and the natural voice are new and still changing; expect rough edges, and settings or hotkeys may change between releases.
@@ -139,8 +146,8 @@ has the details.
 
 The window's **Menu** has these actions and the hotkeys' ones.
 **Switch computer** opens a screen for pointing the overlay at AMF on another
-computer, by its Tailscale or other HTTPS address; pair it once and it's
-remembered. **Disconnect** unpairs from the one on screen, and **Full view**
+computer. It lists the computers on your tailnet and whether AMF answers on
+each, or takes any other HTTPS address; pair it once and it's remembered. **Disconnect** unpairs from the one on screen, and **Full view**
 swaps the compact layout for the whole AMF Remote page.
 
 To show an agent a screenshot, take one (`Win+Shift+S`), unlock the overlay,

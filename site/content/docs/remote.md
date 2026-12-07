@@ -107,6 +107,7 @@ and **Full** are one tap away.
 | `Ctrl+Shift+O` | Show or hide the overlay |
 | `Ctrl+Shift+K` | Lock or unlock it |
 | `Ctrl+Shift+H` | Choose which computer to show |
+| `Ctrl+Shift+Y` | Flip to the next connected computer |
 | `Ctrl+Shift+R` | Stop reading the summary aloud, or read it again |
 
 Locked, the overlay is a heads-up display: the background disappears, the
@@ -145,7 +146,9 @@ Python 3 with venv; the
 [full guide](https://github.com/eldridgerdev/agent-mainframe/blob/main/docs/remote-control.md#better-voices-for-read-aloud)
 has the details.
 
-The window's **Menu** has these actions and the hotkeys' ones.
+The window's menu bar has these actions and the hotkeys' ones. The overlay
+stays connected to up to four computers: switch from the **Computers** menu,
+which also shows where agents need you.
 **Switch computer** opens a screen for pointing the overlay at AMF on another
 computer. It lists the computers on your tailnet and whether AMF answers on
 each, or takes any other HTTPS address; pair it once and it's remembered. **Disconnect** unpairs from the one on screen, and **Full view**

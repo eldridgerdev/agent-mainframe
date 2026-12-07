@@ -63,6 +63,10 @@ are tagged.
   new address. The choice is remembered. **Disconnect** unpairs from
   the computer on screen, and **Full view** / **Compact view** switches between
   the overlay layout and the whole AMF Remote page.
+- **Stay connected to several computers in the overlay.** Up to four stay live;
+  switch from the **Computers** menu or with `Ctrl+Shift+Y`. The menu shows
+  where agents need you, and only the computer on screen reads aloud or asks
+  for summaries.
 - **Other computers in AMF Remote.** The home screen can list the machines on
   your tailnet, show which answer, and open AMF there; each is paired once.
 - **Paste screenshots into AMF Remote and the overlay.** `Ctrl+V` with an

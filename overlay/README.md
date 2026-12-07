@@ -41,7 +41,7 @@ it doesn't affect `amf` builds.
 
 ### Another computer
 
-**Menu → Switch computer** (also under the list and in a session's `⋯` menu), or
+**Computers → Add or choose** (also **Switch computer** on the page), or
 `Ctrl+Shift+H`, opens the **Computers** screen: this computer, the computers on your
 tailnet (with whether AMF answers on each), the last few you used, or a new
 address. The tailnet list needs Tailscale installed and signed in on Windows;
@@ -52,20 +52,33 @@ itself must be on the tailnet, not only WSL). Pair it once with
 `Ctrl+Space Q` there; each computer keeps its own pairing. The choice is
 remembered for the next launch unless you pass `--url`.
 
-**Disconnect** unpairs from the computer on screen. **Full view** shows the
+### Several at once
+
+The overlay stays connected to up to four computers. Pick one from the
+**Computers** menu, or press `Ctrl+Shift+Y` (`--next-key`) to flip to the next,
+which works while locked. Switching is instant and each stays where you left
+it. The menu shows how many agents need you on each, and its title counts the
+ones you aren't looking at (`Computers (2)`). Only the computer on screen reads
+aloud or asks for new summaries. They're reconnected at the next launch.
+**Close this connection** drops one without unpairing; connecting a fifth drops
+the one you looked at longest ago.
+
+**Unpair this computer** (Menu) removes the pairing for the one on screen. **Full view** shows the
 whole AMF Remote page in the overlay window, and **Compact view** goes back.
 If the other computer's AMF is too old for these buttons, `Ctrl+Shift+H` still
 works.
 
-The window's **Menu** (top left, while unlocked) has **Switch computer**,
-**Full / compact view**, **Disconnect**, **Lock**, read-aloud stop/replay,
-**Reload**, **Hide** and **Quit**, so you don't need to remember a hotkey.
+The window's menu bar (while unlocked) has **Menu** (**Full / compact view**,
+**Lock**, read-aloud stop/replay, **Reload**, **Hide**, **Unpair**, **Quit**)
+and **Computers** (the connected ones, **Add or choose**, **Next computer**,
+**Close this connection**), so you don't need to remember a hotkey.
 
 | Hotkey | Does |
 | --- | --- |
 | `Ctrl+Shift+O` | Show or hide the overlay |
 | `Ctrl+Shift+R` | Stop reading the summary aloud, or read it again. Works locked, when the buttons can't be clicked |
 | `Ctrl+Shift+H` | Choose which computer to show (see below). Unlocks the overlay |
+| `Ctrl+Shift+Y` | Flip to the next connected computer. Works locked |
 | `Ctrl+Shift+K` | Lock or unlock. Locked, it's a heads-up display: the background disappears, the cards float over the game at 80% opacity, the controls are hidden, and clicks pass through to the game. Unlock to click, type or move it. |
 
 Unlocked, the overlay is a solid panel with a title bar. The see-through
@@ -132,6 +145,7 @@ into the game, or lock the overlay, before you play.
 --lock-key <keys>   Lock hotkey (default ctrl+shift+KeyK)
 --read-key <keys>   Stop or replay reading aloud (default ctrl+shift+KeyR)
 --home-key <keys>   Choose a computer (default ctrl+shift+KeyH)
+--next-key <keys>   Next connected computer (default ctrl+shift+KeyY)
 --opacity <0.2-1>   Opacity while locked (default 0.8)
 ```
 

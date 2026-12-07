@@ -1476,6 +1476,11 @@ function maybeSpeak(current) {
   const brief = current.brief;
   const mode = speakMode();
   if (mode === "off" || !brief.text || brief.pending || brief.dirty) return;
+  // Another computer is on screen in the overlay: this one counts as missed.
+  if (window.amfBackground) {
+    brief.spoken = brief.text;
+    return;
+  }
   // `null`: nothing shown yet. The first brief is the one on screen as the
   // session opens, so it counts as heard unless "Read on open" is on, which
   // reads it whether or not the session needs you.
@@ -1790,6 +1795,8 @@ function noteFrameForBrief(current) {
 function autoBrief(current) {
   const brief = current.brief;
   if (term !== current || termMode() !== "brief" || !brief.dirty || brief.pending) return;
+  // Don't pay for summaries nobody is looking at; `amfForeground` catches up.
+  if (window.amfBackground) return;
   const wait = brief.lastRun + BRIEF_MIN_GAP_MS - Date.now();
   clearTimeout(brief.timer);
   if (wait > 0) {
@@ -2450,6 +2457,10 @@ $("brief-stop").addEventListener("click", stopSpeaking);
 // The overlay app's read hotkey calls this: stop if it's reading, else read
 // the brief on screen again. Works while locked, when the buttons can't be
 // clicked.
+// The overlay app stays connected to several computers and shows one. It sets
+// `window.amfBackground` on the others, and calls these as that changes.
+window.amfStopSpeaking = () => stopSpeaking();
+window.amfForeground = () => { if (term) autoBrief(term); };
 window.amfToggleRead = () => {
   if (speaking) {
     stopSpeaking();

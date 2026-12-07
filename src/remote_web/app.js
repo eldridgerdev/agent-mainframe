@@ -115,6 +115,33 @@ function showView(name, title) {
   $("back").hidden = topLevel;
   $("unpair").hidden = name !== "home";
   document.body.classList.toggle("in-session", name === "session");
+  renderAppNav(name);
+}
+
+// ---- AMF Overlay app controls ----------------------------------------------
+//
+// The app (`overlay/`) sets `window.amfOverlayApp`; a browser never shows
+// these. Switching computer is the app's own screen, as this page belongs to
+// one computer. Each computer keeps its own pairing.
+
+function renderAppNav(view) {
+  const inApp = Boolean(window.amfOverlayApp);
+  $("app-nav").hidden = !inApp || !["pairing", "home", "overlay"].includes(view);
+  $("app-layout").textContent = overlayOn() ? "Full view" : "Compact view";
+  $("app-disconnect").hidden = view !== "overlay";
+  $("om-computer").hidden = !inApp;
+}
+
+function toggleLayout() {
+  try {
+    if (overlayOn()) sessionStorage.removeItem(OVERLAY_KEY);
+    else sessionStorage.setItem(OVERLAY_KEY, "on");
+  } catch { return; }
+  location.reload();
+}
+
+function chooseComputer() {
+  window.ipc?.postMessage("choose-computer");
 }
 
 // ---- Overlay mode ---------------------------------------------------------
@@ -1695,6 +1722,8 @@ $("overlay-menu").addEventListener("click", (event) => {
   else if (entry.dataset.menu === "back") showMenuPane("main");
   else if (entry.dataset.menu === "engine") toggleNatural();
   else if (entry.dataset.menu === "test") speak("AMF is reading summaries aloud.");
+  else if (entry.dataset.menu === "layout") toggleLayout();
+  else if (entry.dataset.menu === "computer") chooseComputer();
   if (!real) return;
   setOverlayMenu(false);
   $(real).click();
@@ -2468,6 +2497,11 @@ $("unpair").addEventListener("click", async () => {
   $("push").hidden = true;
   route();
 });
+
+$("app-layout").addEventListener("click", toggleLayout);
+$("app-computer").addEventListener("click", chooseComputer);
+// Disconnect is Unpair, offered where the compact list has no header button.
+$("app-disconnect").addEventListener("click", () => $("unpair").click());
 
 document.documentElement.addEventListener("animationend", (e) => {
   if (e.animationName === "overlay-flash") document.documentElement.classList.remove("overlay-flash");

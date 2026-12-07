@@ -39,10 +39,27 @@ it doesn't affect `amf` builds.
 4. In the game, use windowed fullscreen (borderless). Exclusive fullscreen
    covers every other window.
 
+### Another computer
+
+**Switch computer** (under the list, or in a session's `⋯` menu), or
+`Ctrl+Shift+H`, opens the **Computers** screen: this computer, the last few you
+used, or a new address. The other computer needs AMF with its Remote server on
+and an address this PC can reach, normally its
+[Tailscale](../docs/remote-control.md) one (`name.tailnet.ts.net`; Windows
+itself must be on the tailnet, not only WSL). Pair it once with
+`Ctrl+Space Q` there; each computer keeps its own pairing. The choice is
+remembered for the next launch unless you pass `--url`.
+
+**Disconnect** unpairs from the computer on screen. **Full view** shows the
+whole AMF Remote page in the overlay window, and **Compact view** goes back.
+If the other computer's AMF is too old for these buttons, `Ctrl+Shift+H` still
+works.
+
 | Hotkey | Does |
 | --- | --- |
 | `Ctrl+Shift+O` | Show or hide the overlay |
 | `Ctrl+Shift+R` | Stop reading the summary aloud, or read it again. Works locked, when the buttons can't be clicked |
+| `Ctrl+Shift+H` | Choose which computer to show (see below). Unlocks the overlay |
 | `Ctrl+Shift+K` | Lock or unlock. Locked, it's a heads-up display: the background disappears, the cards float over the game at 80% opacity, the controls are hidden, and clicks pass through to the game. Unlock to click, type or move it. |
 
 Unlocked, the overlay is a solid panel with a title bar. The see-through
@@ -107,6 +124,7 @@ into the game, or lock the overlay, before you play.
 --show-key <keys>   Show/hide hotkey (default ctrl+shift+KeyO)
 --lock-key <keys>   Lock hotkey (default ctrl+shift+KeyK)
 --read-key <keys>   Stop or replay reading aloud (default ctrl+shift+KeyR)
+--home-key <keys>   Choose a computer (default ctrl+shift+KeyH)
 --opacity <0.2-1>   Opacity while locked (default 0.8)
 ```
 

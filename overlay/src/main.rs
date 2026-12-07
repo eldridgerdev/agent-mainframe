@@ -6,6 +6,9 @@
 
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
+#[cfg(any(windows, test))]
+mod address;
+
 #[cfg(not(windows))]
 fn main() {
     eprintln!("AMF Overlay runs on Windows only. Build it with --target x86_64-pc-windows-gnu.");
@@ -21,8 +24,10 @@ fn main() {
 
 #[cfg(windows)]
 mod app {
+    use std::borrow::Cow;
     use std::path::PathBuf;
     use std::str::FromStr;
+    use std::sync::{Arc, Mutex};
 
     use global_hotkey::hotkey::HotKey;
     use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
@@ -33,7 +38,13 @@ mod app {
     use tao::window::{Window, WindowBuilder};
     use wry::{NewWindowResponse, PageLoadEvent, WebContext, WebViewBuilder};
 
+    use crate::address::{self, origin, with_overlay_param};
+
     const DEFAULT_URL: &str = "http://localhost:47800/?overlay=1";
+    const DEFAULT_HOME_KEY: &str = "ctrl+shift+KeyH";
+    /// Tells the page it may offer "Switch computer" (this app has the screen).
+    const INIT_SCRIPT: &str =
+        "document.documentElement.classList.add('overlay-glass');window.amfOverlayApp=true;";
     const DEFAULT_SHOW_KEY: &str = "ctrl+shift+KeyO";
     const DEFAULT_LOCK_KEY: &str = "ctrl+shift+KeyK";
     const DEFAULT_READ_KEY: &str = "ctrl+shift+KeyR";
@@ -57,13 +68,14 @@ AMF Overlay: AMF Remote in a small always-on-top window.
 
 Usage: amf-overlay.exe [options]
 
-  --url <url>         AMF Remote address (default http://localhost:47800/).
-                      ?overlay=1 is added if missing.
+  --url <url>         AMF Remote address (default: the computer last chosen,
+                      else http://localhost:47800/). ?overlay=1 is added.
   --show-key <keys>   Show or hide the window (default ctrl+shift+KeyO).
   --lock-key <keys>   Lock: frameless, see-through and click-through, so the
                       mouse goes to the game (default ctrl+shift+KeyK).
   --read-key <keys>   Stop reading the summary aloud, or read it again
                       (default ctrl+shift+KeyR).
+  --home-key <keys>   Choose which computer to show (default ctrl+shift+KeyH).
   --opacity <0.2-1>   Opacity while locked (default 0.8).
 
 Keys use the W3C code names, e.g. alt+shift+F9, ctrl+Backquote.";
@@ -76,6 +88,8 @@ Keys use the W3C code names, e.g. alt+shift+F9, ctrl+Backquote.";
         lock_key_name: String,
         read_key: HotKey,
         read_key_name: String,
+        home_key: HotKey,
+        home_key_name: String,
         locked_alpha: u8,
     }
 
@@ -84,15 +98,25 @@ Keys use the W3C code names, e.g. alt+shift+F9, ctrl+Backquote.";
         HotKey(GlobalHotKeyEvent),
         Title(String),
         PageLoaded,
+        /// The page or the home hotkey asked for the Computers screen.
+        ChooseComputer,
+        /// An address chosen on that screen.
+        Connect(String),
     }
 
     pub fn fatal(message: &str) {
-        message_box(message, windows_sys::Win32::UI::WindowsAndMessaging::MB_ICONERROR);
+        message_box(
+            message,
+            windows_sys::Win32::UI::WindowsAndMessaging::MB_ICONERROR,
+        );
         std::process::exit(1);
     }
 
     fn warn(message: &str) {
-        message_box(message, windows_sys::Win32::UI::WindowsAndMessaging::MB_ICONWARNING);
+        message_box(
+            message,
+            windows_sys::Win32::UI::WindowsAndMessaging::MB_ICONWARNING,
+        );
     }
 
     /// A GUI-subsystem exe has no console, so messages go to a message box.
@@ -100,7 +124,14 @@ Keys use the W3C code names, e.g. alt+shift+F9, ctrl+Backquote.";
         use windows_sys::Win32::UI::WindowsAndMessaging::{MB_OK, MessageBoxW};
         let text = wide(message);
         let caption = wide(TITLE);
-        unsafe { MessageBoxW(std::ptr::null_mut(), text.as_ptr(), caption.as_ptr(), MB_OK | icon) };
+        unsafe {
+            MessageBoxW(
+                std::ptr::null_mut(),
+                text.as_ptr(),
+                caption.as_ptr(),
+                MB_OK | icon,
+            )
+        };
     }
 
     fn wide(s: &str) -> Vec<u16> {
@@ -108,7 +139,8 @@ Keys use the W3C code names, e.g. alt+shift+F9, ctrl+Backquote.";
     }
 
     fn parse_options() -> Result<Options, String> {
-        let mut url = DEFAULT_URL.to_string();
+        let mut url = None;
+        let mut home = DEFAULT_HOME_KEY.to_string();
         let mut show = DEFAULT_SHOW_KEY.to_string();
         let mut lock = DEFAULT_LOCK_KEY.to_string();
         let mut read = DEFAULT_READ_KEY.to_string();
@@ -120,7 +152,8 @@ Keys use the W3C code names, e.g. alt+shift+F9, ctrl+Backquote.";
                     .ok_or(format!("{name} needs a value\n\n{USAGE}"))
             };
             match arg.as_str() {
-                "--url" => url = with_overlay_param(&value("--url")?)?,
+                "--url" => url = Some(with_overlay_param(&value("--url")?)?),
+                "--home-key" => home = value("--home-key")?,
                 "--show-key" => show = value("--show-key")?,
                 "--lock-key" => lock = value("--lock-key")?,
                 "--read-key" => read = value("--read-key")?,
@@ -140,6 +173,13 @@ Keys use the W3C code names, e.g. alt+shift+F9, ctrl+Backquote.";
         let hotkey = |keys: &str, flag: &str| {
             HotKey::from_str(keys).map_err(|e| format!("{flag} {keys}: {e}"))
         };
+        // Without --url, reopen the computer chosen last.
+        let url = url.unwrap_or_else(|| {
+            load_recent()
+                .first()
+                .and_then(|o| address::normalize(o).ok())
+                .unwrap_or_else(|| DEFAULT_URL.to_string())
+        });
         Ok(Options {
             url,
             show_key: hotkey(&show, "--show-key")?,
@@ -148,35 +188,10 @@ Keys use the W3C code names, e.g. alt+shift+F9, ctrl+Backquote.";
             lock_key_name: lock,
             read_key: hotkey(&read, "--read-key")?,
             read_key_name: read,
+            home_key: hotkey(&home, "--home-key")?,
+            home_key_name: home,
             locked_alpha: (opacity * 255.0).round() as u8,
         })
-    }
-
-    /// Accepts http(s) URLs only, and makes sure they ask for the overlay layout.
-    pub(crate) fn with_overlay_param(url: &str) -> Result<String, String> {
-        if !(url.starts_with("http://") || url.starts_with("https://")) {
-            return Err(format!("--url must start with http:// or https://: {url}"));
-        }
-        if url.contains("overlay=") {
-            return Ok(url.to_string());
-        }
-        let (base, hash) = url.split_once('#').unwrap_or((url, ""));
-        let sep = if base.contains('?') { '&' } else { '?' };
-        let hash = if hash.is_empty() {
-            String::new()
-        } else {
-            format!("#{hash}")
-        };
-        Ok(format!("{base}{sep}overlay=1{hash}"))
-    }
-
-    /// `scheme://host[:port]` of a URL, for keeping the webview on AMF.
-    pub(crate) fn origin(url: &str) -> &str {
-        let after_scheme = url.find("://").map_or(0, |i| i + 3);
-        let end = url[after_scheme..]
-            .find(['/', '?', '#'])
-            .map_or(url.len(), |i| after_scheme + i);
-        &url[..end]
     }
 
     fn data_dir() -> PathBuf {
@@ -184,6 +199,24 @@ Keys use the W3C code names, e.g. alt+shift+F9, ctrl+Backquote.";
             .map(PathBuf::from)
             .unwrap_or_else(std::env::temp_dir);
         base.join("AMF Overlay")
+    }
+
+    // ---- Recently chosen computers -------------------------------------------
+
+    fn recent_file() -> PathBuf {
+        data_dir().join("computers.txt")
+    }
+
+    fn load_recent() -> Vec<String> {
+        std::fs::read_to_string(recent_file())
+            .map(|text| address::parse_recent(&text))
+            .unwrap_or_default()
+    }
+
+    fn save_recent(origin: &str) {
+        let list = address::remember(&load_recent(), origin);
+        let _ = std::fs::create_dir_all(data_dir());
+        let _ = std::fs::write(recent_file(), list.join("\n"));
     }
 
     // ---- Window position, remembered between launches -----------------------
@@ -353,7 +386,10 @@ Keys use the W3C code names, e.g. alt+shift+F9, ctrl+Backquote.";
         // WebView2 keeps its profile (and AMF Remote's pairing token) here
         // rather than next to the exe, which may sit on a WSL share.
         let mut context = WebContext::new(Some(data_dir().join("WebView2")));
-        let allowed_origin = origin(&options.url).to_string();
+        // The one AMF the webview may be on; changed from the Computers screen.
+        let allowed_origin = Arc::new(Mutex::new(origin(&options.url).to_string()));
+        let navigation_origin = allowed_origin.clone();
+        let ipc_proxy = event_loop.create_proxy();
         let title_proxy = event_loop.create_proxy();
         let load_proxy = event_loop.create_proxy();
         let webview = WebViewBuilder::new_with_web_context(&mut context)
@@ -363,14 +399,42 @@ Keys use the W3C code names, e.g. alt+shift+F9, ctrl+Backquote.";
             .with_background_color((KEY_RGB.0, KEY_RGB.1, KEY_RGB.2, 255))
             // Mark the page as in the overlay before its own scripts run, so
             // it never flashes opaque.
-            .with_initialization_script("document.documentElement.classList.add('overlay-glass');")
+            .with_initialization_script(INIT_SCRIPT)
+            .with_custom_protocol(address::PROTOCOL.into(), |_, _| {
+                let page = address::connect_page(&load_recent());
+                let mut response = wry::http::Response::new(Cow::Owned(page.into_bytes()));
+                response.headers_mut().insert(
+                    wry::http::header::CONTENT_TYPE,
+                    wry::http::HeaderValue::from_static("text/html; charset=utf-8"),
+                );
+                response
+            })
+            // Any page may ask for the Computers screen; only that screen may
+            // say where to go.
+            .with_ipc_handler(move |request| {
+                let from_screen =
+                    origin(&request.uri().to_string()) == origin(address::CONNECT_URL);
+                let message = request.body();
+                if message == "choose-computer" {
+                    let _ = ipc_proxy.send_event(UserEvent::ChooseComputer);
+                } else if let Some(to) = message.strip_prefix("connect:")
+                    && from_screen
+                {
+                    let _ = ipc_proxy.send_event(UserEvent::Connect(to.to_string()));
+                }
+            })
             .with_on_page_load_handler(move |event, _| {
                 if matches!(event, PageLoadEvent::Finished) {
                     let _ = load_proxy.send_event(UserEvent::PageLoaded);
                 }
             })
             // Stay on AMF: no navigating elsewhere, no pop-up windows.
-            .with_navigation_handler(move |url| origin(&url) == allowed_origin)
+            .with_navigation_handler(move |url| {
+                origin(&url) == origin(address::CONNECT_URL)
+                    || navigation_origin
+                        .lock()
+                        .is_ok_and(|allowed| origin(&url) == *allowed)
+            })
             .with_new_window_req_handler(|_, _| NewWindowResponse::Deny)
             .with_document_title_changed_handler(move |title| {
                 let _ = title_proxy.send_event(UserEvent::Title(title));
@@ -391,6 +455,7 @@ Keys use the W3C code names, e.g. alt+shift+F9, ctrl+Backquote.";
             (options.show_key, &options.show_key_name, "--show-key"),
             (options.lock_key, &options.lock_key_name, "--lock-key"),
             (options.read_key, &options.read_key_name, "--read-key"),
+            (options.home_key, &options.home_key_name, "--home-key"),
         ]
         .into_iter()
         .filter(|(key, _, _)| hotkeys.register(*key).is_err())
@@ -411,11 +476,13 @@ Keys use the W3C code names, e.g. alt+shift+F9, ctrl+Backquote.";
         }));
 
         apply_layer(&window, UNLOCKED_ALPHA);
-        let (show_id, lock_id, read_id) = (
+        let (show_id, lock_id, read_id, home_id) = (
             options.show_key.id(),
             options.lock_key.id(),
             options.read_key.id(),
+            options.home_key.id(),
         );
+        let home_proxy = event_loop.create_proxy();
         let mut locked = false;
         let mut page_title = String::new();
 
@@ -448,8 +515,31 @@ Keys use the W3C code names, e.g. alt+shift+F9, ctrl+Backquote.";
                     } else if e.id == read_id {
                         // Works locked, when the buttons can't be clicked.
                         let _ = webview.evaluate_script(TOGGLE_READ_SCRIPT);
+                    } else if e.id == home_id {
+                        let _ = home_proxy.send_event(UserEvent::ChooseComputer);
                     }
                 }
+                Event::UserEvent(UserEvent::ChooseComputer) => {
+                    // It has to be clickable, so unlock and show.
+                    window.set_visible(true);
+                    if locked {
+                        locked = false;
+                        set_locked(&window, &page_title, locked, UNLOCKED_ALPHA);
+                    }
+                    window.set_focus();
+                    let _ = webview.load_url(address::CONNECT_URL);
+                }
+                Event::UserEvent(UserEvent::Connect(to)) => match address::normalize(&to) {
+                    Ok(url) => {
+                        let to_origin = origin(&url).to_string();
+                        save_recent(&to_origin);
+                        if let Ok(mut allowed) = allowed_origin.lock() {
+                            *allowed = to_origin;
+                        }
+                        let _ = webview.load_url(&url);
+                    }
+                    Err(message) => warn(&message),
+                },
                 Event::UserEvent(UserEvent::PageLoaded) => {
                     let _ = webview.evaluate_script(&page_state_script(locked));
                 }
@@ -483,36 +573,6 @@ Keys use the W3C code names, e.g. alt+shift+F9, ctrl+Backquote.";
 #[cfg(all(test, windows))]
 mod tests {
     use super::app::*;
-
-    #[test]
-    fn adds_overlay_param() {
-        assert_eq!(
-            with_overlay_param("http://localhost:47800").unwrap(),
-            "http://localhost:47800?overlay=1"
-        );
-        assert_eq!(
-            with_overlay_param("http://h:1/?a=b#/s/x").unwrap(),
-            "http://h:1/?a=b&overlay=1#/s/x"
-        );
-        assert_eq!(
-            with_overlay_param("http://h/?overlay=0").unwrap(),
-            "http://h/?overlay=0"
-        );
-        assert!(with_overlay_param("file:///c:/x").is_err());
-    }
-
-    #[test]
-    fn origin_of_url() {
-        assert_eq!(
-            origin("http://localhost:47800/?overlay=1"),
-            "http://localhost:47800"
-        );
-        assert_eq!(
-            origin("https://desk.example.ts.net/#/s/1"),
-            "https://desk.example.ts.net"
-        );
-        assert_eq!(origin("http://h:1"), "http://h:1");
-    }
 
     #[test]
     fn page_state() {

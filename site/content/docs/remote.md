@@ -99,6 +99,7 @@ and **Full** are one tap away.
 |---|---|
 | `Ctrl+Shift+O` | Show or hide the overlay |
 | `Ctrl+Shift+K` | Lock or unlock it |
+| `Ctrl+Shift+H` | Choose which computer to show |
 | `Ctrl+Shift+R` | Stop reading the summary aloud, or read it again |
 
 Locked, the overlay is a heads-up display: the background disappears, the
@@ -135,6 +136,11 @@ voice are on. It needs
 Python 3 with venv; the
 [full guide](https://github.com/eldridgerdev/agent-mainframe/blob/main/docs/remote-control.md#better-voices-for-read-aloud)
 has the details.
+
+**Switch computer** opens a screen for pointing the overlay at AMF on another
+computer, by its Tailscale or other HTTPS address; pair it once and it's
+remembered. **Disconnect** unpairs from the one on screen, and **Full view**
+swaps the compact layout for the whole AMF Remote page.
 
 To show an agent a screenshot, take one (`Win+Shift+S`), unlock the overlay,
 and press `Ctrl+V` in the session. The image is added to the agent's input,

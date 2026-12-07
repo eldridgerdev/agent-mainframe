@@ -198,6 +198,8 @@
               <button data-menu="history" id="om-history" role="menuitem">History</button>
               <button data-menu="refresh" id="om-refresh" role="menuitem">Refresh summary</button>
               <button data-menu="wrap" id="om-wrap" role="menuitem">Wrap</button>
+              <button data-menu="layout" role="menuitem">Full view</button>
+              <button data-menu="computer" id="om-computer" role="menuitem" hidden>Switch computer</button>
               <div class="menu-size" id="om-size-row">
                 <span>Text size</span>
                 <button id="om-down" aria-label="Smaller text">A&minus;</button>
@@ -268,6 +270,12 @@
         <button type="submit">Send</button>
       </form>
     </section>
+    <!-- AMF Overlay app only: layout, computer and pairing. -->
+    <nav id="app-nav" class="app-nav" hidden>
+      <button id="app-layout" class="secondary small">Full view</button>
+      <button id="app-computer" class="secondary small">Switch computer</button>
+      <button id="app-disconnect" class="secondary small">Disconnect</button>
+    </nav>
   </main>
 
   <!-- Prompt library sheet (session view). -->

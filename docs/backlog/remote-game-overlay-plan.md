@@ -57,8 +57,8 @@ easy to forget, and the phone app takes your hands off the keyboard.
   Claude's `haiku`), instead of a terminal too small to read. The page asks
   when the terminal has changed and then held still for 3 s (the end of a
   turn), at most every 20 s, and on Refresh. AMF caches the last brief per
-  session by a hash of the terminal text, so an unchanged screen costs
-  nothing, and runs one brief per session at a time. The run happens on a
+  session by a hash of the terminal text and prompt template, so an
+  unchanged screen costs nothing, and runs one brief per session at a time. The run happens on a
   worker thread; the main loop only captures the pane and resolves the
   prompt.
 
@@ -107,6 +107,11 @@ easy to forget, and the phone app takes your hands off the keyboard.
 - [x] A chip per live session on overlay rows; rows remember your last pick
 - [x] Brief view: a headless `session.brief` instead of the terminal,
       refreshed when the screen settles; the overlay's default
+- [x] `⋯` menu holding Prompts, History, Refresh, Wrap and text size
+- [x] Read aloud (experimental): system voices, spoken-word highlight,
+      Read and Stop, `Ctrl+Shift+R`
+- [x] Natural voice (experimental, opt-in): AMF installs and runs Kokoro
+- [x] Paste a screenshot into a session with `Ctrl+V`
 - [x] Cross-build script; smoke-tested on Windows 11 (window opens on top,
       lock and unlock change the window styles as intended, clean exit)
 - [ ] Use it over a real game session and tune sizes and defaults
@@ -123,5 +128,3 @@ easy to forget, and the phone app takes your hands off the keyboard.
   server is up, and the overlay has to be restarted.
 - Does Web Push work for the overlay's WebView2 profile? If it does,
   Windows toasts would cover attention while the overlay is hidden.
-- Should the session toolbar hide Prompts and History in overlay mode?
-  Today they scroll sideways.

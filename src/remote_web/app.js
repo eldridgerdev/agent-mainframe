@@ -1334,6 +1334,8 @@ function playClip(url, follow) {
   });
 }
 
+// Resolves true when it handed the rest to the system voice, which is still
+// talking and will clear `speaking` itself.
 async function speakWithEngine(text, gen, follow) {
   const parts = sentences(text);
   // Where each sentence's words start in the whole text.
@@ -1359,7 +1361,7 @@ async function speakWithEngine(text, gen, follow) {
       tts.at = Date.now();
       toast("Speech service isn't answering — using the system voice", true);
       speakWithBrowser(parts.slice(i).join(" "), { gen, base: bases[i], follow });
-      return;
+      return true;
     }
     if (gen !== speakGen) {
       URL.revokeObjectURL(url);
@@ -1414,8 +1416,8 @@ async function speak(text, { brief = false } = {}) {
   syncTtsWanted(); // wakes a stopped service for the next brief
   if (gen !== speakGen) return;
   if (useEngine()) {
-    await speakWithEngine(spoken, gen, follow);
-    if (gen === speakGen) setSpeaking(false);
+    const handedOff = await speakWithEngine(spoken, gen, follow);
+    if (!handedOff && gen === speakGen) setSpeaking(false);
   } else {
     speakWithBrowser(spoken, { gen, follow });
   }
@@ -1454,7 +1456,8 @@ function maybeSpeak(current) {
 function setSpeakMode(next) {
   if (!SPEAK_MODES.includes(next)) return;
   storageSet(SPEAK_KEY, next);
-  syncTtsWanted();
+  // A device without the natural voice has no service of its own to stop.
+  syncTtsWanted({ turnedOff: next === "off" && naturalOn() });
   if (next === "off") stopSpeaking();
   else if (term) {
     // Switching on mid-session shouldn't read out the brief already shown.
@@ -1484,11 +1487,13 @@ if (speechOk) speechSynthesis.addEventListener("voiceschanged", () => renderOver
 // ~350 MB download) and runs it while read-aloud is on (`tts_wanted`). The
 // page only asks, then watches `GET /tts` until the voice is up.
 
-async function syncTtsWanted() {
+// `turnedOff`: the person just switched it off. AMF is told even if this page
+// never asked for the service (it may have been reloaded since it did).
+async function syncTtsWanted({ turnedOff = false } = {}) {
   await refreshTts();
   const on = speakMode() !== "off" && naturalOn();
   if (!on) {
-    if (ttsWantedSent) {
+    if (turnedOff || ttsWantedSent) {
       ttsWantedSent = 0;
       action({ action: "tts_wanted", wanted: false }).catch(() => {});
     }
@@ -1524,7 +1529,7 @@ async function toggleNatural() {
     storageSet(NATURAL_KEY, "off");
     stopSpeaking();
     ttsAnnounce = false;
-    await syncTtsWanted();
+    await syncTtsWanted({ turnedOff: true });
     renderOverlayMenu();
     return;
   }

@@ -6,8 +6,8 @@
 //! the main loop the way other `/actions` are. The main loop captures the
 //! pane and resolves the prompt, then hands the reply to a worker thread.
 //! Two rules keep the cost down while the overlay asks after every turn:
-//! - A brief is reused while the terminal text it was made from is
-//!   unchanged, so asking again costs nothing.
+//! - A brief is reused while the terminal text and prompt template it was
+//!   made from are unchanged, so asking again costs nothing.
 //! - One run per session at a time: a second ask while one runs waits for
 //!   it rather than starting another.
 
@@ -33,8 +33,8 @@ pub(crate) type BriefGenerator = fn(&AgentKind, &Path, &str, Option<&str>, bool)
 
 #[derive(Default)]
 struct BriefState {
-    /// Session id → (hash of the terminal text, the brief made from it, what
-    /// making it cost).
+    /// Session id → (hash of the template and terminal text, the brief made
+    /// from them, what making it cost).
     done: HashMap<String, (u64, String, f64)>,
     /// Session id → everyone waiting on the run in flight.
     running: HashMap<String, Vec<Reply>>,
@@ -62,9 +62,9 @@ struct BriefTarget {
     harness: AgentKind,
 }
 
-fn text_hash(text: &str) -> u64 {
+fn input_hash(template: &str, text: &str) -> u64 {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    text.hash(&mut hasher);
+    (template, text).hash(&mut hasher);
     hasher.finish()
 }
 
@@ -110,7 +110,14 @@ impl App {
             let _ = reply.send(Err("Nothing on screen yet.".into()));
             return;
         };
-        let hash = text_hash(&content);
+        let (template, _) = self.resolve_headless_template(
+            PromptId::SessionBrief,
+            &target.harness,
+            &target.repo,
+            &target.workdir,
+        );
+        // The template too, so editing the prompt override makes a new brief.
+        let hash = input_hash(&template, &content);
         {
             let mut state = self.remote_briefs.lock();
             if let Some((made_from, brief, cost)) = state.done.get(session_id)
@@ -128,12 +135,6 @@ impl App {
             state.running.insert(session_id.to_string(), vec![reply]);
         }
 
-        let (template, _) = self.resolve_headless_template(
-            PromptId::SessionBrief,
-            &target.harness,
-            &target.repo,
-            &target.workdir,
-        );
         self.announce_headless_run(PromptId::SessionBrief, &target.harness);
         let cache = self.remote_briefs.clone();
         let session_id = session_id.to_string();
@@ -226,7 +227,7 @@ mod tests {
     }
 
     #[test]
-    fn a_brief_is_made_once_per_screen_and_reused_until_it_changes() {
+    fn a_brief_is_reused_until_the_screen_or_prompt_changes() {
         let (mut app, id) =
             app_with_session("Allow edit?\n1 Yes 2 No\n\n\n", ProjectStatus::Active);
         let before = RUNS.load(Ordering::SeqCst);
@@ -241,6 +242,24 @@ mod tests {
             RUNS.load(Ordering::SeqCst) - before,
             1,
             "the second ask is served from the cache"
+        );
+
+        let template = PromptId::SessionBrief.spec().default_template;
+        app.db
+            .as_ref()
+            .unwrap()
+            .upsert_prompt_override(
+                PromptId::SessionBrief.as_str(),
+                &crate::db::prompt_overrides::OverrideScope::Global,
+                None,
+                &format!("Be terse.\n{template}"),
+            )
+            .unwrap();
+        assert_eq!(ask(&mut app, &id).unwrap()["cached"], false);
+        assert_eq!(
+            RUNS.load(Ordering::SeqCst) - before,
+            2,
+            "an edited prompt makes a new brief"
         );
     }
 

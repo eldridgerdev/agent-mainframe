@@ -143,7 +143,7 @@ computer's clipboard to do this, so it replaces what was there.
 
 Clicking the overlay takes keyboard focus from the game, so click back into
 the game or lock the overlay before you play. The hotkeys and opacity can be
-changed with `--show-key`, `--lock-key` and `--opacity`; see the
+changed with `--show-key`, `--lock-key`, `--read-key` and `--opacity`; see the
 [overlay README](https://github.com/eldridgerdev/agent-mainframe/blob/main/overlay/README.md)
 for the build details and every option.
 

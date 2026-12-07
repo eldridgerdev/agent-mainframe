@@ -37,7 +37,8 @@ are tagged.
   speaks each new brief with the system's text-to-speech voices (free, and
   nothing leaves your computer): off, only when the agent needs you, or
   always, with a voice, a speed and a test line. The brief already on screen
-  as you open a session isn't read, and Refresh reads its result.
+  as you open a session isn't read unless **Read on open** is on, and Refresh
+  reads its result.
 - **Read on open.** An off-by-default switch in the Read aloud submenu reads
   the summary that's already there when you open a session.
 - **Follow along, replay and stop.** The word being read aloud is highlighted

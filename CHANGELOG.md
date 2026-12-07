@@ -38,6 +38,8 @@ are tagged.
   nothing leaves your computer): off, only when the agent needs you, or
   always, with a voice, a speed and a test line. The brief already on screen
   as you open a session isn't read, and Refresh reads its result.
+- **Read on open.** An off-by-default switch in the Read aloud submenu reads
+  the summary that's already there when you open a session.
 - **Follow along, replay and stop.** The word being read aloud is highlighted
   in the brief (exact with the system voices; with the natural voice the
   sentence is exact and the word within it is estimated). **▶ Read** reads the

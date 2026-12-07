@@ -82,7 +82,8 @@ is remembered. Esc closes the menu, or goes back from a submenu.
 voices (free, nothing leaves your computer). Pick from its dropdowns: *Read*
 (off, only when the agent needs you, or every new summary) and *Voice*; it
 also has a speed and a test line. It doesn't read the brief that is on screen
-as you open a session, and Refresh reads its result. While a brief is read,
+as you open a session unless you switch **Read on open** on in the same
+submenu (off by default). Refresh reads its result. While a brief is read,
 the word being spoken is highlighted (exact with the Windows voices; with the
 natural voice the sentence is exact and the word within it is estimated), and
 **▶ Read** under the brief reads it again while **■ Stop** ends it. The Read

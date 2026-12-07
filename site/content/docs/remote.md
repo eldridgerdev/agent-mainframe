@@ -132,7 +132,8 @@ the menu included, and remembers your choice.
 **Read aloud ›** (experimental) in the menu opens a submenu that speaks each new brief with
 the Windows voices, which are free and stay on your computer. Use its
 dropdowns to choose when to read (off, only when the agent needs you, or
-every new summary) and the voice, and set the speed. The word being spoken is
+every new summary) and the voice, and set the speed. **Read on open** (off by
+default) also reads the summary already there when you open a session. The word being spoken is
 highlighted as it's read, **▶ Read** under the summary reads it again, and
 **■ Stop** ends it. For a more natural voice,
 switch **Natural voice** on in the same submenu. It's off until you do, and

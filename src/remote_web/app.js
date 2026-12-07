@@ -1103,11 +1103,12 @@ function applyTermMode() {
 // starts while the rest are made. Otherwise, or if the service stops
 // answering, it uses the browser's own `speechSynthesis` voices. Off, only
 // when the feature needs you, or always. The brief shown when a session
-// opens isn't spoken (you're looking at it), the same text is never spoken
+// opens isn't spoken unless "Read on open" is on, the same text is never spoken
 // twice, and Refresh speaks its result.
 
 const SPEAK_KEY = "amf-remote-speak";
 const SPEAK_RATE_KEY = "amf-remote-speak-rate";
+const SPEAK_OPEN_KEY = "amf-remote-speak-open";
 const SPEAK_VOICE_KEY = "amf-remote-speak-voice";
 const TTS_VOICE_KEY = "amf-remote-tts-voice";
 const NATURAL_KEY = "amf-remote-natural"; // "on" once the person has chosen the natural voice
@@ -1141,6 +1142,11 @@ function naturalOn() {
 // Whether speech comes from the speech service rather than the browser.
 function useEngine() {
   return tts.available && naturalOn();
+}
+
+// Opt-in: also read the summary that's already there when a session opens.
+function readOnOpen() {
+  return storageGet(SPEAK_OPEN_KEY) === "on";
 }
 
 function speakRate() {
@@ -1471,9 +1477,11 @@ function maybeSpeak(current) {
   const mode = speakMode();
   if (mode === "off" || !brief.text || brief.pending || brief.dirty) return;
   // `null`: nothing shown yet. The first brief is the one on screen as the
-  // session opens, so it counts as heard.
+  // session opens, so it counts as heard unless "Read on open" is on, which
+  // reads it whether or not the session needs you.
   if (brief.spoken == null) {
     brief.spoken = brief.text;
+    if (readOnOpen()) speak(brief.text, { brief: true });
     return;
   }
   if (brief.spoken === brief.text) return;
@@ -1664,6 +1672,9 @@ function renderSpeechMenu() {
   $("om-speech-open").hidden = !available;
   $("om-speech-state").textContent = SPEAK_LABELS[mode];
   $("om-mode").value = mode;
+  $("om-autoread").hidden = mode === "off";
+  $("om-autoread").textContent = `Read on open: ${readOnOpen() ? "on" : "off"}`;
+  $("om-autoread").setAttribute("aria-checked", String(readOnOpen()));
   const speaking = mode !== "off";
   const entry = engineEntry();
   $("om-engine").hidden = !entry;
@@ -1723,6 +1734,10 @@ $("overlay-menu").addEventListener("click", (event) => {
   else if (entry.dataset.menu === "speech") showMenuPane("speech");
   else if (entry.dataset.menu === "back") showMenuPane("main");
   else if (entry.dataset.menu === "engine") toggleNatural();
+  else if (entry.dataset.menu === "autoread") {
+    storageSet(SPEAK_OPEN_KEY, readOnOpen() ? "off" : "on");
+    renderSpeechMenu();
+  }
   else if (entry.dataset.menu === "test") speak("AMF is reading summaries aloud.");
   else if (entry.dataset.menu === "layout") toggleLayout();
   else if (entry.dataset.menu === "computer") chooseComputer();

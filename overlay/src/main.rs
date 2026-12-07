@@ -56,9 +56,11 @@ mod app {
     const DEFAULT_HOME_KEY: &str = "ctrl+shift+KeyH";
     /// Tells the page it may offer "Switch computer" (this app has the screen).
     /// It also keeps a computer that isn't on screen (`amfBackground`) quiet,
-    /// whatever version of AMF served its page.
+    /// whatever version of AMF served its page. Every page starts out in the
+    /// background, so one loading off screen can't pay for a summary or speak
+    /// before it's told; the one on screen gets `ARRIVE_SCRIPT` once loaded.
     const INIT_SCRIPT: &str = "document.documentElement.classList.add('overlay-glass');\
-        window.amfOverlayApp=true;\
+        window.amfOverlayApp=true;window.amfBackground=true;\
         (()=>{const s=window.speechSynthesis;if(s){const speak=s.speak.bind(s);\
         s.speak=(u)=>{if(!window.amfBackground)speak(u);};}\
         const play=HTMLMediaElement.prototype.play;HTMLMediaElement.prototype.play=function(){\
@@ -268,9 +270,8 @@ Keys use the W3C code names, e.g. alt+shift+F9, ctrl+Backquote.";
         HotKey(GlobalHotKeyEvent),
         /// A computer's page changed its title: its origin, and the title.
         Title(String, String),
-        /// A page finished loading: its origin, or `None` for the Computers
-        /// screen.
-        PageLoaded(Option<String>),
+        /// A computer's page finished loading: its origin.
+        PageLoaded(String),
         /// A connected computer picked from the menu.
         Show(String),
         /// From a hotkey, the menu or (for `Computers`) the page.
@@ -523,7 +524,7 @@ Keys use the W3C code names, e.g. alt+shift+F9, ctrl+Backquote.";
                 })
                 .with_on_page_load_handler(move |event, _| {
                     if matches!(event, PageLoadEvent::Finished) {
-                        let _ = load_proxy.send_event(UserEvent::PageLoaded(Some(loaded.clone())));
+                        let _ = load_proxy.send_event(UserEvent::PageLoaded(loaded.clone()));
                     }
                 })
                 .with_document_title_changed_handler(move |title| {
@@ -679,7 +680,12 @@ Keys use the W3C code names, e.g. alt+shift+F9, ctrl+Backquote.";
             Ok(())
         }
 
+        /// Closes the computer on screen. On the Computers screen none is, so
+        /// it does nothing rather than close the one hidden behind it.
         fn close_current(&mut self, window: &Window) -> Result<(), wry::Error> {
+            if self.picking {
+                return Ok(());
+            }
             let Some(origin) = self.connections.active().map(str::to_string) else {
                 return Ok(());
             };
@@ -1091,13 +1097,14 @@ Keys use the W3C code names, e.g. alt+shift+F9, ctrl+Backquote.";
                         let _ = picker.evaluate_script(&tailscale::show_script(&found));
                     }
                 }
-                Event::UserEvent(UserEvent::PageLoaded(Some(loaded))) => {
+                Event::UserEvent(UserEvent::PageLoaded(loaded)) => {
                     if let Some((page, _)) = pages.computers.get(&loaded) {
                         let _ = page.evaluate_script(&page_state_script(pages.locked));
-                        // A reload forgets whether it's on screen.
-                        let background = !pages.in_view(&loaded);
-                        let _ =
-                            page.evaluate_script(&format!("window.amfBackground={background};"));
+                        // It loaded in the background (`INIT_SCRIPT`); bring
+                        // it forward if it's the one on screen.
+                        if pages.in_view(&loaded) {
+                            let _ = page.evaluate_script(ARRIVE_SCRIPT);
+                        }
                     }
                 }
                 Event::UserEvent(UserEvent::Title(from, title)) => {

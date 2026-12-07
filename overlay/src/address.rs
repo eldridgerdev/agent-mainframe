@@ -56,7 +56,7 @@ pub fn normalize(input: &str) -> Result<String, String> {
         input.to_string()
     } else {
         let host = input.split(['/', ':', '?', '#']).next().unwrap_or("");
-        let scheme = if host == "localhost" || host == "127.0.0.1" {
+        let scheme = if host.eq_ignore_ascii_case("localhost") || host == "127.0.0.1" {
             "http"
         } else {
             "https"
@@ -76,7 +76,31 @@ pub fn normalize(input: &str) -> Result<String, String> {
     {
         return Err(format!("That doesn't look like an address: {input}"));
     }
-    with_overlay_param(&url)
+    with_overlay_param(&canonical(&url))
+}
+
+/// `url` with its scheme and host lowercased and a default port dropped, as
+/// WebView2 reports navigations. The origin is the key the page is kept on, so
+/// `Desk.ts.net` or `:443` would otherwise refuse the page's own first load.
+fn canonical(url: &str) -> String {
+    let head = origin(url);
+    let rest = &url[head.len()..];
+    let Some((scheme, authority)) = head.split_once("://") else {
+        return url.to_string();
+    };
+    let scheme = scheme.to_ascii_lowercase();
+    let mut authority = authority.to_ascii_lowercase();
+    let default_port = match scheme.as_str() {
+        "https" => Some(":443"),
+        "http" => Some(":80"),
+        _ => None,
+    };
+    if let Some(port) = default_port
+        && authority.ends_with(port)
+    {
+        authority.truncate(authority.len() - port.len());
+    }
+    format!("{scheme}://{authority}{rest}")
 }
 
 /// `list` with `origin` moved to the front, without repeats, capped.
@@ -239,6 +263,30 @@ mod tests {
         assert_eq!(
             normalize("http://10.0.0.5:47800").unwrap(),
             "http://10.0.0.5:47800?overlay=1"
+        );
+    }
+
+    #[test]
+    fn origins_are_canonical_like_webview_reports_them() {
+        assert_eq!(
+            normalize("Desk.Tail.ts.net").unwrap(),
+            "https://desk.tail.ts.net?overlay=1"
+        );
+        assert_eq!(
+            normalize("HTTPS://desk.tail.ts.net:443/Path").unwrap(),
+            "https://desk.tail.ts.net/Path?overlay=1"
+        );
+        assert_eq!(
+            normalize("http://LocalHost:80").unwrap(),
+            "http://localhost?overlay=1"
+        );
+        assert_eq!(
+            normalize("http://desk:443").unwrap(),
+            "http://desk:443?overlay=1"
+        );
+        assert_eq!(
+            parse_recent("https://Desk.ts.net:443\n"),
+            ["https://desk.ts.net"]
         );
     }
 

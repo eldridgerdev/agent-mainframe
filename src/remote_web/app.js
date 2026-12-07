@@ -2567,7 +2567,8 @@ function computerRow(name, address, detail) {
   return { item, small };
 }
 
-// Any answer at all (it's another origin, so the body can't be read).
+// Any answer at all (it's another origin, so neither the status nor the body
+// can be read): that something responds there, not that it's AMF.
 function answers(address) {
   return fetch(`${address}/health`, { mode: "no-cors", cache: "no-store", signal: AbortSignal.timeout(5000) })
     .then(() => true, () => false);
@@ -2585,7 +2586,7 @@ async function loadComputers() {
   const rows = result.devices.map((device) => {
     const row = computerRow(device.name, device.address, device.online ? "online, checking…" : "offline");
     if (device.online) {
-      answers(device.address).then((yes) => { row.small.textContent = yes ? "answering" : "online, not answering"; });
+      answers(device.address).then((yes) => { row.small.textContent = yes ? "online, responding" : "online, not responding"; });
     }
     return row.item;
   });

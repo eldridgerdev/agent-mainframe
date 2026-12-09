@@ -16,6 +16,9 @@ From the phone you can:
   view)
 - collapse or expand projects on the dashboard; the app remembers your choice
   on this device, and features needing attention stay visible at the top
+- hide stopped features with **Hide stopped** beside **+ New**; like collapsed
+  projects, the choice is kept per device, and a stopped feature that needs
+  you is still listed
 - get a push notification when an agent needs you, and tap it to go straight
   to that agent
 - open any session's terminal, read it (with scrollback), and type into it —
@@ -157,6 +160,13 @@ In Chrome, use **⋮ → Add to Home screen / Install app** to get an app icon.
 Then open it and tap **Turn on notifications**; **Send test** checks the
 whole path.
 
+A scanned QR usually opens in the browser even when the app is installed:
+phone scanners rarely hand links to installed web apps. On Android Chrome
+that's fine, because the browser and the app share their storage: pairing in
+the browser pairs the app, and the page says so when Chrome reports the app
+installed. On iOS the installed app has its own storage, so pair from inside
+it.
+
 While the dialog is open, AMF asks the QR's address for its own `/health`
 from this computer, every 10 seconds until it gets an answer. If the address
 doesn't answer, the dialog says so under the QR and suggests a fix. For a
@@ -166,6 +176,15 @@ from this computer, so a pass doesn't prove your phone can connect (it still
 has to be on your tailnet). A failure does mean the phone can't connect
 either. If an installed AMF Remote can't reach AMF, it opens after a few
 seconds and shows "Can't reach AMF" instead of staying on its splash screen.
+
+On WSL2 with Tailscale running on Windows too, WSL's `eth0` can inherit the
+Windows Tailscale adapter's 1280-byte MTU. Tailscale inside WSL still sends
+1360-byte packets, so pings and the phone's online status look fine, but the
+HTTPS handshake never completes: the phone shows "Could not reach AMF" or a
+page that never loads, and `journalctl -u tailscaled` logs `TLS handshake
+error … EOF` for the phone's address. Fix it with `sudo ip link set dev eth0
+mtu 1500`, and make it stick by adding `command = ip link set dev eth0 mtu
+1500` under `[boot]` in `/etc/wsl.conf`.
 
 ## Other computers
 

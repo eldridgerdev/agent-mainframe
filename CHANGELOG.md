@@ -79,6 +79,26 @@ are tagged.
 - AMF Remote's page title now shows how many agents need you, for example
   `(2) AMF Remote`.
 
+- **Hide stopped features in AMF Remote.** A **Hide stopped** button beside
+  **+ New** leaves only running features in the project list. The choice is
+  kept on each device; the counts at the top and the Needs attention list
+  are unaffected.
+
+- **AMF Remote says when the installed app is paired too.** Phone
+  scanners usually open the pairing QR in the browser rather than the
+  installed app. On Android Chrome, if AMF Remote is installed, pairing in
+  the browser now says the app is paired as well and can be opened from
+  the home screen.
+
+### Changed
+
+- **AMF Remote says what to check when it can't reach AMF.** Pairing, the
+  test notification and the home status line used to say only "Could not
+  reach AMF", even though the page had loaded (from its offline copy). Opened
+  at a Tailscale address, they now ask you to check that Tailscale is on and
+  connected on the phone; otherwise, that the phone is on the computer's
+  network.
+
 ## [v0.53.0] - 2026-12-01
 
 Design Review arrives for Claude features: the agent records the design

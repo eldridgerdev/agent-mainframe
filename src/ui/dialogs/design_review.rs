@@ -17,7 +17,7 @@ use crate::app::design_review::finish::verdict_label;
 use crate::app::design_review::room::{
     DesignReviewRoom, FinishStage, InputKind, RoomPane, RoomTab, header_label, section_badge,
 };
-use crate::design_review::agenda::ItemState;
+use crate::design_review::agenda::{self, ItemState};
 use crate::design_review::usage::{self, CALL_COLUMNS, COLUMNS};
 use crate::theme::Theme;
 
@@ -265,7 +265,10 @@ fn pane_block<'a>(title: String, theme: &Theme) -> Block<'a> {
 fn draw_agenda_tab(frame: &mut Frame, area: Rect, room: &mut DesignReviewRoom, theme: &Theme) {
     let panes = Layout::default()
         .direction(Direction::Horizontal)
-        .constraints([Constraint::Percentage(32), Constraint::Min(20)])
+        .constraints([
+            Constraint::Length(agenda_width(room, area.width)),
+            Constraint::Min(20),
+        ])
         .split(area);
     draw_agenda(frame, panes[0], room, theme);
     let right = Layout::default()
@@ -274,6 +277,63 @@ fn draw_agenda_tab(frame: &mut Frame, area: Rect, room: &mut DesignReviewRoom, t
         .split(panes[1]);
     draw_content(frame, right[0], room, theme);
     draw_thread(frame, right[1], room, theme);
+}
+
+/// The agenda box's width: its widest row plus borders, at least
+/// [`AGENDA_MIN_WIDTH`] and at most a third of the room. Long detector-hit
+/// summaries are truncated rather than widening the box.
+fn agenda_width(room: &DesignReviewRoom, total: u16) -> u16 {
+    let widest = room
+        .items
+        .iter()
+        .filter(|item| !room.is_hidden(item))
+        .map(|item| {
+            let row = AgendaRow::new(room, item);
+            3 + row.label.chars().count() + row.decorations()
+        })
+        .max()
+        .unwrap_or(0);
+    let cap = (total / 3).max(AGENDA_MIN_WIDTH);
+    (widest as u16 + 2).clamp(AGENDA_MIN_WIDTH, cap)
+}
+
+/// The narrowest the agenda box gets, borders included.
+const AGENDA_MIN_WIDTH: u16 = 22;
+
+/// The parts of one agenda row after its state glyph.
+struct AgendaRow<'a> {
+    label: &'a str,
+    marker: &'static str,
+    badge: &'static str,
+    dev: &'static str,
+    stale: &'static str,
+}
+
+impl<'a> AgendaRow<'a> {
+    fn new(room: &DesignReviewRoom, item: &'a crate::db::design_review::DesignReviewItem) -> Self {
+        Self {
+            label: agenda::list_label(&item.kind, &item.title),
+            marker: delta_marker(room.round, item),
+            badge: room
+                .section_state(item)
+                .and_then(section_badge)
+                .unwrap_or(""),
+            dev: if room.developer_batch.contains(&item.id) {
+                " → dev"
+            } else {
+                ""
+            },
+            stale: item.stale.tag(),
+        }
+    }
+
+    /// Columns taken by everything after the label.
+    fn decorations(&self) -> usize {
+        [self.marker, self.badge, self.dev, self.stale]
+            .iter()
+            .map(|part| part.chars().count())
+            .sum()
+    }
 }
 
 fn truncate(text: &str, width: usize) -> String {
@@ -323,41 +383,27 @@ fn draw_agenda(frame: &mut Frame, area: Rect, room: &mut DesignReviewRoom, theme
         .take(visible)
         .map(|row| {
             let Some(index) = *row else {
-                let (glyph, hint) = if room.show_earlier_accepted {
-                    ("▾", "z to hide")
+                let glyph = if room.show_earlier_accepted {
+                    "▾"
                 } else {
-                    ("▸", "z to show")
+                    "▸"
                 };
                 return Line::from(Span::styled(
-                    truncate(
-                        &format!("{glyph} {earlier} accepted in earlier rounds ({hint})"),
-                        width,
-                    ),
+                    truncate(&format!("{glyph} {earlier} accepted earlier (z)"), width),
                     muted(theme),
                 ));
             };
             let item = &room.items[index];
             let state = ItemState::parse(&item.state);
-            let marker = delta_marker(room.round, item);
-            let stale = item.stale.tag();
-            let badge = room
-                .section_state(item)
-                .and_then(section_badge)
-                .unwrap_or("");
-            let dev = if room.developer_batch.contains(&item.id) {
-                " → dev"
-            } else {
-                ""
-            };
-            let body = truncate(
-                &item.title,
-                width.saturating_sub(
-                    3 + stale.chars().count()
-                        + badge.chars().count()
-                        + dev.chars().count()
-                        + marker.chars().count(),
-                ),
-            );
+            let row = AgendaRow::new(room, item);
+            let body = truncate(row.label, width.saturating_sub(3 + row.decorations()));
+            let AgendaRow {
+                marker,
+                badge,
+                dev,
+                stale,
+                ..
+            } = row;
             let mut line = Line::from(vec![
                 Span::styled(
                     format!("{} ", state.glyph()),
@@ -1032,6 +1078,39 @@ mod tests {
     }
 
     #[test]
+    fn the_agenda_lists_decisions_by_name_and_stays_narrow() {
+        let mut room = blank_room();
+        room.items[1].title =
+            "Decision 1: Target Antigravity CLI (agy), not Gemini CLI, for Gemini/Neon support"
+                .into();
+        room.items.push(DesignReviewItem {
+            kind: "ask".into(),
+            title: "Decision 1 asks: Should AMF write .agents/hooks.json when one exists?".into(),
+            position: 3,
+            ..room.items[1].clone()
+        });
+        let screen = render(&mut room, 200, 36);
+        let row = |label: &str| {
+            screen
+                .lines()
+                .find(|line| line.contains(label))
+                .unwrap_or_else(|| panic!("missing {label:?}:\n{screen}"))
+                .to_string()
+        };
+        // The full title is only in the content box's title.
+        assert!(!row("○ Decision 1 ").contains("Antigravity"), "{screen}");
+        assert!(!row("○ Decision 1 asks").contains("hooks.json"), "{screen}");
+        assert!(
+            screen.contains("Antigravity"),
+            "the content box shows it:\n{screen}"
+        );
+        // The agenda box ends well short of a third of the 200 columns.
+        let brief = row("✓ Brief");
+        let edge = brief.chars().skip(1).position(|c| c == '│').unwrap();
+        assert!(edge < 40, "agenda {edge} columns wide:\n{screen}");
+    }
+
+    #[test]
     fn agenda_tab_shows_header_agenda_content_and_thread() {
         let mut room = blank_room();
         let screen = render(&mut room, 120, 36);
@@ -1182,7 +1261,7 @@ mod tests {
         for want in [
             "Round 2",
             "(since round 1: 1 new, 1 reopened, 2 replied)",
-            "▸ 1 accepted in earlier rounds (z to show)",
+            "▸ 1 accepted earlier (z)",
             "○ d1 Outbox file · reopened",
             "○ Cargo.toml · new",
             "z earlier accepted",
@@ -1193,10 +1272,7 @@ mod tests {
 
         room.show_earlier_accepted = true;
         let screen = render(&mut room, 200, 36);
-        assert!(
-            screen.contains("▾ 1 accepted in earlier rounds (z to hide)"),
-            "{screen}"
-        );
+        assert!(screen.contains("▾ 1 accepted earlier (z)"), "{screen}");
         assert!(screen.contains("✓ Brief"), "{screen}");
     }
 

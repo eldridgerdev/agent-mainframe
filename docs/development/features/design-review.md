@@ -285,6 +285,10 @@ or `q` returns to the session view. The room creates no session row.
   yet" with its packet state: being prepared, failed with the reason, or
   skipped with the reason. A decision, ask or detector hit is rendered from
   its record. Content and thread are re-read on every selection.
+- **Agenda list.** A decision or ask row shows only its name (`Decision 1`,
+  `Decision 1 asks`; `agenda::list_label`); the full title is in the content
+  box's title and body. The agenda box is as wide as its widest row, between
+  22 columns and a third of the room; longer rows (detector hits) truncate.
 - **Box focus.** The Agenda tab's three boxes (agenda, content, thread) take
   focus (`room.focus`, `RoomPane`, highlighted border); `h`/`l` move it,
   wrapping. `j`/`k`/Up/Down act on the focused box: the agenda moves its
@@ -535,8 +539,8 @@ Pure rules live in `src/design_review/rounds.rs`; `room.rs` applies them.
   escalated against the new diff.
 - **Delta agenda.** In round 2 and later, items with `carried_as = accepted`
   collapse behind one unselectable summary row
-  (`▸ N accepted in earlier rounds (z to show)`). `z` toggles them
-  (`▾ ... (z to hide)`); the state is in memory and defaults to collapsed.
+  (`▸ N accepted earlier (z)`). `z` toggles them
+  (`▾ ...`); the state is in memory and defaults to collapsed.
   Navigation and the resume point skip hidden items, and collapsing moves a
   selection that would disappear. Rows carry `new` (`carried_from` NULL) or
   `reopened` (arrived reopened and still pending). An item the reviewer

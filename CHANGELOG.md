@@ -151,6 +151,33 @@ piece of work.
 No migration is required. AMF adds the new Design Review columns and tables
 to its database automatically on first start.
 
+- **Hide stopped features in AMF Remote.** A **Hide stopped** button beside
+  **+ New** leaves only running features in the project list. The choice is
+  kept on each device; the counts at the top and the Needs attention list
+  are unaffected.
+
+- **AMF Remote says when the installed app is paired too.** Phone
+  scanners usually open the pairing QR in the browser rather than the
+  installed app. On Android Chrome, if AMF Remote is installed, pairing in
+  the browser now says the app is paired as well and can be opened from
+  the home screen.
+
+- **`amf doctor` checks the network MTU for AMF Remote.** While Tailscale
+  serves AMF, a `remote-mtu` finding warns when the default-route
+  interface's MTU is below the 1360 bytes Tailscale's packets need. Below
+  that the phone connects and pings but HTTPS never loads. Under WSL2,
+  whose `eth0` can inherit the Windows Tailscale adapter's 1280, the advice
+  includes the `/etc/wsl.conf` fix.
+
+### Changed
+
+- **AMF Remote says what to check when it can't reach AMF.** Pairing, the
+  test notification and the home status line used to say only "Could not
+  reach AMF", even though the page had loaded (from its offline copy). Opened
+  at a Tailscale address, they now ask you to check that Tailscale is on and
+  connected on the phone; otherwise, that the phone is on the computer's
+  network.
+
 ## [v0.53.0] - 2026-12-01
 
 Design Review arrives for Claude features: the agent records the design

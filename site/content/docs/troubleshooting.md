@@ -17,7 +17,8 @@ them, memory and swap, `amf-*` tmux sessions and worktrees with no matching
 feature, editors still running for features you've stopped, and any project
 still keeping its config at the legacy `.amf/config.json` path, and whether
 your phone can reach AMF Remote over HTTPS (with the next Tailscale step if
-not). `--json`
+not), and, while Tailscale serves AMF, whether the network link's MTU is big
+enough for Tailscale's packets (WSL2 often inherits 1280 from Windows). `--json`
 emits the same findings for scripting. It changes nothing on the machine and
 always exits `0`.
 

@@ -10,6 +10,7 @@ const TERM_WRAP_KEY = "amf-remote-term-wrap";
 const TERM_FONT_KEY = "amf-remote-term-font";
 const BRIEF_FONT_KEY = "amf-remote-brief-font";
 const COLLAPSED_PROJECTS_KEY = "amf-remote-collapsed-projects";
+const HIDE_STOPPED_KEY = "amf-remote-hide-stopped";
 const OVERLAY_KEY = "amf-remote-overlay";
 const OVERLAY_LAST_SESSION_KEY = "amf-remote-overlay-last-session";
 const HISTORY_LINES = 2000;
@@ -238,6 +239,25 @@ async function refresh() {
   if (!document.hidden) pollTimer = setTimeout(refresh, POLL_MS);
 }
 
+// What to check when a request to AMF fails outright (no HTTP answer). The
+// page itself may be the service worker's cached shell, so having loaded it
+// says nothing about whether this device can reach AMF now. A tailnet
+// address (MagicDNS name or 100.64.0.0/10) is only reachable while
+// Tailscale on this device is connected, which is the usual cause.
+function unreachableHint() {
+  const host = location.hostname;
+  const octets = host.split(".").map(Number);
+  const tailnet = host.endsWith(".ts.net") ||
+    (octets.length === 4 && octets[0] === 100 && octets[1] >= 64 && octets[1] <= 127);
+  return tailnet ?
+    "Check that Tailscale is on and connected on this device." :
+    "Check that this device is on the same network as the computer and AMF Remote is on.";
+}
+
+function unreachableMessage() {
+  return `Could not reach AMF. ${unreachableHint()}`;
+}
+
 function setConnection(ok, detail) {
   const node = $("conn");
   node.hidden = ok;
@@ -245,7 +265,9 @@ function setConnection(ok, detail) {
   node.textContent = ok ? "" : "offline";
   node.title = detail ?? "";
   if (!ok && !$("view-home").hidden) {
-    $("status-meta").textContent = `Can't reach AMF (${detail}) — retrying`;
+    // An HTTP status means something answered, so the network is fine.
+    const hint = detail?.startsWith("HTTP ") ? "" : ` ${unreachableHint()}`;
+    $("status-meta").textContent = `Can't reach AMF (${detail}) — retrying.${hint}`;
   }
   if (!ok && !$("view-overlay").hidden) {
     $("overlay-meta").textContent = `Can't reach AMF (${detail}) — retrying`;
@@ -345,12 +367,28 @@ async function pair(event) {
     saveCredential({ deviceId: body.device_id, token: body.token });
     $("code").value = "";
     navigate("#/");
+    showPairedNote();
   } catch {
-    error.textContent = "Could not reach AMF";
+    error.textContent = unreachableMessage();
     error.hidden = false;
   } finally {
     submit.disabled = false;
   }
+}
+
+// A scanned QR usually opens in the browser, not the installed app; Android
+// scanners rarely hand links to it, and a page can't launch it. On Android
+// Chrome the two share this origin's storage, so the app is now paired as
+// well: say so. Shown only when Chrome reports the app as installed (the
+// manifest's `related_applications` names itself), since elsewhere, such as
+// iOS, the installed app keeps separate storage and still needs pairing.
+async function showPairedNote() {
+  if (window.matchMedia("(display-mode: standalone)").matches) return;
+  if (!("getInstalledRelatedApps" in navigator)) return;
+  try {
+    const apps = await navigator.getInstalledRelatedApps();
+    if (apps.length > 0) $("paired-note").hidden = false;
+  } catch { /* unknown: say nothing */ }
 }
 
 // ---- Home ----------------------------------------------------------------
@@ -365,6 +403,24 @@ function loadCollapsedProjects() {
 }
 
 const collapsedProjects = loadCollapsedProjects();
+
+// Per device, like collapsed projects: a phone may want only live work while
+// the desktop shows everything. Attention rows and the stats ignore it.
+let hideStopped = storageGet(HIDE_STOPPED_KEY) === "1";
+
+function syncHideStoppedButton() {
+  const button = $("hide-stopped");
+  button.textContent = hideStopped ? "Show stopped" : "Hide stopped";
+  button.setAttribute("aria-pressed", String(hideStopped));
+}
+
+function toggleHideStopped() {
+  hideStopped = !hideStopped;
+  if (hideStopped) storageSet(HIDE_STOPPED_KEY, "1");
+  else storageRemove(HIDE_STOPPED_KEY);
+  syncHideStoppedButton();
+  if (snapshot) renderHome();
+}
 
 function showHome() {
   showView("home");
@@ -430,10 +486,15 @@ function renderHome() {
 
   const byProject = new Map();
   for (const project of snapshot?.projects ?? []) byProject.set(project.name, []);
-  for (const feature of all) {
+  // A feature that needs you stays listed even when stopped.
+  const listed = hideStopped
+    ? all.filter((f) => f.status !== "stopped" || f.needs_attention) : all;
+  for (const feature of listed) {
     if (!byProject.has(feature.project_name)) byProject.set(feature.project_name, []);
     byProject.get(feature.project_name).push(feature);
   }
+  $("hide-stopped").hidden = all.length === 0;
+  $("status-empty").textContent = all.length === 0 ? "No features yet." : "All features are stopped.";
   // Polling rebuilds the rows; keep keyboard focus on the same project.
   const focusedProject = document.activeElement?.classList.contains("project-toggle")
     ? document.activeElement.dataset.project : null;
@@ -450,7 +511,7 @@ function renderHome() {
   // state is excluded: clicks already update the DOM and the set directly.
   const signature = JSON.stringify([...byProject]);
   if (signature === lastProjectsSignature) {
-    $("status-empty").hidden = all.length > 0;
+    $("status-empty").hidden = listed.length > 0;
     return;
   }
   lastProjectsSignature = signature;
@@ -489,7 +550,7 @@ function renderHome() {
   }
   $("projects").replaceChildren(...groups);
   focusedToggle?.focus({ preventScroll: true });
-  $("status-empty").hidden = all.length > 0;
+  $("status-empty").hidden = listed.length > 0;
 }
 
 // ---- Overlay home ----------------------------------------------------------
@@ -2374,7 +2435,7 @@ async function sendTestPush() {
       { test: true },
     );
   } catch {
-    showPush("Could not reach AMF", { test: true });
+    showPush(unreachableMessage(), { test: true });
   } finally {
     $("push-test").disabled = false;
   }
@@ -2407,6 +2468,9 @@ $("back").addEventListener("click", () => {
   }
 });
 $("new-feature").addEventListener("click", () => navigate("#/new"));
+$("hide-stopped").addEventListener("click", toggleHideStopped);
+$("paired-note-dismiss").addEventListener("click", () => { $("paired-note").hidden = true; });
+syncHideStoppedButton();
 $("feature-diff").addEventListener("click", () => {
   navigate(`#/d/${encodeURIComponent(currentRoute().id)}`);
 });

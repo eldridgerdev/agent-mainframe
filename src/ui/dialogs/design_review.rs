@@ -244,14 +244,24 @@ fn draw_header(frame: &mut Frame, area: Rect, room: &DesignReviewRoom, theme: &T
     );
 }
 
-/// A box of the Agenda tab, its border highlighted while it has focus.
+/// A box of the Agenda tab. Focus uses the PR workspace's colours: the
+/// focused box has a warning-coloured border and a bold title in the same
+/// colour, the others a muted border.
 fn focus_block<'a>(title: String, focused: bool, theme: &Theme) -> Block<'a> {
-    let block = pane_block(title, theme);
-    if focused {
-        block.border_style(Style::default().fg(theme.border_focus.to_color()))
+    let (border, title_style) = if focused {
+        let accent = theme.warning.to_color();
+        (
+            accent,
+            Style::default().fg(accent).add_modifier(Modifier::BOLD),
+        )
     } else {
-        block
-    }
+        (theme.text_muted.to_color(), text_style(theme))
+    };
+    Block::default()
+        .borders(Borders::ALL)
+        .border_style(Style::default().fg(border))
+        .title(Span::styled(title, title_style))
+        .style(Style::default().bg(theme.effective_header_bg()))
 }
 
 fn pane_block<'a>(title: String, theme: &Theme) -> Block<'a> {
@@ -1075,6 +1085,33 @@ mod tests {
             .map(|row| row.iter().map(|c| c.symbol()).collect::<String>())
             .collect::<Vec<_>>()
             .join("\n")
+    }
+
+    #[test]
+    fn the_focused_box_uses_the_pr_workspace_focus_colours() {
+        let theme = Theme::default();
+        let corners = |room: &mut DesignReviewRoom| {
+            let mut terminal = Terminal::new(TestBackend::new(120, 36)).unwrap();
+            terminal
+                .draw(|frame| draw_design_review(frame, room, &theme))
+                .unwrap();
+            let buffer = terminal.backend().buffer().clone();
+            // Each box's top-left corner: agenda, then the box after it.
+            let row: Vec<_> = (0..120).map(|x| buffer[(x, 2)].clone()).collect();
+            let starts: Vec<usize> = row
+                .iter()
+                .enumerate()
+                .filter(|(_, cell)| cell.symbol() == "┌")
+                .map(|(x, _)| x)
+                .collect();
+            (row[starts[0]].fg, row[starts[1]].fg)
+        };
+        let warning = theme.warning.to_color();
+        let muted = theme.text_muted.to_color();
+        let mut room = blank_room();
+        assert_eq!(corners(&mut room), (warning, muted));
+        room.focus = RoomPane::Content;
+        assert_eq!(corners(&mut room), (muted, warning));
     }
 
     #[test]

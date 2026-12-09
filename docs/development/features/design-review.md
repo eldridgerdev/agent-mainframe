@@ -290,7 +290,8 @@ or `q` returns to the session view. The room creates no session row.
   box's title and body. The agenda box is as wide as its widest row, between
   22 columns and a third of the room; longer rows (detector hits) truncate.
 - **Box focus.** The Agenda tab's three boxes (agenda, content, thread) take
-  focus (`room.focus`, `RoomPane`, highlighted border); `h`/`l` move it,
+  focus (`room.focus`, `RoomPane`; the PR workspace's colours: warning
+  border and bold warning title, muted border otherwise); `h`/`l` move it,
   wrapping. `j`/`k`/Up/Down act on the focused box: the agenda moves its
   selection, content scrolls a line, the thread scrolls a line (`k` towards
   older turns). `Ctrl+D`/`Ctrl+U` and PgDn/PgUp page the focused box (the

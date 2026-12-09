@@ -163,6 +163,9 @@ impl HarnessCapabilities {
     ///   `input-request`, plus sidebar/pane thinking detection for new output.
     /// - **Pi** has no hook mechanism at all (`src/pi.rs` is a version probe),
     ///   so it reports nothing and clears on open.
+    /// - **Antigravity** gets no AMF hooks yet (Epic 2 of
+    ///   `docs/backlog/gemini-antigravity-integration-plan.md`), so for now it
+    ///   reports nothing, like Pi.
     pub fn for_agent(agent: &AgentKind) -> Self {
         match agent {
             AgentKind::Claude => Self {
@@ -180,7 +183,7 @@ impl HarnessCapabilities {
                 reports_completed: true,
                 reports_new_output: true,
             },
-            AgentKind::Pi => Self::NONE,
+            AgentKind::Pi | AgentKind::Antigravity => Self::NONE,
         }
     }
 

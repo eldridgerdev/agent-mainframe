@@ -1189,6 +1189,30 @@ pub(super) fn startup_prompt_overlay_launch(
         AgentKind::Pi => {
             tmux.expect_launch_pi().times(1).returning(|_, _, _| Ok(()));
         }
+        AgentKind::Antigravity => {
+            tmux.expect_launch_antigravity()
+                .times(1)
+                .withf(|session, window, feature_session_id, resume, extra_args| {
+                    let settings = extra_args
+                        .iter()
+                        .position(|arg| arg == "--settings")
+                        .and_then(|at| extra_args.get(at + 1))
+                        .and_then(|json| serde_json::from_str::<serde_json::Value>(json).ok());
+                    session == "amf-my-project-coached"
+                        && window == "antigravity"
+                        && !feature_session_id.is_empty()
+                        && resume.is_none()
+                        // Every launch pre-trusts the worktree, and Vibeless
+                        // asks before acting instead of agy's `auto` default.
+                        && settings.is_some_and(|s| {
+                            s["trustedWorkspaces"][0]
+                                .as_str()
+                                .is_some_and(|p| p.ends_with(".worktrees/coached"))
+                                && s["agentMode"] == ""
+                        })
+                })
+                .returning(|_, _, _, _, _| Ok(()));
+        }
     }
     tmux.expect_select_window()
         .times(1)
@@ -1287,6 +1311,11 @@ fn finish_feature_launch_opens_startup_prompt_for_opencode() {
 #[test]
 fn finish_feature_launch_opens_startup_prompt_for_codex() {
     startup_prompt_overlay_test(AgentKind::Codex, "codex");
+}
+
+#[test]
+fn finish_feature_launch_opens_startup_prompt_for_antigravity() {
+    startup_prompt_overlay_test(AgentKind::Antigravity, "antigravity");
 }
 
 #[test]

@@ -159,6 +159,25 @@ const OPENCODE_RESTRICTED_PERMISSION: &str = r#"{"*":"deny"}"#;
 const OPENCODE_READ_ONLY_PERMISSION: &str =
     r#"{"*":"deny","read":"allow","glob":"allow","grep":"allow","list":"allow"}"#;
 
+/// Session-only `agy --settings` for an unrestricted headless run. agy's
+/// default agent mode (`auto`) writes files and runs "safe" commands without
+/// asking; the empty mode asks first, and a headless run cannot be asked, so
+/// those actions are refused. Measured against agy 1.5.27.
+const ANTIGRAVITY_ASK_FIRST_SETTINGS: &str = r#"{"agentMode":""}"#;
+
+/// Session-only `agy --settings` for a restricted (no-tools) headless run.
+/// Deny rules apply in every agent mode. The parenthesised form is required:
+/// bare tool names did not match in agy 1.5.27.
+const ANTIGRAVITY_RESTRICTED_SETTINGS: &str = r#"{"agentMode":"","permissions":{"deny":["read_file(*)","write_file(*)","edit_file(*)","command(*)","read_url(*)","mcp(*)"]}}"#;
+
+/// Why every Antigravity headless run is refused for now. `agy` always loads
+/// the workspace's `.agents/hooks.json`, and has no equivalent of Claude's
+/// `--safe-mode` or Pi's `--no-extensions`, so even a deny-all run would let
+/// a repository's hook commands execute. Epic 3 of
+/// `docs/backlog/gemini-antigravity-integration-plan.md` lifts this once the
+/// run is isolated from repository configuration.
+const ANTIGRAVITY_HEADLESS_UNSUPPORTED: &str = "Antigravity does not support AMF's background (headless) runs yet. Choose Claude, Codex, Opencode or Pi for this action.";
+
 /// Long flags `command_for(Codex)` relies on. Older Codex releases reject
 /// some of these with an argument-parse error, so headless availability must
 /// probe `codex exec --help` for each — `codex --version` succeeding is not
@@ -262,6 +281,7 @@ impl HeadlessRunner {
                 Ok(())
             }
             AgentKind::Pi => crate::pi::PiLauncher::check_available(),
+            AgentKind::Antigravity => anyhow::bail!(ANTIGRAVITY_HEADLESS_UNSUPPORTED),
         }
     }
 
@@ -287,6 +307,8 @@ impl HeadlessRunner {
             AgentKind::Pi => {
                 check_progress_flags("pi", &["--help"], &PI_PROGRESS_REQUIRED_FLAGS, "Pi")
             }
+            // `check_available` above already refused it.
+            AgentKind::Antigravity => anyhow::bail!(ANTIGRAVITY_HEADLESS_UNSUPPORTED),
         }
     }
 
@@ -686,6 +708,8 @@ fn help_advertises_flag(help: &str, flag: &str) -> bool {
 fn supports_headless_interview(harness: &AgentKind) -> bool {
     match harness {
         AgentKind::Claude | AgentKind::Codex | AgentKind::Opencode | AgentKind::Pi => true,
+        // See ANTIGRAVITY_HEADLESS_UNSUPPORTED.
+        AgentKind::Antigravity => false,
     }
 }
 
@@ -741,7 +765,18 @@ fn refuse_unrestricted_in_untrusted(
     spec: &HeadlessCommand,
     workdir: &Path,
 ) -> Result<()> {
+    refuse_unsupported_harness(harness)?;
     refuse_unrestricted_in(&UNTRUSTED_ROOTS.lock().unwrap(), harness, spec, workdir)
+}
+
+/// Every headless spawn passes through here (via
+/// [`refuse_unrestricted_in_untrusted`]), so a harness whose headless runs
+/// are not yet safe can never be started by any entry point.
+fn refuse_unsupported_harness(harness: &AgentKind) -> Result<()> {
+    if *harness == AgentKind::Antigravity {
+        anyhow::bail!(ANTIGRAVITY_HEADLESS_UNSUPPORTED);
+    }
+    Ok(())
 }
 
 fn refuse_unrestricted_in(
@@ -1251,6 +1286,14 @@ fn assemble_jsonl_args(
         }
         AgentKind::Opencode => args.extend(["--format".to_string(), "json".to_string()]),
         AgentKind::Pi => args.extend(["--mode".to_string(), "json".to_string()]),
+        AgentKind::Antigravity => {
+            if let Some(format) = args
+                .windows(2)
+                .position(|pair| pair[0] == "--output-format")
+            {
+                args[format + 1] = "stream-json".to_string();
+            }
+        }
     }
     args
 }
@@ -1266,6 +1309,9 @@ fn apply_jsonl_event(
         AgentKind::Codex => apply_codex_json_event(event, output, on_progress),
         AgentKind::Opencode => apply_opencode_json_event(event, output, on_progress),
         AgentKind::Pi => apply_pi_json_event(event, output, on_progress),
+        // Never spawned yet (see ANTIGRAVITY_HEADLESS_UNSUPPORTED); the
+        // `init`/`step_update`/`result` parser is Epic 3.
+        AgentKind::Antigravity => {}
     }
 }
 
@@ -1815,6 +1861,25 @@ fn command_for(harness: &AgentKind, restricted: bool) -> HeadlessCommand {
                 envs: vec![],
             }
         }
+        // Built but never spawned yet: `refuse_unsupported_harness` stops
+        // every Antigravity run (see ANTIGRAVITY_HEADLESS_UNSUPPORTED).
+        AgentKind::Antigravity => HeadlessCommand {
+            binary: crate::antigravity::BINARY.into(),
+            args: vec![
+                "-p",
+                "--disable-slash-commands",
+                "--output-format",
+                "text",
+                "--settings",
+                if restricted {
+                    ANTIGRAVITY_RESTRICTED_SETTINGS
+                } else {
+                    ANTIGRAVITY_ASK_FIRST_SETTINGS
+                },
+            ],
+            trailing: vec![],
+            envs: vec![],
+        },
     }
 }
 
@@ -1864,6 +1929,8 @@ fn headless_command_is_read_only(harness: &AgentKind, cmd: &HeadlessCommand) -> 
                     .is_some_and(|t| read_only_tools(t, &["read", "grep", "find", "ls"])))
                 && cmd.args.contains(&"--no-approve")
         }
+        // Repository hooks still run, so no agy command counts as read-only.
+        AgentKind::Antigravity => false,
     }
 }
 
@@ -2076,6 +2143,7 @@ fn read_only_command_for(harness: &AgentKind) -> Result<HeadlessCommand> {
             trailing: vec![],
             envs: vec![],
         }),
+        AgentKind::Antigravity => anyhow::bail!(ANTIGRAVITY_HEADLESS_UNSUPPORTED),
     }
 }
 
@@ -2554,6 +2622,69 @@ if [ "$1" = --version ]; then sleep 1; echo version; else touch ai-started; cat 
                 AgentKind::Pi => {
                     assert!(args.contains("read,grep,find,ls"));
                     assert!(args.contains("--no-extensions"));
+                }
+                AgentKind::Antigravity => unreachable!("not in the harness list above"),
+            }
+        }
+    }
+
+    /// agy always loads the workspace's `.agents/hooks.json`, so until a run
+    /// can be isolated from repository configuration no Antigravity headless
+    /// run may start, whatever entry point or command it comes through.
+    #[test]
+    fn antigravity_headless_runs_are_refused_before_spawning() {
+        let _guard = lock_lease_tests();
+        let dir = tempfile::TempDir::new().unwrap();
+        let marker = dir.path().join("spawned");
+        let executable = dir.path().join("mock-agy");
+        crate::resources::test_support::write_executable_script(
+            &executable,
+            &format!("#!/bin/sh\ntouch '{}'\nprintf 'answer'\n", marker.display()),
+        );
+        let harness = AgentKind::Antigravity;
+        assert!(HeadlessRunner::check_available(&harness).is_err());
+        assert!(!supports_headless_interview(&harness));
+        assert!(read_only_command_for(&harness).is_err());
+        for restricted in [false, true] {
+            let mut spec = command_for(&harness, restricted);
+            assert!(!headless_command_is_read_only(&harness, &spec));
+            spec.binary = executable.to_str().unwrap().into();
+            let err = run_command(&harness, &spec, dir.path(), "hi", ModelSel::default())
+                .unwrap_err()
+                .to_string();
+            assert!(err.contains("Antigravity"), "{err}");
+            let err = run_cancellable_command(
+                &harness,
+                &spec,
+                dir.path(),
+                "hi",
+                ModelSel::default(),
+                &std::sync::atomic::AtomicBool::new(false),
+                std::time::Duration::from_secs(5),
+            )
+            .unwrap_err()
+            .to_string();
+            assert!(err.contains("Antigravity"), "{err}");
+        }
+        assert!(!marker.exists(), "an Antigravity headless run was spawned");
+    }
+
+    #[test]
+    fn antigravity_commands_never_use_agys_auto_mode() {
+        for restricted in [false, true] {
+            let spec = command_for(&AgentKind::Antigravity, restricted);
+            let at = spec.args.iter().position(|a| *a == "--settings").unwrap();
+            let settings: serde_json::Value = serde_json::from_str(spec.args[at + 1]).unwrap();
+            assert_eq!(settings["agentMode"], "");
+            if restricted {
+                let deny = settings["permissions"]["deny"].as_array().unwrap();
+                for rule in [
+                    "read_file(*)",
+                    "write_file(*)",
+                    "edit_file(*)",
+                    "command(*)",
+                ] {
+                    assert!(deny.iter().any(|r| r == rule), "missing {rule}");
                 }
             }
         }

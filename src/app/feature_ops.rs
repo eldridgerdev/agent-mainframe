@@ -644,6 +644,7 @@ impl App {
                     AgentKind::Codex => SessionKind::Codex,
                     AgentKind::Opencode => SessionKind::Opencode,
                     AgentKind::Pi => SessionKind::Pi,
+                    AgentKind::Antigravity => SessionKind::Antigravity,
                 };
                 anyhow::ensure!(
                     project.features.iter().any(|f| f.id == selection.feature_id
@@ -1025,6 +1026,7 @@ impl App {
             AgentKind::Opencode => SessionKind::Opencode,
             AgentKind::Codex => SessionKind::Codex,
             AgentKind::Pi => SessionKind::Pi,
+            AgentKind::Antigravity => SessionKind::Antigravity,
         };
         if let Some(session_name) = session_name {
             feature.add_session_named(session_kind, session_name);
@@ -1572,6 +1574,19 @@ impl App {
                         &feature.tmux_session,
                         &session.tmux_window,
                         &session.id,
+                    )?;
+                }
+                SessionKind::Antigravity => {
+                    launched_agent_sessions += 1;
+                    let mut args = crate::antigravity::launch_args(&feature.workdir, &feature.mode);
+                    // `--model <base> [--effort <level>]` from a model pick.
+                    args.extend(analyzer_args.clone());
+                    self.tmux.launch_antigravity(
+                        &feature.tmux_session,
+                        &session.tmux_window,
+                        &session.id,
+                        resume_override.flatten(),
+                        args,
                     )?;
                 }
                 SessionKind::Nvim => {

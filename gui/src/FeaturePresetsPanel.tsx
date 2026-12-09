@@ -85,7 +85,7 @@ export default function FeaturePresetsPanel({ onClose }: { onClose: () => void }
           placeholder="feat" onChange={(event) => edit({ branch_prefix: event.target.value || null })} /></Field>
         <div className="form-row">
           <Field label="Agent"><select value={row.preset.agent} disabled={busy} onChange={(event) => edit({ agent: event.target.value as FeaturePreset["agent"] })}>
-            <option value="claude">Claude Code</option><option value="codex">Codex</option><option value="opencode">OpenCode</option><option value="pi">Pi</option>
+            <option value="claude">Claude Code</option><option value="codex">Codex</option><option value="opencode">OpenCode</option><option value="pi">Pi</option><option value="antigravity">Antigravity</option>
           </select></Field>
           <Field label="Mode" hint={modeHint(undefined, row.preset.mode)}><select value={row.preset.mode} disabled={busy} onChange={(event) => edit({ mode: event.target.value as FeaturePreset["mode"] })}>
             <option value="vibeless">Vibeless</option><option value="vibe">Vibe</option><option value="supervibe">SuperVibe</option>

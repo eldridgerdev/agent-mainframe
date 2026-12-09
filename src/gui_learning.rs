@@ -757,6 +757,7 @@ pub fn launch_agent(
         AgentKind::Codex => SessionKind::Codex,
         AgentKind::Opencode => SessionKind::Opencode,
         AgentKind::Pi => SessionKind::Pi,
+        AgentKind::Antigravity => SessionKind::Antigravity,
     };
     let response = gui.add_session(
         target,

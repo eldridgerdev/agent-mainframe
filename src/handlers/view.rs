@@ -1301,6 +1301,7 @@ mod tests {
             SessionKind::Opencode,
             SessionKind::Codex,
             SessionKind::Pi,
+            SessionKind::Antigravity,
         ] {
             let repo = TempDir::new().unwrap();
             let mut app = app_for_viewing_repo(repo.path());
@@ -1324,6 +1325,7 @@ mod tests {
             SessionKind::Opencode => "opencode",
             SessionKind::Codex => "codex",
             SessionKind::Pi => "pi",
+            SessionKind::Antigravity => "antigravity",
             _ => "other",
         }
     }

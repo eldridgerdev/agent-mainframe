@@ -1627,6 +1627,7 @@ mod tests {
             crate::project::SessionKind::Nvim => ("nvim", "Nvim"),
             crate::project::SessionKind::Vscode => ("vscode", "VSCode"),
             crate::project::SessionKind::Pi => ("pi", "Pi"),
+            crate::project::SessionKind::Antigravity => ("antigravity", "Antigravity"),
             crate::project::SessionKind::Custom => ("custom", "Custom"),
             crate::project::SessionKind::Todos => ("todos", "TODOs"),
         };

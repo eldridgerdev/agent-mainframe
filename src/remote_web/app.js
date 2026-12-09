@@ -284,7 +284,7 @@ function findSession(id) {
 // live session.
 function primarySession(feature) {
   const live = (feature.sessions ?? []).filter((s) => s.live);
-  return live.find((s) => ["claude", "codex", "opencode", "pi"].includes(s.kind)) ?? live[0];
+  return live.find((s) => ["claude", "codex", "opencode", "pi", "antigravity"].includes(s.kind)) ?? live[0];
 }
 
 // ---- Pairing -------------------------------------------------------------

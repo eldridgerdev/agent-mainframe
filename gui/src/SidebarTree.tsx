@@ -97,7 +97,8 @@ export function sessionKindIcon(session: FeatureSession, derived: SidebarSession
     case "claude":
     case "codex":
     case "opencode":
-    case "pi": return "*";
+    case "pi":
+    case "antigravity": return "*";
     case "terminal": return ">";
     case "nvim": return "\ue6ae";
     case "vscode": return "\ue70c";

@@ -2071,6 +2071,42 @@ impl TmuxManager {
         )
     }
 
+    /// Launch Antigravity CLI (`agy`) in a specific window of a session.
+    /// `extra_args` carry the per-session `--settings` and permission flags
+    /// from `antigravity::launch_args`.
+    pub fn launch_antigravity(
+        session: &str,
+        window: &str,
+        feature_session_id: &str,
+        resume_session_id: Option<&str>,
+        extra_args: &[&str],
+    ) -> Result<()> {
+        let mut cmd = format!(
+            "{} {}",
+            Self::agent_launch_env(session, window, feature_session_id),
+            crate::antigravity::BINARY
+        );
+        if let Some(id) = resume_session_id {
+            for arg in crate::antigravity::resume_args(id) {
+                cmd.push(' ');
+                cmd.push_str(&Self::shell_quote(&arg));
+            }
+        }
+        for arg in extra_args {
+            cmd.push(' ');
+            cmd.push_str(&Self::shell_quote(arg));
+        }
+
+        let cmd = Self::agent_launch_command(cmd);
+        Self::run_shell_command_via_script_direct(
+            session,
+            window,
+            &cmd,
+            "Failed to send agy command to tmux",
+            "tmux send-keys failed",
+        )
+    }
+
     /// Set an environment variable in a tmux session so it is
     /// inherited by all processes started in that session.
     pub fn set_session_env(session: &str, key: &str, value: &str) -> Result<()> {
@@ -2669,6 +2705,24 @@ impl TmuxOps for TmuxManager {
 
     fn launch_pi(&self, session: &str, window: &str, feature_session_id: &str) -> Result<()> {
         TmuxManager::launch_pi(session, window, feature_session_id)
+    }
+
+    fn launch_antigravity(
+        &self,
+        session: &str,
+        window: &str,
+        feature_session_id: &str,
+        resume_id: Option<String>,
+        extra_args: Vec<String>,
+    ) -> Result<()> {
+        let refs: Vec<&str> = extra_args.iter().map(|s| s.as_str()).collect();
+        TmuxManager::launch_antigravity(
+            session,
+            window,
+            feature_session_id,
+            resume_id.as_deref(),
+            &refs,
+        )
     }
 
     fn run_shell_command(&self, session: &str, window: &str, command: &str) -> Result<()> {

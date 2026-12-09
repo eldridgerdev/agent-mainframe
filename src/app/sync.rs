@@ -465,6 +465,7 @@ fn session_kind_key(kind: &SessionKind) -> u8 {
         SessionKind::Vscode => 6,
         SessionKind::Custom => 7,
         SessionKind::Todos => 8,
+        SessionKind::Antigravity => 9,
     }
 }
 
@@ -1287,7 +1288,8 @@ impl App {
         let ipc_mode = self.ipc.is_some();
         for probe in &probes {
             let thinking = match probe.agent {
-                AgentKind::Claude => {
+                // Antigravity runs the same thinking/tool hook scripts.
+                AgentKind::Claude | AgentKind::Antigravity => {
                     if ipc_mode {
                         self.ipc_thinking_sessions.contains(&probe.tmux_session)
                             || self.ipc_tool_sessions.contains(&probe.tmux_session)
@@ -1575,7 +1577,7 @@ impl App {
         agent: &AgentKind,
     ) -> bool {
         match agent {
-            AgentKind::Claude | AgentKind::Codex | AgentKind::Pi => {
+            AgentKind::Claude | AgentKind::Codex | AgentKind::Pi | AgentKind::Antigravity => {
                 Self::is_session_marked_thinking(tmux_session)
             }
             AgentKind::Opencode => self
@@ -1782,6 +1784,7 @@ impl App {
             AgentKind::Opencode => SessionKind::Opencode,
             AgentKind::Codex => SessionKind::Codex,
             AgentKind::Pi => SessionKind::Pi,
+            AgentKind::Antigravity => SessionKind::Antigravity,
         };
         feature
             .sessions

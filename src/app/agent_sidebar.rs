@@ -184,6 +184,7 @@ pub(crate) fn sidebar_title(agent_kind: &SessionKind) -> &'static str {
         SessionKind::Codex => "Codex Sidebar",
         SessionKind::Opencode => "Opencode Sidebar",
         SessionKind::Pi => "Pi Sidebar",
+        SessionKind::Antigravity => "Antigravity Sidebar",
         _ => "Harness Sidebar",
     }
 }

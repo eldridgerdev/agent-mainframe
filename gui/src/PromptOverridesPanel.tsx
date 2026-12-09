@@ -7,7 +7,7 @@ import {
 } from "./promptOverridesApi";
 import { ConfirmCallout, EmptyState, Field, Modal, Spinner } from "./ui";
 
-const HARNESSES: AgentSlug[] = ["claude", "opencode", "codex", "pi"];
+const HARNESSES: AgentSlug[] = ["claude", "opencode", "codex", "pi", "antigravity"];
 const contextKey = (context: OverrideContext) => JSON.stringify(context);
 
 /** A local, unsaved template edit for one prompt in one context. */

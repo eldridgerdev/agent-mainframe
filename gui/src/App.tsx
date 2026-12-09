@@ -1097,7 +1097,7 @@ export default function App() {
   // The first agent session of the Switch-agent target holding an unsent draft.
   const harnessDraftSession = harnessTarget ? projects.flatMap((project) => project.features)
     .filter((feature) => feature.id === harnessTarget.feature_id)
-    .flatMap((feature) => feature.sessions).filter((session) => ["claude", "opencode", "codex", "pi"].includes(session.kind))
+    .flatMap((feature) => feature.sessions).filter((session) => ["claude", "opencode", "codex", "pi", "antigravity"].includes(session.kind))
     .find((session) => !!drafts[sessionKey({ feature_id: harnessTarget.feature_id, session_id: session.id })]?.length)
     : undefined;
 
@@ -1821,7 +1821,7 @@ export default function App() {
         <ApprovalDialog
           label="Approve new session"
           title={pendingAddSessionApproval.choice.type === "builtin"
-            && ["claude", "codex", "opencode", "pi"].includes(pendingAddSessionApproval.choice.kind)
+            && ["claude", "codex", "opencode", "pi", "antigravity"].includes(pendingAddSessionApproval.choice.kind)
             ? "Resource limit reached. Start anyway?" : "Start this feature?"}
           message={pendingAddSessionApproval.message}
           confirmLabel="Start anyway"
@@ -2326,7 +2326,7 @@ function FeatureView({
   );
 }
 
-const AGENT_KINDS = ["claude", "codex", "opencode", "pi"];
+const AGENT_KINDS = ["claude", "codex", "opencode", "pi", "antigravity"];
 
 /** What a session tab's tooltip calls its kind (never the raw id). */
 function sessionKindName(kind: string): string {

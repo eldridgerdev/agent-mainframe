@@ -92,6 +92,9 @@ fn automation_prompt_ready(kind: &SessionKind, screen: &str) -> bool {
         SessionKind::Codex => lines.iter().any(|line| editor_marker(line, '›')),
         SessionKind::Opencode => screen.contains("Ask anything"),
         SessionKind::Pi => screen.contains("%/") && lines.iter().any(|line| line.contains("───")),
+        // agy's idle footer; while it works or waits on an approval the
+        // footer reads "esc to cancel" instead (agy 1.5.27).
+        SessionKind::Antigravity => lines.iter().any(|line| line.starts_with("? for shortcuts")),
         _ => false,
     }
 }
@@ -126,6 +129,7 @@ impl App {
             "codex" => Some(AgentKind::Codex),
             "opencode" => Some(AgentKind::Opencode),
             "pi" => Some(AgentKind::Pi),
+            "antigravity" => Some(AgentKind::Antigravity),
             _ => None,
         };
         let repo = &self.store.projects[pi].repo;

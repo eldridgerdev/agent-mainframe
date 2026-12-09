@@ -1,6 +1,6 @@
 # Gemini / Antigravity harness integration
 
-- **Status:** Ready (investigation and Phase 0 spike done, nothing built)
+- **Status:** In progress (Phase 0 spike and Epic 1 done)
 - **Owner:** unassigned
 - **Relates to:** `AgentKind` (`src/project.rs:107`), hook setup
   (`src/app/setup.rs:1472`), `HeadlessRunner` (`src/headless.rs`),
@@ -275,21 +275,34 @@ Prioritized epics. P0 means needed for a usable harness. Run at most two
 implementer agents at once (see the WSL memory limits).
 
 - [x] **Phase 0: Verification spike** (2026-12-09, see results above).
-- [ ] **Epic 1: Harness plumbing** (P0, sequential, touches every
-  `AgentKind` match).
-  - [ ] Add `AgentKind::Antigravity` and `SessionKind`, with
-    slug/display/from_slug round-trip tests.
-  - [ ] Binary detection (`src/agy.rs`, mirroring `src/pi.rs`) and an
-    `amf doctor` check.
-  - [ ] `TmuxOps::launch_antigravity` (tmux and container impls), plus
-    the `session_ops.rs:1852` dispatch.
-  - [ ] Session `--settings` JSON builder (`trustedWorkspaces`,
-    `agentMode`), plus vibe, model and effort flags. Also
-    `ModelChoice::interactive_args`, `ReasoningLevel::supported_for` and
-    model validation.
-  - [ ] Resume with `--conversation <id>`.
-  - [ ] Harness pickers in the TUI and GUI (`gui_settings.rs`,
-    `gui_prompt_overrides.rs`, `prompts/`).
+- [x] **Epic 1: Harness plumbing** (P0, done 2026-12-09).
+  - [x] `AgentKind::Antigravity`, `SessionKind::Antigravity` and
+    `TokenUsageProvider::Antigravity` (slug `antigravity` everywhere it's
+    persisted), with every exhaustive and wildcard match site reviewed.
+  - [x] `src/antigravity.rs`: binary probe (`agy --version`, used by
+    Harness Setup), `launch_args` (session `--settings` with
+    `trustedWorkspaces` plus Vibeless `agentMode: ""`, `--mode
+    accept-edits`, `--dangerously-skip-permissions`), `resume_args`
+    (`--conversation`), and `has_effort_suffix`.
+  - [x] `TmuxOps::launch_antigravity` (tmux and container impls), new-session,
+    restart and picker dispatch. Feature restart forwards model-analysis
+    `--model`/`--effort` args.
+  - [x] Model options: base slug only (suffixed slugs rejected),
+    `--effort` for interactive and headless levels `low` to `max`.
+  - [x] Hooks are **not** written yet. `ensure_notification_hooks` returns
+    early (as for Pi) so Claude's hooks never land in an Antigravity
+    worktree. Attention reports nothing until Epic 2.
+  - [x] Skills go to `.agents/skills`, the plan block goes to `AGENTS.md`,
+    and the automation API accepts kind `antigravity`.
+  - [x] TUI, GUI and remote-web harness lists, labels, icons and the
+    install hint.
+  - [x] **Headless runs fail closed.** Every spawn path refuses
+    Antigravity in `refuse_unrestricted_in_untrusted`. `check_available`,
+    interviews and read-only passes exclude it, because agy always runs the
+    workspace's `.agents/hooks.json` and has no `--safe-mode`. Epic 3 lifts
+    this.
+  - Known risk: older AMF builds read an `antigravity` row in the shared
+    `amf.db` as Claude (the same precedent as Pi).
 - [ ] **Epic 2: Hooks and attention** (P0, after Epic 1, can run in
   parallel with Epic 3). Files: `setup.rs`, `hook_payload.rs`, `scripts/`.
   - [ ] Merge, exclude and clean up `.agents/hooks.json`.
@@ -300,7 +313,13 @@ implementer agents at once (see the WSL memory limits).
   - [ ] Tests mirroring the Codex and OpenCode setup tests.
 - [ ] **Epic 3: Headless runner** (P1, parallel with Epic 2). Files:
   `headless.rs`, `headless/invocation.rs`.
-  - [ ] `command_for`, `assemble_jsonl_args`, required-flag probes.
+  - [ ] Isolate runs from repository configuration (`.agents/hooks.json`,
+    rules, MCP). For example, run restricted passes in an empty temp cwd,
+    since their prompt carries all context. Then lift
+    `refuse_unsupported_harness`.
+  - [x] `command_for` and `assemble_jsonl_args` (built in Epic 1, not
+    spawned).
+  - [ ] Required-flag probes.
   - [ ] `apply_jsonl_event` arm for `init`, `step_update` and `result`,
     plus JSON-envelope usage.
   - [ ] Read-only `--settings` deny policy, extended to MCP, web, browser

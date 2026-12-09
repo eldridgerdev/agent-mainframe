@@ -167,7 +167,8 @@ pub fn usage_windows_for(agent: &AgentKind, data: &UsageData) -> Vec<UsageWindow
         }
         // No usage/quota API is known for these harnesses today; fail
         // silently rather than guessing at a shape.
-        AgentKind::Opencode | AgentKind::Pi => {}
+        // `agy usage` reports quota, but only as text; not parsed yet.
+        AgentKind::Opencode | AgentKind::Pi | AgentKind::Antigravity => {}
     }
     windows
 }

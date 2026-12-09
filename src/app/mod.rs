@@ -2461,6 +2461,8 @@ impl App {
     pub(crate) fn check_harness_available(kind: &AgentKind) -> Result<()> {
         match kind {
             AgentKind::Codex => crate::codex::CodexLauncher::check_available(),
+            // Its headless runs are refused for now, so probe the CLI itself.
+            AgentKind::Antigravity => crate::antigravity::AntigravityLauncher::check_available(),
             _ => crate::headless::HeadlessRunner::check_available(kind),
         }
     }
@@ -2473,6 +2475,9 @@ impl App {
                 "Install Opencode: go install github.com/opencode-ai/opencode@latest"
             }
             AgentKind::Pi => "Install Pi: check your provider's documentation",
+            AgentKind::Antigravity => {
+                "Install Antigravity CLI: curl -fsSL https://antigravity.google/cli/install.sh | bash"
+            }
         }
     }
 
@@ -2924,6 +2929,7 @@ fn latest_prompt_text_for_feature(feature: &Feature) -> Option<String> {
         AgentKind::Opencode => Some(SessionKind::Opencode),
         AgentKind::Codex => Some(SessionKind::Codex),
         AgentKind::Pi => Some(SessionKind::Pi),
+        AgentKind::Antigravity => Some(SessionKind::Antigravity),
     };
 
     let preferred_opencode_session_id = if feature.agent == AgentKind::Opencode {
@@ -2960,6 +2966,7 @@ impl SidebarLoadRequest {
             AgentKind::Opencode => Some(SessionKind::Opencode),
             AgentKind::Codex => Some(SessionKind::Codex),
             AgentKind::Pi => Some(SessionKind::Pi),
+            AgentKind::Antigravity => Some(SessionKind::Antigravity),
         };
         let preferred_session_id = match feature.agent {
             AgentKind::Claude => feature
@@ -2985,7 +2992,8 @@ impl SidebarLoadRequest {
                     source.provider == crate::token_tracking::TokenUsageProvider::Codex
                 })
                 .map(|source| source.id.clone()),
-            AgentKind::Pi => None,
+            // Antigravity has no sidebar transcript reader yet (Epic 5).
+            AgentKind::Pi | AgentKind::Antigravity => None,
         };
 
         Self {
@@ -3130,6 +3138,7 @@ fn session_kind_signature(session_kind: Option<&SessionKind>) -> u8 {
         Some(SessionKind::Vscode) => 7,
         Some(SessionKind::Custom) => 8,
         Some(SessionKind::Todos) => 9,
+        Some(SessionKind::Antigravity) => 10,
         None => 0,
     }
 }

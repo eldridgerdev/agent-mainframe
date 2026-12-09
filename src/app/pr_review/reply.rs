@@ -643,6 +643,7 @@ impl App {
             SessionKind::Opencode => "Opencode",
             SessionKind::Codex => "Codex",
             SessionKind::Pi => "Pi",
+            SessionKind::Antigravity => "Antigravity",
             _ => return None,
         };
         Some(ReplyDraftProvenance {

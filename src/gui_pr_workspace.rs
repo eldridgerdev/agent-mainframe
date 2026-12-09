@@ -1013,6 +1013,7 @@ pub(crate) fn fix_target_rows(
                 crate::project::SessionKind::Codex => crate::project::AgentKind::Codex,
                 crate::project::SessionKind::Opencode => crate::project::AgentKind::Opencode,
                 crate::project::SessionKind::Pi => crate::project::AgentKind::Pi,
+                crate::project::SessionKind::Antigravity => crate::project::AgentKind::Antigravity,
                 _ => continue,
             };
             let stopped = unavailable.is_some()

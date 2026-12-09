@@ -21,6 +21,7 @@ pub enum TokenUsageProvider {
     Claude,
     Opencode,
     Codex,
+    Antigravity,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Hash)]
@@ -187,6 +188,9 @@ impl SessionTokenTracker {
             TokenUsageProvider::Codex => {
                 self.discover_codex_source(workdir, created_at, excluded_ids)
             }
+            // Antigravity sessions are bound exactly from hook payloads; no
+            // transcript discovery yet (Epic 5 of the Antigravity plan).
+            TokenUsageProvider::Antigravity => None,
         }
     }
 
@@ -226,6 +230,7 @@ impl SessionTokenTracker {
             TokenUsageProvider::Codex => {
                 self.read_codex_usage(workdir, &source.id, &mut parse_state)
             }
+            TokenUsageProvider::Antigravity => None,
         };
         self.usage_cache.insert(
             source.clone(),
@@ -267,6 +272,7 @@ impl SessionTokenTracker {
                         .find(|record| record.id == source.id && record.cwd == workdir)
                         .map(|record| record.updated)
                 }),
+            TokenUsageProvider::Antigravity => None,
         }
     }
 
@@ -279,6 +285,7 @@ impl SessionTokenTracker {
             TokenUsageProvider::Claude => self.claude_usage_signature(workdir, &source.id),
             TokenUsageProvider::Opencode => self.opencode_usage_signature(&source.id),
             TokenUsageProvider::Codex => self.codex_usage_signature(workdir, &source.id),
+            TokenUsageProvider::Antigravity => None,
         }
     }
 
@@ -826,6 +833,7 @@ pub fn provider_for_session_kind(session_kind: &SessionKind) -> Option<TokenUsag
         SessionKind::Claude => Some(TokenUsageProvider::Claude),
         SessionKind::Opencode => Some(TokenUsageProvider::Opencode),
         SessionKind::Codex => Some(TokenUsageProvider::Codex),
+        SessionKind::Antigravity => Some(TokenUsageProvider::Antigravity),
         _ => None,
     }
 }

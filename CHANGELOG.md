@@ -10,7 +10,14 @@ are tagged.
 
 ## [Unreleased]
 
-_No unreleased changes yet._
+### Added
+
+- **The session menu and read-aloud on the phone.** AMF Remote on a phone
+  now has the session's `⋯` menu too, with **Text size** for the brief and
+  the **Read aloud ›** submenu (when to read, Read on open, voice, speed,
+  test, and the natural voice). Prompts, History and Wrap stay as the phone's
+  toolbar buttons. The phone readies its audio on the first tap once
+  read-aloud is on, so later summaries can be read without a tap.
 
 ## [v0.54.0] - 2026-12-09
 

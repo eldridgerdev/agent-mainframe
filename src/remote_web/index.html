@@ -205,18 +205,20 @@
           <button id="font-up" class="secondary small" aria-label="Larger text">A+</button>
           <button id="fit-toggle" class="secondary small">Wrap</button>
         </div>
-        <!-- Overlay mode only: the tools above, folded into one menu so the
-             bar fits a narrow window. Its entries click the real buttons. -->
+        <!-- In overlay mode the tools above are folded into this menu so the
+             bar fits a narrow window; its entries click the real buttons.
+             On the phone it holds only what the toolbar lacks: text size and
+             Read aloud. -->
         <div class="overlay-menu-wrap">
           <button id="overlay-menu-btn" class="secondary small" aria-haspopup="menu"
-                  aria-expanded="false" aria-label="Session menu" title="Prompts, history, text size">&#8943;</button>
+                  aria-expanded="false" aria-label="Session menu" title="Text size and read aloud">&#8943;</button>
           <div id="overlay-menu" class="overlay-menu" role="menu" hidden>
             <div id="om-main" class="om-pane">
-              <button data-menu="prompts" role="menuitem">Prompts</button>
+              <button data-menu="prompts" id="om-prompts" role="menuitem">Prompts</button>
               <button data-menu="history" id="om-history" role="menuitem">History</button>
               <button data-menu="refresh" id="om-refresh" role="menuitem">Refresh summary</button>
               <button data-menu="wrap" id="om-wrap" role="menuitem">Wrap</button>
-              <button data-menu="layout" role="menuitem">Full view</button>
+              <button data-menu="layout" id="om-layout" role="menuitem">Full view</button>
               <button data-menu="computer" id="om-computer" role="menuitem" hidden>Switch computer</button>
               <div class="menu-size" id="om-size-row">
                 <span>Text size</span>

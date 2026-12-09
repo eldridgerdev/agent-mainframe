@@ -1039,10 +1039,9 @@ function toggleHistory() {
   sendTerminal({ type: "history", lines: HISTORY_LINES });
 }
 
-const BRIEF_FONT_DEFAULT = 15;
-
+// Matches the CSS defaults: the overlay's compact 15px, the phone's 17px.
 function briefFontSize() {
-  return Number(storageGet(BRIEF_FONT_KEY)) || BRIEF_FONT_DEFAULT;
+  return Number(storageGet(BRIEF_FONT_KEY)) || (overlayOn() ? 15 : 17);
 }
 
 function applyFontSize() {
@@ -1055,8 +1054,8 @@ function applyFontSize() {
   else root.removeProperty("--brief-font");
 }
 
-// A−/A+ resize what the open view shows: the brief, or the simple terminal.
-function bumpFont(delta) {
+// A−/A+ in the toolbar or the menu (`fromMenu`).
+function bumpFont(delta, fromMenu = false) {
   const bump = (key, current, min, max) => storageSet(key, String(Math.max(min, Math.min(max, current + delta))));
   const termSize = Number(storageGet(TERM_FONT_KEY)) || 12;
   if (overlayOn()) {
@@ -1064,6 +1063,10 @@ function bumpFont(delta) {
     // and the simple terminal grow together.
     bump(BRIEF_FONT_KEY, briefFontSize(), 11, 32);
     bump(TERM_FONT_KEY, termSize, 7, 22);
+  } else if (fromMenu) {
+    // The phone's menu sizes the brief (and the menu); the toolbar's A−/A+
+    // size the Simple terminal, as before.
+    bump(BRIEF_FONT_KEY, briefFontSize(), 11, 32);
   } else {
     bump(TERM_FONT_KEY, termSize, 7, 22);
   }
@@ -1343,10 +1346,64 @@ async function fetchClip(text, signal) {
   return URL.createObjectURL(await response.blob());
 }
 
+// Phones only let a page make sound it started from a tap. iOS goes further:
+// speechSynthesis stays silent until it has spoken once inside a tap, and an
+// <audio> element plays on its own only after a tap has played it. So the
+// first tap with read-aloud on speaks nothing and plays a silent clip on the
+// one element every clip then reuses; after that, a new brief can be read
+// without a tap. Not while it's off: on iOS that would pause the person's
+// music. Only click, touchend and keydown count as a tap there.
+// 50 ms of silence: 8 kHz, 8-bit mono, so each sample is one byte at 128.
+function silentWav() {
+  const samples = 400;
+  const bytes = new Uint8Array(44 + samples).fill(128);
+  const view = new DataView(bytes.buffer);
+  const text = (at, s) => [...s].forEach((c, i) => view.setUint8(at + i, c.charCodeAt(0)));
+  text(0, "RIFF");
+  view.setUint32(4, 36 + samples, true);
+  text(8, "WAVEfmt ");
+  view.setUint32(16, 16, true); // fmt chunk size
+  view.setUint16(20, 1, true); // PCM
+  view.setUint16(22, 1, true); // mono
+  view.setUint32(24, 8000, true); // sample rate
+  view.setUint32(28, 8000, true); // byte rate
+  view.setUint16(32, 1, true); // block align
+  view.setUint16(34, 8, true); // bits per sample
+  text(36, "data");
+  view.setUint32(40, samples, true);
+  return URL.createObjectURL(new Blob([bytes], { type: "audio/wav" }));
+}
+let clipPlayer = null;
+let audioUnlocked = false;
+
+function player() {
+  clipPlayer ??= new Audio();
+  return clipPlayer;
+}
+
+function unlockAudio() {
+  if (audioUnlocked || speakMode() === "off") return;
+  audioUnlocked = true;
+  if (speechOk && !speechSynthesis.speaking) {
+    const hush = new SpeechSynthesisUtterance("");
+    hush.volume = 0;
+    speechSynthesis.speak(hush);
+  }
+  if (!ttsAudio) {
+    const audio = player();
+    audio.src = silentWav();
+    audio.play().catch(() => {});
+  }
+}
+for (const type of ["click", "touchend", "keydown"]) {
+  document.addEventListener(type, unlockAudio, { capture: true, passive: true });
+}
+
 // Play one clip. `follow` ({base, timeline}) highlights the word being spoken.
 function playClip(url, follow) {
   return new Promise((resolve) => {
-    const audio = new Audio(url);
+    const audio = player();
+    audio.src = url;
     ttsAudio = audio;
     let frame = 0;
     const tick = () => {
@@ -1357,6 +1414,8 @@ function playClip(url, follow) {
     };
     const done = () => {
       cancelAnimationFrame(frame);
+      // The element is reused: a later clip mustn't end this one's promise.
+      audio.onended = audio.onerror = audio.onplay = null;
       URL.revokeObjectURL(url);
       if (ttsAudio === audio) ttsAudio = null;
       resolve();
@@ -1644,9 +1703,14 @@ function engineEntry() {
 
 function renderOverlayMenu() {
   const mode = termMode();
+  // On the phone the toolbar keeps its own Prompts, History and Wrap
+  // buttons (and Refresh sits under the brief), so the menu doesn't repeat
+  // them, and there is no overlay layout to switch to.
+  const overlay = overlayOn();
+  for (const id of ["om-prompts", "om-history", "om-layout"]) $(id).hidden = !overlay;
   $("om-history").textContent = $("history-toggle").textContent === "Live" ? "Back to live" : "History";
-  $("om-refresh").hidden = mode !== "brief";
-  $("om-wrap").hidden = mode !== "simple";
+  $("om-refresh").hidden = !overlay || mode !== "brief";
+  $("om-wrap").hidden = !overlay || mode !== "simple";
   $("om-wrap").textContent = $("fit-toggle").textContent === "Wrap" ? "Wrap lines" : "Don't wrap lines";
   $("om-size").textContent = `${briefFontSize()}`;
   // Learn whether a speech service is there; redraw if that changes.
@@ -1732,8 +1796,8 @@ $("overlay-menu").addEventListener("click", (event) => {
   const real = { prompts: "prompts-open", history: "history-toggle", refresh: "brief-refresh", wrap: "fit-toggle" }[
     entry.dataset.menu
   ];
-  if (entry.id === "om-down") bumpFont(-1);
-  else if (entry.id === "om-up") bumpFont(1);
+  if (entry.id === "om-down") bumpFont(-1, true);
+  else if (entry.id === "om-up") bumpFont(1, true);
   else if (entry.id === "om-rate-down") bumpSpeakRate(-0.1);
   else if (entry.id === "om-rate-up") bumpSpeakRate(0.1);
   else if (entry.dataset.menu === "speech") showMenuPane("speech");

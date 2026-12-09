@@ -10,6 +10,19 @@ are tagged.
 
 ## [Unreleased]
 
+_No unreleased changes yet._
+
+## [v0.54.0] - 2026-12-09
+
+The AMF Overlay (experimental, Windows) puts your agents in a small
+always-on-top window beside a fullscreen game or app, with a short readable
+brief of each session that can be read aloud. Design Review grows up: the
+room prepares its packet as you open it, questions can go to a presenter
+model or to the developer's own session, a second round shows what changed
+after a brief, the Usage tab now includes what recording decisions cost,
+decisions read as `Decision 4`, and `N` starts a new review for the next
+piece of work.
+
 ### Added
 
 - **AMF Overlay (Windows, experimental).** A small always-on-top window showing AMF Remote,
@@ -87,6 +100,28 @@ are tagged.
   review waits for them so their cost stays with the review they were made
   for (Esc keeps the current review). The header and Usage tab show this
   review's spend beside the total for all reviews.
+- **Ask about a Design Review decision.** From an item whose question was
+  answered, `1` asks a presenter model (no tools) and `2` a read-only deep
+  dive. The footer shows the estimated cost first; `y` runs it. Answers are
+  marked as the presenter's, never the developer's, and are kept even if
+  you close the room meanwhile. Override the prompts as
+  `design_review.presenter` and `design_review.presenter_deep`.
+- **Ask the developer.** `3` marks items and `D` sends their questions to
+  the feature's own live agent session after pricing them from its
+  transcript (current context, whether the prompt cache is still warm). The
+  agent answers with `amf review reply Q<n> --answer`, and its spend on those
+  questions and on refinement briefs is measured from the Claude transcript.
+- **The review packet prepares as the room opens.** Agenda sections show
+  `preparing…`, `failed` or `skipped` and fill in as they arrive.
+- **Round two.** After a brief, reopening the room starts a new round when the
+  code changed or the developer replied. Unfinished items carry over with
+  their labels; accepted items reopen only when their files changed. Items
+  accepted earlier fold behind one row (`z` shows them), and each thread
+  shows its whole history across rounds.
+- **What recording decisions costs.** The Usage tab adds estimated
+  `capture` rows: the always-on instruction carried in each call, and
+  writing and carrying each decision record, priced per call's model.
+  `r` recalculates.
 
 ### Changed
 
@@ -101,6 +136,20 @@ are tagged.
   Mermaid flowchart that have no arrows between them are stacked instead of
   spread side by side, and Design Review's architecture diagrams ask for a
   top-down chart.
+- **Readable decision names.** Design Review shows decisions as
+  `Decision 4` instead of `d4` in the agenda, briefs, presenter answers and
+  the `amf decision add` output. `--supersedes` accepts `4`, `d4` or
+  `Decision 4`. Cached packet sections regenerate once.
+
+### Security
+
+- Updated the desktop app's `ws` dependency to 8.23.1 for
+  GHSA-37g9-w4hg-h9qr.
+
+### Migration
+
+No migration is required. AMF adds the new Design Review columns and tables
+to its database automatically on first start.
 
 ## [v0.53.0] - 2026-12-01
 

@@ -639,7 +639,7 @@ Context:
 /// `design_review.architecture` — cartographer: one architecture diagram.
 ///
 /// Placeholders: `{{renderer_limits}}`, `{{context}}`.
-pub const DESIGN_ARCHITECTURE: &str = r#"Draw the architecture of the change described below: the modules involved and how data or control moves between them. Reply with exactly one fenced ```mermaid block and at most two sentences after it. Do not invent components or motives; if a reason is missing, say "not recorded".
+pub const DESIGN_ARCHITECTURE: &str = r#"Draw the architecture of the change described below: the modules involved and how data or control moves between them. Use a top-down `flowchart TD`, connect the parts with arrows rather than listing unrelated boxes, and keep labels short: the diagram is read in a narrow terminal pane. Reply with exactly one fenced ```mermaid block and at most two sentences after it. Do not invent components or motives; if a reason is missing, say "not recorded".
 
 The diagram renderer's limits (a diagram outside them is rejected):
 

@@ -15,7 +15,7 @@ use ratatui::{
 use super::super::dashboard::centered_rect;
 use crate::app::design_review::finish::verdict_label;
 use crate::app::design_review::room::{
-    DesignReviewRoom, FinishStage, InputKind, RoomTab, header_label, section_badge,
+    DesignReviewRoom, FinishStage, InputKind, RoomPane, RoomTab, header_label, section_badge,
 };
 use crate::design_review::agenda::ItemState;
 use crate::design_review::usage::{self, CALL_COLUMNS, COLUMNS};
@@ -244,6 +244,16 @@ fn draw_header(frame: &mut Frame, area: Rect, room: &DesignReviewRoom, theme: &T
     );
 }
 
+/// A box of the Agenda tab, its border highlighted while it has focus.
+fn focus_block<'a>(title: String, focused: bool, theme: &Theme) -> Block<'a> {
+    let block = pane_block(title, theme);
+    if focused {
+        block.border_style(Style::default().fg(theme.border_focus.to_color()))
+    } else {
+        block
+    }
+}
+
 fn pane_block<'a>(title: String, theme: &Theme) -> Block<'a> {
     Block::default()
         .borders(Borders::ALL)
@@ -275,7 +285,8 @@ fn truncate(text: &str, width: usize) -> String {
 }
 
 fn draw_agenda(frame: &mut Frame, area: Rect, room: &mut DesignReviewRoom, theme: &Theme) {
-    let block = pane_block(" Agenda ".to_string(), theme);
+    let focused = room.focus == RoomPane::Agenda;
+    let block = focus_block(" Agenda ".to_string(), focused, theme);
     let inner = block.inner(area);
     frame.render_widget(block, area);
     let visible = inner.height as usize;
@@ -401,7 +412,7 @@ fn draw_content(frame: &mut Frame, area: Rect, room: &mut DesignReviewRoom, them
         ),
         None => (" Content ".to_string(), None),
     };
-    let block = pane_block(title, theme);
+    let block = focus_block(title, room.focus == RoomPane::Content, theme);
     let mut inner = block.inner(area);
     frame.render_widget(block, area);
     if inner.height == 0 || inner.width == 0 {
@@ -489,7 +500,11 @@ fn thread_lines<'a>(room: &DesignReviewRoom, theme: &Theme) -> Vec<Line<'a>> {
 }
 
 fn draw_thread(frame: &mut Frame, area: Rect, room: &mut DesignReviewRoom, theme: &Theme) {
-    let block = pane_block(" Thread ".to_string(), theme);
+    let block = focus_block(
+        " Thread ".to_string(),
+        room.focus == RoomPane::Thread,
+        theme,
+    );
     let inner = block.inner(area);
     frame.render_widget(block, area);
     if inner.height == 0 || inner.width == 0 {
@@ -593,12 +608,16 @@ fn draw_footer(frame: &mut Frame, area: Rect, room: &DesignReviewRoom, theme: &T
         return;
     }
     let ask_label = format!("ask developer ({})", room.developer_batch.len());
+    let jk = match room.focus {
+        RoomPane::Agenda => "move",
+        RoomPane::Content | RoomPane::Thread => "scroll",
+    };
     let hints: Vec<(&str, &str)> = if room.input.is_some() {
         vec![("Enter", "send"), ("Esc", "cancel"), ("Ctrl+U", "clear")]
     } else if room.finish.is_some() {
         vec![("j/k", "choose"), ("Enter", "next"), ("Esc", "back")]
     } else if room.read_only() && room.tab == RoomTab::Agenda {
-        let mut hints = vec![("j/k", "move"), ("o", "open files")];
+        let mut hints = vec![("j/k", jk), ("h/l", "switch box"), ("o", "open files")];
         if room.earlier_accepted_count() > 0 {
             hints.push(("z", "earlier accepted"));
         }
@@ -624,7 +643,8 @@ fn draw_footer(frame: &mut Frame, area: Rect, room: &DesignReviewRoom, theme: &T
         }
     } else {
         let mut hints = vec![
-            ("j/k", "move"),
+            ("j/k", jk),
+            ("h/l", "switch box"),
             ("a", "accept"),
             ("n", "note"),
             ("c", "request change"),
@@ -679,9 +699,19 @@ fn draw_help(frame: &mut Frame, theme: &Theme) {
         heading("Design Review (Claude only for now)"),
         Line::raw(""),
         heading("Agenda"),
-        entry("j / k", "Move through the agenda"),
-        entry("PgUp / PgDn", "Scroll the content pane"),
-        entry("[ / ]", "Scroll the thread"),
+        entry(
+            "h / l",
+            "Focus the previous / next box: agenda, content, thread",
+        ),
+        entry(
+            "j / k",
+            "Move through the agenda, or scroll the focused box",
+        ),
+        entry(
+            "Ctrl+D / U",
+            "Scroll the focused box a page (PgDn / PgUp too)",
+        ),
+        entry("[ / ]", "Scroll the thread from any box"),
         entry("← / →", "Pan a wide diagram"),
         entry("m", "Show a diagram's source"),
         entry("a", "Accept the item"),
@@ -973,6 +1003,7 @@ mod tests {
             diagrams: Default::default(),
             thread_scroll: 0,
             tab: RoomTab::Agenda,
+            focus: RoomPane::Agenda,
             input: None,
             help_open: false,
             usage: Default::default(),

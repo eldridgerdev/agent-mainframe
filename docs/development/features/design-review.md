@@ -285,6 +285,17 @@ or `q` returns to the session view. The room creates no session row.
   yet" with its packet state: being prepared, failed with the reason, or
   skipped with the reason. A decision, ask or detector hit is rendered from
   its record. Content and thread are re-read on every selection.
+- **Box focus.** The Agenda tab's three boxes (agenda, content, thread) take
+  focus (`room.focus`, `RoomPane`, highlighted border); `h`/`l` move it,
+  wrapping. `j`/`k`/Up/Down act on the focused box: the agenda moves its
+  selection, content scrolls a line, the thread scrolls a line (`k` towards
+  older turns). `Ctrl+D`/`Ctrl+U` and PgDn/PgUp page the focused box (the
+  content when the agenda is focused); `[`/`]` scroll the thread from any
+  box. Item actions (`a`, `n`, `c`, `s`, `1`–`3`, `o`) always apply to the
+  selected item, whatever has focus. Left/Right and `H`/`L` pan diagrams.
+- **Diagram layout.** The architecture template asks for a top-down
+  flowchart with connected parts. The renderer also favors vertical layouts
+  for every flowchart (see `docs/mermaid-mvp.md`): disconnected parts stack.
 - **Packet in the room.** Closing the room calls
   `cancel_design_review_packet` (runs in flight still reach the ledger).
   `poll_design_review_bg` ends with `design_review_sync_packet`, which copies

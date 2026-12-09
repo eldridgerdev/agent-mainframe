@@ -531,24 +531,7 @@ fn render_text(spec: &DiagramSpec, control: &RenderControl) -> Result<String, St
                     .filter(|label| !label.text.is_empty())
                     .collect();
             check_labels(&labels)?;
-            let graph = db
-                .to_layout_graph(&TerminalSizeEstimator)
-                .map_err(|e| diagnostic(&e.to_string()))?;
-            let graph = selkie::layout::layout(graph).map_err(|e| diagnostic(&e.to_string()))?;
-            check_cancelled(control)?;
-            let scale = cell_scale();
-            let cols = scale.to_col(graph.width.unwrap_or(400.0)).saturating_add(8);
-            let rows = scale
-                .to_row(graph.height.unwrap_or(300.0))
-                .saturating_add(4);
-            if cols.saturating_mul(rows) > 32_768 {
-                return Err("Diagram exceeds the terminal canvas limit".into());
-            }
-            // max_width would silently truncate. Render uncompressed and refuse
-            // overflow ourselves so relationships and labels cannot be clipped.
-            let graph = spread_edge_labels(graph);
-            let text = selkie::render::ascii::render_flowchart_ascii(db, &graph)
-                .map_err(|e| diagnostic(&e.to_string()))?;
+            let text = draw_flowchart(db, control)?;
             (text, labels)
         }
         Diagram::Sequence(db) => {
@@ -773,6 +756,209 @@ fn node_cells(
     }
 }
 
+/// Widest left-to-right flowchart, in columns, drawn as written. A wider
+/// one is redrawn top-down when that is narrower: a tall diagram scrolls with
+/// the document, a wide one has to be panned.
+const MAX_SIDEWAYS_COLS: usize = 80;
+
+/// Id prefix of the layout-only edges [`stack_components`] adds.
+const STACK_EDGE: &str = "amf-stack-";
+
+/// Lay out and draw a flowchart, favouring a vertical layout: disconnected
+/// parts of a top-down chart are stacked rather than placed side by side,
+/// and a left-to-right chart wider than [`MAX_SIDEWAYS_COLS`] is redrawn
+/// top-down when that is narrower.
+fn draw_flowchart(
+    db: &selkie::diagrams::flowchart::FlowchartDb,
+    control: &RenderControl,
+) -> Result<String, String> {
+    use selkie::layout::LayoutDirection;
+    let (text, direction) = draw_flowchart_as(db, control, None)?;
+    if matches!(
+        direction,
+        LayoutDirection::LeftToRight | LayoutDirection::RightToLeft
+    ) && text_width(&text) > MAX_SIDEWAYS_COLS
+    {
+        let (tall, _) = draw_flowchart_as(db, control, Some(LayoutDirection::TopToBottom))?;
+        if text_width(&tall) < text_width(&text) {
+            return Ok(tall);
+        }
+    }
+    Ok(text)
+}
+
+fn text_width(text: &str) -> usize {
+    use unicode_width::UnicodeWidthStr;
+    text.lines()
+        .map(|line| line.trim_end().width())
+        .max()
+        .unwrap_or(0)
+}
+
+/// Draw a flowchart in its own direction, or in `direction` when given.
+/// Returns the text and the direction it was laid out in.
+fn draw_flowchart_as(
+    db: &selkie::diagrams::flowchart::FlowchartDb,
+    control: &RenderControl,
+    direction: Option<selkie::layout::LayoutDirection>,
+) -> Result<(String, selkie::layout::LayoutDirection), String> {
+    use selkie::layout::LayoutDirection;
+    let mut graph = db
+        .to_layout_graph(&TerminalSizeEstimator)
+        .map_err(|e| diagnostic(&e.to_string()))?;
+    if let Some(direction) = direction {
+        graph.options.direction = direction;
+    }
+    let direction = graph.options.direction;
+    if matches!(
+        direction,
+        LayoutDirection::TopToBottom | LayoutDirection::BottomToTop
+    ) {
+        stack_components(&mut graph);
+    }
+    let mut graph = selkie::layout::layout(graph).map_err(|e| diagnostic(&e.to_string()))?;
+    drop_stack_edges(&mut graph);
+    check_cancelled(control)?;
+    let scale = cell_scale();
+    let cols = scale.to_col(graph.width.unwrap_or(400.0)).saturating_add(8);
+    let rows = scale
+        .to_row(graph.height.unwrap_or(300.0))
+        .saturating_add(4);
+    if cols.saturating_mul(rows) > 32_768 {
+        return Err("Diagram exceeds the terminal canvas limit".into());
+    }
+    // max_width would silently truncate. Render uncompressed and refuse
+    // overflow ourselves so relationships and labels cannot be clipped.
+    let graph = spread_edge_labels(graph);
+    let text = selkie::render::ascii::render_flowchart_ascii(db, &graph)
+        .map_err(|e| diagnostic(&e.to_string()))?;
+    Ok((text, direction))
+}
+
+/// Dagre puts every disconnected part of a graph on the same ranks, side by
+/// side, so a top-down chart of unrelated nodes or subgraphs comes out as one
+/// wide row. Chain the parts with layout-only edges, sink to source, so they
+/// stack instead. Parts are ordered by their outermost subgraph, then by
+/// first appearance, so a subgraph's members stay together. The edges are
+/// removed again by [`drop_stack_edges`] before drawing.
+fn stack_components(graph: &mut selkie::layout::LayoutGraph) {
+    use std::collections::{HashMap, HashSet};
+    let parent: HashMap<&str, &str> = graph
+        .nodes
+        .iter()
+        .filter_map(|n| n.parent_id.as_deref().map(|p| (n.id.as_str(), p)))
+        .collect();
+    let containers: HashSet<&str> = parent.values().copied().collect();
+    let leaves: Vec<&str> = graph
+        .nodes
+        .iter()
+        .filter(|n| !n.is_dummy && n.children.is_empty() && !containers.contains(n.id.as_str()))
+        .map(|n| n.id.as_str())
+        .collect();
+    if leaves.len() < 2 {
+        return;
+    }
+    let index: HashMap<&str, usize> = leaves.iter().enumerate().map(|(i, id)| (*id, i)).collect();
+    let within = |leaf: &str, container: &str| {
+        let mut at = leaf;
+        while let Some(&up) = parent.get(at) {
+            if up == container {
+                return true;
+            }
+            at = up;
+        }
+        false
+    };
+    // An edge end may be a subgraph: it stands for every leaf inside it.
+    let ends = |id: &str| -> Vec<usize> {
+        match index.get(id) {
+            Some(&i) => vec![i],
+            None => leaves
+                .iter()
+                .enumerate()
+                .filter(|(_, leaf)| within(leaf, id))
+                .map(|(i, _)| i)
+                .collect(),
+        }
+    };
+    let mut root: Vec<usize> = (0..leaves.len()).collect();
+    fn find(root: &mut [usize], mut i: usize) -> usize {
+        while root[i] != i {
+            root[i] = root[root[i]];
+            i = root[i];
+        }
+        i
+    }
+    let mut outgoing = vec![false; leaves.len()];
+    let mut incoming = vec![false; leaves.len()];
+    for edge in &graph.edges {
+        let from: Vec<usize> = edge.sources.iter().flat_map(|id| ends(id)).collect();
+        let to: Vec<usize> = edge.targets.iter().flat_map(|id| ends(id)).collect();
+        from.iter().for_each(|&i| outgoing[i] = true);
+        to.iter().for_each(|&i| incoming[i] = true);
+        for pair in from.iter().chain(&to).collect::<Vec<_>>().windows(2) {
+            let (a, b) = (find(&mut root, *pair[0]), find(&mut root, *pair[1]));
+            root[a] = b;
+        }
+    }
+    let mut parts: Vec<Vec<usize>> = Vec::new();
+    let mut part_of: HashMap<usize, usize> = HashMap::new();
+    for i in 0..leaves.len() {
+        let r = find(&mut root, i);
+        let p = *part_of.entry(r).or_insert_with(|| {
+            parts.push(Vec::new());
+            parts.len() - 1
+        });
+        parts[p].push(i);
+    }
+    if parts.len() < 2 {
+        return;
+    }
+    let position: HashMap<&str, usize> = graph
+        .nodes
+        .iter()
+        .enumerate()
+        .map(|(i, n)| (n.id.as_str(), i))
+        .collect();
+    let outermost = |leaf: &str| {
+        let mut at = leaf;
+        while let Some(&up) = parent.get(at) {
+            at = up;
+        }
+        position.get(at).copied().unwrap_or(usize::MAX)
+    };
+    parts.sort_by_key(|part| (outermost(leaves[part[0]]), part[0]));
+    let added: Vec<_> = parts
+        .windows(2)
+        .enumerate()
+        .map(|(n, pair)| {
+            let from = pair[0]
+                .iter()
+                .rev()
+                .find(|&&i| !outgoing[i])
+                .unwrap_or(&pair[0][pair[0].len() - 1]);
+            let to = pair[1]
+                .iter()
+                .find(|&&i| !incoming[i])
+                .unwrap_or(&pair[1][0]);
+            selkie::layout::LayoutEdge::new(format!("{STACK_EDGE}{n}"), leaves[*from], leaves[*to])
+        })
+        .collect();
+    graph.edges.extend(added);
+}
+
+/// Remove the layout-only edges [`stack_components`] added, and the routing
+/// nodes the layout made for them.
+fn drop_stack_edges(graph: &mut selkie::layout::LayoutGraph) {
+    graph.edges.retain(|edge| !edge.id.starts_with(STACK_EDGE));
+    graph.nodes.retain(|node| {
+        !node
+            .dummy_edge_id
+            .as_deref()
+            .is_some_and(|id| id.starts_with(STACK_EDGE))
+    });
+}
+
 /// Edges between the same nodes get the same label position, so their labels
 /// are drawn on top of each other. Move each label that would overlap an
 /// earlier label or a node onto a nearby free row, never off the canvas.
@@ -979,6 +1165,70 @@ mod tests {
         assert!(output.contains('▼') && output.contains('▲'), "{output}");
         assert!(output.find("Start").unwrap() < output.find("Ready?").unwrap());
         assert!(output.find("Ready?").unwrap() < output.find("Deploy").unwrap());
+    }
+
+    fn drawn(source: &str) -> Vec<String> {
+        match render_diagram(&spec(source), &RenderControl::default()) {
+            DiagramResult::Rendered(lines) => lines,
+            DiagramResult::Fallback(reason) => panic!("{reason}"),
+        }
+    }
+
+    fn row_of(lines: &[String], label: &str) -> usize {
+        lines
+            .iter()
+            .position(|line| line.contains(label))
+            .unwrap_or_else(|| panic!("{label} not drawn:\n{}", lines.join("\n")))
+    }
+
+    #[test]
+    fn disconnected_top_down_parts_stack_instead_of_spreading_sideways() {
+        // Unconnected subgraphs used to be laid out in one wide row.
+        let lines = drawn(
+            "flowchart TB\n subgraph ROOT[\"repo root\"]\n  R1[\"CLAUDE.md modified +8 -0\"]\n  \
+             R2[\"r.js added +2 -0\"]\n end\n subgraph BE[\"backend\"]\n  \
+             B1[\"backend/CLAUDE.md modified +19 -0\"]\n end\n subgraph FE[\"frontend\"]\n  \
+             F1[\"frontend/CLAUDE.md modified +6 -0\"]\n end",
+        );
+        let output = lines.join("\n");
+        assert!(text_width(&output) < 60, "{output}");
+        let rows: Vec<usize> = [
+            "repo root",
+            "CLAUDE.md modified +8",
+            "r.js",
+            "backend",
+            "frontend",
+        ]
+        .iter()
+        .map(|label| row_of(&lines, label))
+        .collect();
+        assert!(rows.windows(2).all(|w| w[0] < w[1]), "{output}");
+        // The layout-only edges are not drawn.
+        assert!(!output.contains('▼'), "{output}");
+    }
+
+    #[test]
+    fn wide_left_to_right_flowcharts_are_redrawn_top_down() {
+        let lines = drawn(
+            "flowchart LR\n A[first stage of the pipeline] --> B[second stage of the pipeline] \
+             --> C[third stage of the pipeline] --> D[fourth]",
+        );
+        let output = lines.join("\n");
+        assert!(text_width(&output) <= MAX_SIDEWAYS_COLS, "{output}");
+        assert!(
+            row_of(&lines, "first") < row_of(&lines, "second"),
+            "{output}"
+        );
+        assert!(
+            row_of(&lines, "third") < row_of(&lines, "fourth"),
+            "{output}"
+        );
+    }
+
+    #[test]
+    fn narrow_left_to_right_flowcharts_keep_their_direction() {
+        let lines = drawn("flowchart LR\n A[one] --> B[two] --> C[three]");
+        assert_eq!(row_of(&lines, "one"), row_of(&lines, "three"));
     }
 
     #[test]

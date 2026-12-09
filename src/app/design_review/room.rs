@@ -39,6 +39,37 @@ pub enum RoomTab {
     Usage,
 }
 
+/// The Agenda tab's box that `j`/`k` act on. `h`/`l` move between them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum RoomPane {
+    /// `j`/`k` move the agenda selection.
+    #[default]
+    Agenda,
+    /// `j`/`k` scroll the item's content.
+    Content,
+    /// `j`/`k` scroll the item's thread.
+    Thread,
+}
+
+impl RoomPane {
+    /// The next box in reading order (agenda, content, thread), wrapping.
+    pub fn next(self) -> Self {
+        match self {
+            Self::Agenda => Self::Content,
+            Self::Content => Self::Thread,
+            Self::Thread => Self::Agenda,
+        }
+    }
+
+    pub fn prev(self) -> Self {
+        match self {
+            Self::Agenda => Self::Thread,
+            Self::Content => Self::Agenda,
+            Self::Thread => Self::Content,
+        }
+    }
+}
+
 /// What the text prompt at the bottom is collecting.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InputKind {
@@ -169,6 +200,8 @@ pub struct DesignReviewRoom {
     /// Lines the thread is scrolled up from its end.
     pub thread_scroll: usize,
     pub tab: RoomTab,
+    /// The Agenda tab's focused box.
+    pub focus: RoomPane,
     pub input: Option<RoomInput>,
     pub help_open: bool,
     pub usage: UsageTabState,
@@ -681,6 +714,7 @@ impl App {
             diagrams: Default::default(),
             thread_scroll: 0,
             tab: RoomTab::Agenda,
+            focus: RoomPane::Agenda,
             input: None,
             help_open: false,
             usage: UsageTabState {
@@ -1004,6 +1038,32 @@ impl App {
     pub fn design_review_scroll_thread(&mut self, delta: isize) {
         if let Some(room) = self.design_review_room_mut() {
             room.thread_scroll = room.thread_scroll.saturating_add_signed(delta);
+        }
+    }
+
+    /// Move the Agenda tab's focus to the next (`forward`) or previous box.
+    pub fn design_review_cycle_focus(&mut self, forward: bool) {
+        if let Some(room) = self.design_review_room_mut() {
+            room.focus = if forward {
+                room.focus.next()
+            } else {
+                room.focus.prev()
+            };
+        }
+    }
+
+    /// `j`/`k` (and the paging keys) on the focused box: `delta` rows down,
+    /// negative for up. The agenda moves its selection; content and thread
+    /// scroll.
+    pub fn design_review_focused_move(&mut self, delta: isize) {
+        let Some(focus) = self.design_review_room_mut().map(|room| room.focus) else {
+            return;
+        };
+        match focus {
+            RoomPane::Agenda => self.design_review_move(delta),
+            RoomPane::Content => self.design_review_scroll_content(delta),
+            // The thread counts from its end, so down is towards zero.
+            RoomPane::Thread => self.design_review_scroll_thread(-delta),
         }
     }
 

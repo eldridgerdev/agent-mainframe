@@ -7,19 +7,20 @@ use anyhow::Result;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::app::design_review::presenter::LadderLevel;
-use crate::app::design_review::room::{InputKind, RoomTab};
+use crate::app::design_review::room::{InputKind, RoomPane, RoomTab};
 use crate::app::{App, AppMode};
 
-/// Lines the paging keys move the content pane.
+/// Lines the paging keys scroll a box.
 const PAGE_STEP: isize = 10;
 
 pub fn handle_design_review_key(app: &mut App, key: KeyEvent) -> Result<()> {
-    let (help_open, typing, confirming, tab, drilled, pricing, asking) = match &app.mode {
+    let (help_open, typing, confirming, tab, focus, drilled, pricing, asking) = match &app.mode {
         AppMode::DesignReview(room) => (
             room.help_open,
             room.input.is_some(),
             room.confirm.is_some(),
             room.tab,
+            room.focus,
             room.usage.drill.is_some(),
             room.developer_pricing,
             room.developer_confirm.is_some(),
@@ -90,16 +91,14 @@ pub fn handle_design_review_key(app: &mut App, key: KeyEvent) -> Result<()> {
         (_, KeyCode::Char('u')) if !ctrl => app.design_review_set_tab(RoomTab::Usage),
 
         (RoomTab::Agenda, KeyCode::Esc | KeyCode::Char('q')) => app.close_design_review(),
-        (RoomTab::Agenda, KeyCode::Char('j') | KeyCode::Down) => app.design_review_move(1),
-        (RoomTab::Agenda, KeyCode::Char('k') | KeyCode::Up) => app.design_review_move(-1),
-        (RoomTab::Agenda, KeyCode::PageDown) => app.design_review_scroll_content(PAGE_STEP),
-        (RoomTab::Agenda, KeyCode::PageUp) => app.design_review_scroll_content(-PAGE_STEP),
-        (RoomTab::Agenda, KeyCode::Char('d')) if ctrl => {
-            app.design_review_scroll_content(PAGE_STEP)
-        }
-        (RoomTab::Agenda, KeyCode::Char('u')) if ctrl => {
-            app.design_review_scroll_content(-PAGE_STEP)
-        }
+        (RoomTab::Agenda, KeyCode::Char('l')) => app.design_review_cycle_focus(true),
+        (RoomTab::Agenda, KeyCode::Char('h')) => app.design_review_cycle_focus(false),
+        (RoomTab::Agenda, KeyCode::Char('j') | KeyCode::Down) => app.design_review_focused_move(1),
+        (RoomTab::Agenda, KeyCode::Char('k') | KeyCode::Up) => app.design_review_focused_move(-1),
+        (RoomTab::Agenda, KeyCode::PageDown) => page(app, focus, PAGE_STEP),
+        (RoomTab::Agenda, KeyCode::PageUp) => page(app, focus, -PAGE_STEP),
+        (RoomTab::Agenda, KeyCode::Char('d')) if ctrl => page(app, focus, PAGE_STEP),
+        (RoomTab::Agenda, KeyCode::Char('u')) if ctrl => page(app, focus, -PAGE_STEP),
         (RoomTab::Agenda, KeyCode::Char(']')) => app.design_review_scroll_thread(-3),
         (RoomTab::Agenda, KeyCode::Char('[')) => app.design_review_scroll_thread(3),
         (RoomTab::Agenda, KeyCode::Left | KeyCode::Right | KeyCode::Char('H' | 'L')) => {
@@ -145,6 +144,16 @@ pub fn handle_design_review_key(app: &mut App, key: KeyEvent) -> Result<()> {
         _ => {}
     }
     Ok(())
+}
+
+/// A page of the focused box. With the agenda focused it pages the content,
+/// as it did before the boxes took focus, since a page of agenda items is
+/// rarely wanted.
+fn page(app: &mut App, focus: RoomPane, delta: isize) {
+    match focus {
+        RoomPane::Agenda | RoomPane::Content => app.design_review_scroll_content(delta),
+        RoomPane::Thread => app.design_review_scroll_thread(-delta),
+    }
 }
 
 /// Keys while the finish flow (destination, confirmation) is open.

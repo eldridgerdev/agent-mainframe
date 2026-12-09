@@ -78,6 +78,29 @@ are tagged.
   was there.
 - AMF Remote's page title now shows how many agents need you, for example
   `(2) AMF Remote`.
+- **Start a new Design Review.** `N` in the review room archives the
+  feature's current review (decisions, rounds, threads and spend are kept, not
+  deleted) and starts a fresh one from the current commit, so the next piece
+  of work on the same feature gets its own agenda and the agent numbers from
+  Decision 1 again. After the feature's pull request is merged, the room
+  offers this with a one-line banner. If calls are still running, the new
+  review waits for them so their cost stays with the review they were made
+  for (Esc keeps the current review). The header and Usage tab show this
+  review's spend beside the total for all reviews.
+
+### Changed
+
+- **Move between the review room's boxes.** `h`/`l` move focus between the
+  agenda, the content and the thread; `j`/`k` act on the focused box (move
+  the selection or scroll), and `Ctrl+D`/`Ctrl+U` page it. The focused box is
+  highlighted with the PR Workspace's focus colours.
+- **A narrower agenda.** Decision rows show just their name
+  (`Decision 1`), with the full title in the content box, and the agenda is
+  only as wide as its rows need.
+- **Flowcharts favour vertical layouts.** Parts of a top-down (or bottom-up)
+  Mermaid flowchart that have no arrows between them are stacked instead of
+  spread side by side, and Design Review's architecture diagrams ask for a
+  top-down chart.
 
 ## [v0.53.0] - 2026-12-01
 

@@ -72,14 +72,86 @@ impl App {
         }
     }
 
+    /// `y` on the confirm: start a new review. The packet stops at once (no
+    /// new runs start); when calls are still in flight the room waits for
+    /// them ([`Self::design_review_restart_if_idle`]), so their ledger rows,
+    /// presenter answers and developer windows land in the review they were
+    /// made for, before it is archived.
+    pub fn design_review_confirm_restart(&mut self) {
+        let Some(room) = self.design_review_room_mut() else {
+            return;
+        };
+        room.restart_confirm = false;
+        let feature_id = room.feature_id.clone();
+        if self.db.is_none() {
+            self.push_toast_error("Could not start a new review: no database");
+            return;
+        }
+        self.cancel_design_review_packet(&feature_id);
+        self.design_review_packet.developer.cancel_pricing();
+        if self.design_review_packet.pending() {
+            if let Some(room) = self.design_review_room_mut() {
+                room.restart_waiting = true;
+            }
+            self.log_info(
+                "design-review",
+                format!("new review of {feature_id} waits for the calls in flight"),
+            );
+            return;
+        }
+        self.design_review_restart_now();
+    }
+
+    /// Esc while waiting: keep this review and prepare its packet again.
+    pub fn design_review_cancel_restart_wait(&mut self) {
+        self.design_review_resume_room();
+    }
+
+    /// From the poll path: start the confirmed new review once nothing is
+    /// left in flight. Returns whether it started.
+    pub(crate) fn design_review_restart_if_idle(&mut self) -> bool {
+        let waiting = matches!(&self.mode, AppMode::DesignReview(room) if room.restart_waiting);
+        if !waiting || self.design_review_packet.pending() {
+            return false;
+        }
+        self.design_review_restart_now();
+        true
+    }
+
+    /// Leave the room as it was before the confirm: stop waiting and prepare
+    /// the packet the confirm stopped.
+    fn design_review_resume_room(&mut self) {
+        let Some(room) = self.design_review_room_mut() else {
+            return;
+        };
+        room.restart_waiting = false;
+        let feature_id = room.feature_id.clone();
+        let round = room.round;
+        if let Some((pi, fi)) = self.feature_position(&feature_id) {
+            self.request_design_review_packet(pi, fi, round);
+        }
+    }
+
+    fn feature_position(&self, feature_id: &str) -> Option<(usize, usize)> {
+        self.store.projects.iter().enumerate().find_map(|(pi, p)| {
+            p.features
+                .iter()
+                .position(|f| f.id == feature_id)
+                .map(|fi| (pi, fi))
+        })
+    }
+
     /// Archive the current review and reopen the room on a fresh one.
     ///
-    /// Order: close the room (stops the packet), ingest the outbox so lines
-    /// written since the last turn are archived with the rest, archive in one
-    /// transaction, reset the outbox so the agent numbers from Decision 1,
-    /// then insert round 1 based at the current HEAD and reopen through the
-    /// ordinary background open. A failed archive changes nothing.
-    pub fn design_review_confirm_restart(&mut self) {
+    /// Order: move the outbox aside in one rename (the agent's next line
+    /// starts a new outbox, numbered from Decision 1, so no line can fall
+    /// between ingest and reset), ingest the aside file so lines written
+    /// since the last turn are archived with the rest, archive in one
+    /// transaction, insert round 1 based at the current HEAD, and reopen
+    /// through the ordinary background open. When the outbox cannot be moved
+    /// or the archive fails, the outbox is put back and the room stays open
+    /// on the current review.
+    fn design_review_restart_now(&mut self) {
         let AppMode::DesignReview(room) = &self.mode else {
             return;
         };
@@ -92,34 +164,46 @@ impl App {
                 self.design_review_merged_offer(&feature_id)
             })
             .map_or_else(|| "manual".to_string(), merged_tag);
-        let target = self.store.projects.iter().enumerate().find_map(|(pi, p)| {
-            p.features
-                .iter()
-                .position(|f| f.id == feature_id)
-                .map(|fi| (pi, fi, p.id.clone()))
-        });
-        let Some((pi, fi, project_id)) = target else {
-            self.design_review_cancel_restart();
+        let Some((pi, fi)) = self.feature_position(&feature_id) else {
+            self.close_design_review();
             self.push_toast_warning("This feature no longer exists");
             return;
         };
+        let project_id = self.store.projects[pi].id.clone();
 
-        self.close_design_review();
-        self.ingest_design_review_outbox(pi, fi);
+        let moved = match outbox::set_aside(&workdir) {
+            Ok(moved) => moved,
+            Err(err) => {
+                self.log_error(
+                    "design-review",
+                    format!("cannot start a new review: {err:#}"),
+                );
+                self.push_toast_error("Could not start a new review; see the debug log");
+                self.design_review_resume_room();
+                return;
+            }
+        };
+        if moved {
+            self.ingest_design_review_outbox_file(pi, fi, Some(outbox::aside_path(&workdir)));
+        }
         let head = git_head(&workdir);
         let now = crate::db::learning::now_timestamp();
         let key = archive_key(&feature_id, &tag, &now);
-        let Some(db) = self.db.as_ref() else {
-            return;
-        };
-        let archived = match db.archive_design_review(&feature_id, &key, Utc::now()) {
+        let archived = match self.db.as_ref().map_or_else(
+            || Err(anyhow::anyhow!("no database")),
+            |db| db.archive_design_review(&feature_id, &key, Utc::now()),
+        ) {
             Ok(count) => count,
             Err(err) => {
                 self.log_error(
                     "design-review",
                     format!("cannot archive the review: {err:#}"),
                 );
+                if moved && let Err(err) = outbox::restore_aside(&workdir) {
+                    self.log_warn("design-review", format!("{err:#}"));
+                }
                 self.push_toast_error("Could not start a new review; see the debug log");
+                self.design_review_resume_room();
                 return;
             }
         };
@@ -134,7 +218,9 @@ impl App {
             verdict: None,
             created_at: now,
         };
-        if let Err(err) = db.insert_design_review_round(&round) {
+        if let Some(db) = self.db.as_ref()
+            && let Err(err) = db.insert_design_review_round(&round)
+        {
             // The archive stands; the next open creates round 1 on the
             // automatic base.
             self.log_warn(
@@ -142,10 +228,9 @@ impl App {
                 format!("cannot store the new round: {err:#}"),
             );
         }
-        if let Err(err) = outbox::reset(&workdir) {
-            // Ingest ignores the old lines (their uids are archived), but the
-            // CLI keeps numbering after them.
-            self.log_warn("design-review", format!("cannot reset the outbox: {err:#}"));
+        if let Err(err) = outbox::remove_aside(&workdir) {
+            // Harmless: nothing reads the aside file outside a restart.
+            self.log_warn("design-review", format!("{err:#}"));
         }
         self.log_info(
             "design-review",
@@ -155,6 +240,7 @@ impl App {
             "New review started; {archived} decision{} archived",
             if archived == 1 { "" } else { "s" }
         ));
+        self.close_design_review();
         self.open_design_review_from_view();
     }
 }

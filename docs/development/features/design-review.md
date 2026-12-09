@@ -289,7 +289,8 @@ or `q` returns to the session view. The room creates no session row.
 - **Agenda list.** A decision or ask row shows only its name (`Decision 1`,
   `Decision 1 asks`; `agenda::list_label`); the full title is in the content
   box's title and body. The agenda box is as wide as its widest row, between
-  22 columns and a third of the room; longer rows (detector hits) truncate.
+  22 columns and a third of the room, counting the folded
+  `▸ N accepted earlier (z)` row; longer rows (detector hits) truncate.
 - **Box focus.** The Agenda tab's three boxes (agenda, content, thread) take
   focus (`room.focus`, `RoomPane`; the PR workspace's colours: warning
   border and bold warning title, muted border otherwise); `h`/`l` move it,
@@ -562,11 +563,24 @@ Pure rules live in `src/design_review/rounds.rs`; `room.rs` applies them.
 is merged: the next piece of work gets a fresh agenda.
 
 - **`N` starts a new review**, from any round (approved rooms too), after a
-  footer confirm (`y`/Enter starts, Esc/`n`/`q` keeps). It closes the room
-  (stopping the packet), ingests the outbox (so lines written since the last
-  turn are archived too), archives, removes the outbox (keeping its owner, so
-  the CLI numbers from Decision 1 again), inserts round 1 with base and head
-  at the current HEAD, and reopens through the ordinary background open.
+  footer confirm (`y`/Enter starts, Esc/`n`/`q` keeps). The confirm stops
+  the packet (no new runs start). While anything is in flight
+  (`PacketRuntime::pending`: staff runs, presenter answers, developer
+  windows, capture recompute) the room waits (`room.restart_waiting`, footer
+  `Starting a new review once the calls in flight finish…`; Esc/`q` keeps
+  the review and prepares the packet again), so every ledger row, answer and
+  window lands in the review it was made for. `poll_design_review_bg` starts
+  the restart once nothing is pending (`design_review_restart_if_idle`).
+  The restart moves the outbox aside in one rename
+  (`outbox::set_aside`, `outbox.restarting.jsonl`; the owner file stays, so
+  the CLI's next line starts a fresh outbox numbered from Decision 1 and no
+  line can fall between ingest and reset), ingests the aside file with the
+  stored cursor, archives, inserts round 1 with base and head at the current
+  HEAD, removes the aside file, then closes the room and reopens it through
+  the ordinary background open. When the outbox cannot be moved or the
+  archive fails, the outbox is restored (unless the CLI already began a new
+  one) and the room stays open on the current review with an error toast; a
+  missing database refuses at the confirm.
 - **Archive, never delete.** `archive_review` moves every row of the feature
   in the Design Review tables, ledger and developer windows included, to
   `<feature_id>~archived~<tag>~<timestamp>` in one transaction; open windows
@@ -577,8 +591,9 @@ is merged: the next piece of work gets a fresh agenda.
   archive key is the only marker. Ingest cannot bring archived decisions
   back, since their uids stay in the table.
 - **Spend across reviews.** The Usage table lists the current review's
-  calls. `archived_spend` counts archived reviews (distinct round archive
-  keys) and sums their ledger cost into `room.usage.earlier`
+  calls. `archived_spend` counts archived reviews (distinct archive keys
+  among rounds and ledger rows, so a review archived without a round still
+  counts) and sums their ledger cost into `room.usage.earlier`
   (`usage::EarlierSpend`). With at least one, the header shows
   `<this> this review · <all> all reviews` (`usage::header_totals`) and the
   Usage tab adds `This review · Earlier reviews (N) · All reviews`

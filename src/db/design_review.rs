@@ -1417,16 +1417,20 @@ pub fn has_archived_review(conn: &Connection, feature_id: &str, tag: Option<&str
     Ok(found.is_some())
 }
 
-/// Spend on the feature's archived reviews: how many there are (by round
-/// archive key) and their summed ledger cost.
+/// Spend on the feature's archived reviews: how many there are (distinct
+/// archive keys among rounds and ledger rows, so a review archived without a
+/// round still counts) and their summed ledger cost.
 pub fn archived_spend(
     conn: &Connection,
     feature_id: &str,
 ) -> Result<crate::design_review::usage::EarlierSpend> {
     let prefix = format!("{feature_id}{ARCHIVE_SEPARATOR}");
     let reviews: i64 = conn.query_row(
-        "SELECT COUNT(DISTINCT feature_id) FROM design_review_rounds
-         WHERE instr(feature_id, ?1) = 1",
+        "SELECT COUNT(*) FROM (
+             SELECT feature_id FROM design_review_rounds WHERE instr(feature_id, ?1) = 1
+             UNION
+             SELECT feature_id FROM design_review_usage WHERE instr(feature_id, ?1) = 1
+         )",
         params![prefix],
         |row| row.get(0),
     )?;
@@ -1687,6 +1691,18 @@ mod tests {
             row.price_assumed = true;
         }
         row
+    }
+
+    #[test]
+    fn a_review_archived_without_a_round_still_counts_its_spend() {
+        let (_tmp, db) = open_temp_db();
+        db.insert_design_review_usage(&ledger_row(true), "f", "p")
+            .unwrap();
+        let key = archive_key("f", "manual", "2026-12-01 00:00:00.000");
+        db.archive_design_review("f", &key, Utc::now()).unwrap();
+        let earlier = db.design_review_archived_spend("f").unwrap();
+        assert_eq!(earlier.reviews, 1, "no round row, one archived ledger");
+        assert!(earlier.cost.is_some());
     }
 
     #[test]

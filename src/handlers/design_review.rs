@@ -1,5 +1,5 @@
 //! Key handling for the Design Review room. Layers swallow keys in the order
-//! help, text prompt, escalation confirm (presenter), new-review confirm,
+//! help, text prompt, escalation confirm (presenter), new-review wait and confirm,
 //! developer pricing and confirm, then the active tab, so a stray `q` cannot
 //! close the room while a note is half typed.
 
@@ -30,6 +30,7 @@ pub fn handle_design_review_key(app: &mut App, key: KeyEvent) -> Result<()> {
 
     let finishing = matches!(&app.mode, AppMode::DesignReview(room) if room.finish.is_some());
     let restarting = matches!(&app.mode, AppMode::DesignReview(room) if room.restart_confirm);
+    let restart_waiting = matches!(&app.mode, AppMode::DesignReview(room) if room.restart_waiting);
     if finishing && !help_open {
         handle_finish_key(app, key);
         return Ok(());
@@ -63,6 +64,15 @@ pub fn handle_design_review_key(app: &mut App, key: KeyEvent) -> Result<()> {
     }
 
     // Starting a new review: one key archives this one, Esc/n/q keeps it.
+    // A confirmed new review waits for the calls in flight: Esc keeps this
+    // review, the rest wait.
+    if restart_waiting {
+        if matches!(key.code, KeyCode::Esc | KeyCode::Char('q')) {
+            app.design_review_cancel_restart_wait();
+        }
+        return Ok(());
+    }
+
     if restarting {
         match key.code {
             KeyCode::Char('y') | KeyCode::Enter => app.design_review_confirm_restart(),

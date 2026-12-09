@@ -76,15 +76,47 @@ pub fn bind(checkout_root: &Path, feature_id: &str) -> Result<bool> {
     Ok(true)
 }
 
-/// Remove the checkout's outbox, keeping its owner, so the CLI numbers from
-/// Decision 1 again. Used when the owner starts a new review. A missing
-/// outbox is not an error.
-pub fn reset(checkout_root: &Path) -> Result<()> {
+/// Where [`set_aside`] moves the outbox while a new review starts.
+pub fn aside_path(checkout_root: &Path) -> PathBuf {
+    checkout_root.join(".amf/design-review/outbox.restarting.jsonl")
+}
+
+/// Move the outbox to [`aside_path`] in one rename, so the CLI's next line
+/// starts a fresh outbox (numbered from Decision 1) and every line of the
+/// old one can still be read from the aside file. Returns whether there was
+/// an outbox to move.
+pub fn set_aside(checkout_root: &Path) -> Result<bool> {
     let outbox = outbox_path(checkout_root);
-    match std::fs::remove_file(&outbox) {
+    match std::fs::rename(&outbox, aside_path(checkout_root)) {
+        Ok(()) => Ok(true),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(err) => Err(err).with_context(|| format!("cannot move {} aside", outbox.display())),
+    }
+}
+
+/// Undo [`set_aside`] when the new review could not start. Refuses when the
+/// CLI already began a new outbox, so neither file is overwritten.
+pub fn restore_aside(checkout_root: &Path) -> Result<()> {
+    let outbox = outbox_path(checkout_root);
+    if outbox.exists() {
+        anyhow::bail!(
+            "{} was written meanwhile; the old lines stay in {}",
+            outbox.display(),
+            aside_path(checkout_root).display()
+        );
+    }
+    std::fs::rename(aside_path(checkout_root), &outbox)
+        .with_context(|| format!("cannot restore {}", outbox.display()))
+}
+
+/// Remove the aside file once its lines are archived. A missing file is not
+/// an error.
+pub fn remove_aside(checkout_root: &Path) -> Result<()> {
+    let aside = aside_path(checkout_root);
+    match std::fs::remove_file(&aside) {
         Ok(()) => Ok(()),
         Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
-        Err(err) => Err(err).with_context(|| format!("cannot remove {}", outbox.display())),
+        Err(err) => Err(err).with_context(|| format!("cannot remove {}", aside.display())),
     }
 }
 

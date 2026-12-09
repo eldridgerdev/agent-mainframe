@@ -318,6 +318,7 @@ fn draw_agenda_tab(frame: &mut Frame, area: Rect, room: &mut DesignReviewRoom, t
 /// [`AGENDA_MIN_WIDTH`] and at most a third of the room. Long detector-hit
 /// summaries are truncated rather than widening the box.
 fn agenda_width(room: &DesignReviewRoom, total: u16) -> u16 {
+    let earlier = room.earlier_accepted_count();
     let widest = room
         .items
         .iter()
@@ -326,10 +327,16 @@ fn agenda_width(room: &DesignReviewRoom, total: u16) -> u16 {
             let row = AgendaRow::new(room, item);
             3 + row.label.chars().count() + row.decorations()
         })
+        .chain((earlier > 0).then(|| earlier_summary("▸", earlier).chars().count()))
         .max()
         .unwrap_or(0);
     let cap = (total / 3).max(AGENDA_MIN_WIDTH);
     (widest as u16 + 2).clamp(AGENDA_MIN_WIDTH, cap)
+}
+
+/// The folded row standing for the items accepted in earlier rounds.
+fn earlier_summary(glyph: &str, count: usize) -> String {
+    format!("{glyph} {count} accepted earlier (z)")
 }
 
 /// The narrowest the agenda box gets, borders included.
@@ -424,7 +431,7 @@ fn draw_agenda(frame: &mut Frame, area: Rect, room: &mut DesignReviewRoom, theme
                     "▸"
                 };
                 return Line::from(Span::styled(
-                    truncate(&format!("{glyph} {earlier} accepted earlier (z)"), width),
+                    truncate(&earlier_summary(glyph, earlier), width),
                     muted(theme),
                 ));
             };
@@ -656,6 +663,20 @@ fn draw_footer(frame: &mut Frame, area: Rect, room: &DesignReviewRoom, theme: &T
         )];
         spans.extend(key_hint("y/Enter", "run", theme));
         spans.extend(key_hint("Esc", "cancel", theme));
+        frame.render_widget(
+            Paragraph::new(Line::from(spans))
+                .wrap(Wrap { trim: true })
+                .style(Style::default().bg(theme.effective_header_bg())),
+            area,
+        );
+        return;
+    }
+    if room.restart_waiting {
+        let mut spans = vec![Span::styled(
+            " Starting a new review once the calls in flight finish… ".to_string(),
+            Style::default().fg(theme.warning.to_color()),
+        )];
+        spans.extend(key_hint("Esc", "keep this review", theme));
         frame.render_widget(
             Paragraph::new(Line::from(spans))
                 .wrap(Wrap { trim: true })
@@ -1138,6 +1159,7 @@ mod tests {
             developer_confirm: None,
             merged_pr: None,
             restart_confirm: false,
+            restart_waiting: false,
             snapshot: Default::default(),
         }
     }
@@ -1378,6 +1400,16 @@ mod tests {
         });
         room.selected = 1;
         room
+    }
+
+    #[test]
+    fn the_agenda_is_wide_enough_for_the_earlier_accepted_row() {
+        let mut room = round_two_room();
+        for item in &mut room.items {
+            item.title = "x".into();
+        }
+        let screen = render(&mut room, 200, 36);
+        assert!(screen.contains("▸ 1 accepted earlier (z)"), "{screen}");
     }
 
     #[test]

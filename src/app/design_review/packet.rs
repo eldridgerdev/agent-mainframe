@@ -591,6 +591,9 @@ impl App {
         if changed {
             self.design_review_sync_packet();
         }
+        // A confirmed new review waits for the last call in flight (a stale
+        // run reports no change, so this runs every poll).
+        changed |= self.design_review_restart_if_idle();
         changed
     }
 

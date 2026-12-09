@@ -122,6 +122,17 @@ fn restart(app: &mut App) {
     press(app, KeyCode::Char('N'));
     assert!(room(app).restart_confirm);
     press(app, KeyCode::Char('y'));
+    // The packet's work in flight reports first.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while matches!(app.mode, AppMode::DesignReview(_)) {
+        assert!(room(app).restart_waiting);
+        app.poll_design_review_bg();
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the restart never ran"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
     assert!(matches!(app.mode, AppMode::Viewing(_)), "the room reopens");
     finish_opening(app);
 }
@@ -320,4 +331,87 @@ fn the_fresh_base_is_used_only_while_it_is_newer_and_reachable() {
     git(p, &["checkout", "-q", "my-feat"]);
     git(p, &["merge", "-q", "--no-edit", "main"]);
     assert_eq!(effective_base_for_test(p, Some(&start)), None);
+}
+
+#[test]
+fn a_new_review_waits_for_the_calls_in_flight() {
+    use crate::app::design_review::packet::StaffRunFn;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let dir = repo();
+    let (db_file, mut app) = setup(&dir);
+    let hold = Arc::new(AtomicBool::new(true));
+    let gate = Arc::clone(&hold);
+    let runner: StaffRunFn = Arc::new(move |_call| {
+        while gate.load(Ordering::SeqCst) {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        Err("held".into())
+    });
+    app.design_review_packet.set_runner_for_test(runner);
+    open(&mut app);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while app.design_review_packet.in_flight_for_test() == 0 {
+        app.poll_design_review_bg();
+        assert!(std::time::Instant::now() < deadline, "no run started");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+
+    press(&mut app, KeyCode::Char('N'));
+    press(&mut app, KeyCode::Char('y'));
+    assert!(room(&app).restart_waiting, "the room waits");
+    assert_eq!(
+        count(
+            &db_file,
+            "SELECT COUNT(*) FROM design_decisions WHERE feature_id = 'feat-1'"
+        ),
+        2,
+        "nothing archived yet"
+    );
+
+    hold.store(false, Ordering::SeqCst);
+    while matches!(app.mode, AppMode::DesignReview(_)) {
+        app.poll_design_review_bg();
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the restart never ran"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    // The held runs' ledger rows belong to the archived review.
+    assert_eq!(
+        count(
+            &db_file,
+            "SELECT COUNT(*) FROM design_review_usage WHERE feature_id = 'feat-1'"
+        ),
+        0
+    );
+    assert!(
+        count(
+            &db_file,
+            "SELECT COUNT(*) FROM design_review_usage WHERE feature_id LIKE 'feat-1~archived~%'"
+        ) > 0
+    );
+    finish_opening(&mut app);
+}
+
+#[test]
+fn esc_while_waiting_keeps_the_review() {
+    let dir = repo();
+    let (db_file, mut app) = setup(&dir);
+    open(&mut app);
+    if let AppMode::DesignReview(room) = &mut app.mode {
+        room.restart_waiting = true;
+    }
+    press(&mut app, KeyCode::Esc);
+    assert!(!room(&app).restart_waiting);
+    assert!(matches!(app.mode, AppMode::DesignReview(_)));
+    assert_eq!(
+        count(
+            &db_file,
+            "SELECT COUNT(*) FROM design_decisions WHERE feature_id = 'feat-1'"
+        ),
+        2
+    );
 }

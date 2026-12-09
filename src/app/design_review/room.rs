@@ -227,6 +227,9 @@ pub struct DesignReviewRoom {
     pub merged_pr: Option<u32>,
     /// `N` asked to start a new review; waiting for its confirm key.
     pub restart_confirm: bool,
+    /// The new review is confirmed and waits for the calls in flight to
+    /// report, so their rows land in the review they were made for.
+    pub restart_waiting: bool,
     /// The git snapshot the room opened with: re-deriving the agenda and the
     /// presenter's linked hunks read it.
     pub(crate) snapshot: RoomSnapshot,
@@ -749,6 +752,7 @@ impl App {
             developer_confirm: None,
             merged_pr: None,
             restart_confirm: false,
+            restart_waiting: false,
             snapshot,
         };
         room.merged_pr = self.design_review_merged_offer(&room.feature_id);

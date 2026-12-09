@@ -838,8 +838,9 @@ fn draw_flowchart_as(
 /// Dagre puts every disconnected part of a graph on the same ranks, side by
 /// side, so a top-down chart of unrelated nodes or subgraphs comes out as one
 /// wide row. Chain the parts with layout-only edges, sink to source, so they
-/// stack instead. Parts are ordered by their outermost subgraph, then by
-/// first appearance, so a subgraph's members stay together. The edges are
+/// stack instead. Parts are ordered top to bottom (in either vertical
+/// direction) by their outermost subgraph, then by first appearance, so a
+/// subgraph's members stay together. The edges are
 /// removed again by [`drop_stack_edges`] before drawing.
 fn stack_components(graph: &mut selkie::layout::LayoutGraph) {
     use std::collections::{HashMap, HashSet};
@@ -928,6 +929,11 @@ fn stack_components(graph: &mut selkie::layout::LayoutGraph) {
         position.get(at).copied().unwrap_or(usize::MAX)
     };
     parts.sort_by_key(|part| (outermost(leaves[part[0]]), part[0]));
+    // Bottom-to-top draws an edge's source below its target, so the chain
+    // runs from the last part to the first to keep the first part on top.
+    if graph.options.direction == selkie::layout::LayoutDirection::BottomToTop {
+        parts.reverse();
+    }
     let added: Vec<_> = parts
         .windows(2)
         .enumerate()
@@ -1205,6 +1211,17 @@ mod tests {
         assert!(rows.windows(2).all(|w| w[0] < w[1]), "{output}");
         // The layout-only edges are not drawn.
         assert!(!output.contains('▼'), "{output}");
+    }
+
+    #[test]
+    fn disconnected_bottom_to_top_parts_keep_the_first_part_on_top() {
+        let lines = drawn("flowchart BT\n A[alpha]\n B[bravo]\n C[charlie]");
+        let output = lines.join("\n");
+        let rows: Vec<usize> = ["alpha", "bravo", "charlie"]
+            .iter()
+            .map(|label| row_of(&lines, label))
+            .collect();
+        assert!(rows.windows(2).all(|w| w[0] < w[1]), "{output}");
     }
 
     #[test]

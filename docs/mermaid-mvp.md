@@ -57,9 +57,9 @@ blocks keep their existing behavior. Learning, review explanations, desktop
 panes and live agent output are outside this MVP.
 
 Flowcharts favor a vertical layout, since a tall chart scrolls with the
-document and a wide one has to be panned. In a top-down chart, parts with no
-arrows between them are stacked rather than placed side by side, using
-layout-only edges that are not drawn. A left-to-right chart wider than 80
+document and a wide one has to be panned. In a top-down or bottom-up chart,
+parts with no arrows between them are stacked rather than placed side by side,
+in source order from the top, using layout-only edges that are not drawn. A left-to-right chart wider than 80
 columns is redrawn top-down when that is narrower.
 
 A chart wider than the content pane is drawn clipped to the pane. Press `h`/`l`

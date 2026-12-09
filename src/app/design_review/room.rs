@@ -123,6 +123,8 @@ pub struct RoomInput {
 /// tab opens and on `r`.
 pub struct UsageTabState {
     pub rows: Vec<UsageRow>,
+    /// Spend on the feature's earlier, archived reviews.
+    pub earlier: crate::design_review::usage::EarlierSpend,
     pub grouping: Grouping,
     /// Selected row of the group table (the total row is not selectable).
     pub selected: usize,
@@ -138,6 +140,7 @@ impl UsageTabState {
     pub fn new() -> Self {
         Self {
             rows: Vec::new(),
+            earlier: Default::default(),
             grouping: Grouping::default(),
             selected: 0,
             drill: None,
@@ -219,6 +222,11 @@ pub struct DesignReviewRoom {
     pub developer_pricing: bool,
     /// A priced developer ask waiting for its confirm key.
     pub developer_confirm: Option<DeveloperAsk>,
+    /// The feature's merged pull request, when this review predates its
+    /// merge and has not been archived for it: the room offers a new review.
+    pub merged_pr: Option<u32>,
+    /// `N` asked to start a new review; waiting for its confirm key.
+    pub restart_confirm: bool,
     /// The git snapshot the room opened with: re-deriving the agenda and the
     /// presenter's linked hunks read it.
     pub(crate) snapshot: RoomSnapshot,
@@ -528,9 +536,14 @@ impl App {
         let feature_id = feature.id.clone();
         let workdir = feature.workdir.clone();
         let previous_head = self.design_review_previous_head(&feature_id);
+        let review_base = self.design_review_fresh_base(&feature_id);
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
-            let _ = tx.send(load_room_snapshot(&workdir, previous_head.as_deref()));
+            let _ = tx.send(load_room_snapshot(
+                &workdir,
+                previous_head.as_deref(),
+                review_base.as_deref(),
+            ));
         });
         self.design_review_opening = Some(DesignReviewOpening { feature_id, rx });
         self.push_toast_info("Reading the diff for Design Review…");
@@ -635,7 +648,8 @@ impl App {
         self.expire_design_review_windows(pi, fi, chrono::Utc::now());
         let snapshot = snapshot.unwrap_or_else(|| {
             let previous_head = self.design_review_previous_head(&feature_id);
-            load_room_snapshot(&workdir, previous_head.as_deref())
+            let review_base = self.design_review_fresh_base(&feature_id);
+            load_room_snapshot(&workdir, previous_head.as_deref(), review_base.as_deref())
         });
 
         let round = match self.ensure_design_review_round(&project_id, &feature_id, &snapshot) {
@@ -686,7 +700,12 @@ impl App {
             }
         };
 
-        let cost_total = usage::header_total(&usage_rows);
+        let earlier = self
+            .db
+            .as_ref()
+            .and_then(|db| db.design_review_archived_spend(&feature_id).ok())
+            .unwrap_or_default();
+        let cost_total = usage::header_totals(&usage_rows, &earlier);
         label_usage_items(&mut usage_rows, &items);
         let packet = self.design_review_packet_status(&feature_id);
         let mut room = DesignReviewRoom {
@@ -719,6 +738,7 @@ impl App {
             help_open: false,
             usage: UsageTabState {
                 rows: usage_rows,
+                earlier,
                 ..UsageTabState::new()
             },
             cost_total,
@@ -727,8 +747,11 @@ impl App {
             developer_batch: Vec::new(),
             developer_pricing: false,
             developer_confirm: None,
+            merged_pr: None,
+            restart_confirm: false,
             snapshot,
         };
+        room.merged_pr = self.design_review_merged_offer(&room.feature_id);
         // Resume at the first item still waiting on the reviewer.
         room.selected = room
             .items
@@ -739,6 +762,21 @@ impl App {
         self.mode = AppMode::DesignReview(Box::new(room));
         self.design_review_load_selected();
         true
+    }
+
+    /// A fresh review's stored base: round 1's base commit, when the
+    /// feature has an archived review (it started from "start a new
+    /// review"). `None` uses the automatic base.
+    pub(crate) fn design_review_fresh_base(&self, feature_id: &str) -> Option<String> {
+        let db = self.db.as_ref()?;
+        if !db.design_review_has_archive(feature_id, None).ok()? {
+            return None;
+        }
+        db.design_review_rounds(feature_id)
+            .ok()?
+            .into_iter()
+            .find(|round| round.round == 1)?
+            .base_commit
     }
 
     /// The last round's head commit when a new round may start (it was sent

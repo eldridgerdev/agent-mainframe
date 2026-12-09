@@ -21,6 +21,7 @@ use crate::design_review::record::{OutboxLine, parse_decision_ref};
 pub(crate) mod actions;
 pub(crate) mod finish;
 mod replies;
+pub(crate) mod restart;
 pub(crate) mod room;
 mod snapshot;
 pub(crate) mod usage_tab;
@@ -211,11 +212,20 @@ pub(crate) fn round_snapshot_for_test(
     }
 }
 
+/// [`snapshot::effective_base`], for tests that read a real repository.
+#[cfg(test)]
+pub(crate) fn effective_base_for_test(
+    workdir: &std::path::Path,
+    review_base: Option<&str>,
+) -> Option<String> {
+    snapshot::effective_base(workdir, review_base)
+}
+
 /// [`snapshot::load_room_snapshot`], for tests that read a real repository.
 #[cfg(test)]
 pub(crate) fn load_room_snapshot_for_test(
     workdir: &std::path::Path,
     previous_head: Option<&str>,
 ) -> snapshot::RoomSnapshot {
-    snapshot::load_room_snapshot(workdir, previous_head)
+    snapshot::load_room_snapshot(workdir, previous_head, None)
 }

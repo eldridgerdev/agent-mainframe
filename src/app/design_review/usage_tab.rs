@@ -15,9 +15,15 @@ impl App {
         let AppMode::DesignReview(room) = &mut self.mode else {
             return;
         };
+        let mut earlier_error = None;
         match db.design_review_usage(&room.feature_id) {
             Ok(mut rows) => {
-                room.cost_total = usage::header_total(&rows);
+                // On error keep the last known figure; the table is current.
+                match db.design_review_archived_spend(&room.feature_id) {
+                    Ok(earlier) => room.usage.earlier = earlier,
+                    Err(err) => earlier_error = Some(err),
+                }
+                room.cost_total = usage::header_totals(&rows, &room.usage.earlier);
                 super::room::label_usage_items(&mut rows, &room.items);
                 room.usage.rows = rows;
                 let groups = room.usage.table().groups.len();
@@ -36,6 +42,12 @@ impl App {
                 self.log_warn("design-review", message);
                 self.push_toast_error("Could not read the usage ledger");
             }
+        }
+        if let Some(err) = earlier_error {
+            self.log_warn(
+                "design-review",
+                format!("cannot read earlier review spend: {err}"),
+            );
         }
     }
 

@@ -36,7 +36,12 @@ pub fn draw_design_review(frame: &mut Frame, room: &mut DesignReviewRoom, theme:
     );
 
     let typing = room.input.is_some();
-    let mut constraints = vec![Constraint::Length(2), Constraint::Min(3)];
+    let banner = room.merged_pr.filter(|_| room.tab == RoomTab::Agenda);
+    let mut constraints = vec![Constraint::Length(2)];
+    if banner.is_some() {
+        constraints.push(Constraint::Length(1));
+    }
+    constraints.push(Constraint::Min(3));
     if typing {
         constraints.push(Constraint::Length(3));
     }
@@ -47,11 +52,31 @@ pub fn draw_design_review(frame: &mut Frame, room: &mut DesignReviewRoom, theme:
         .split(area);
 
     draw_header(frame, chunks[0], room, theme);
-    match room.tab {
-        RoomTab::Agenda => draw_agenda_tab(frame, chunks[1], room, theme),
-        RoomTab::Usage => draw_usage_tab(frame, chunks[1], room, theme),
+    let mut next = 1;
+    if let Some(number) = banner {
+        frame.render_widget(
+            Paragraph::new(Line::from(vec![
+                Span::styled(
+                    format!(" PR #{number} is merged. "),
+                    Style::default()
+                        .fg(theme.pr_merged.to_color())
+                        .add_modifier(Modifier::BOLD),
+                ),
+                Span::styled(
+                    "N starts a new review for the next piece of work; this one is archived.",
+                    text_style(theme),
+                ),
+            ]))
+            .style(Style::default().bg(theme.effective_header_bg())),
+            chunks[next],
+        );
+        next += 1;
     }
-    let mut next = 2;
+    match room.tab {
+        RoomTab::Agenda => draw_agenda_tab(frame, chunks[next], room, theme),
+        RoomTab::Usage => draw_usage_tab(frame, chunks[next], room, theme),
+    }
+    next += 1;
     if typing {
         draw_input(frame, chunks[next], room, theme);
         next += 1;
@@ -639,6 +664,23 @@ fn draw_footer(frame: &mut Frame, area: Rect, room: &DesignReviewRoom, theme: &T
         );
         return;
     }
+    if room.restart_confirm {
+        let mut spans = vec![Span::styled(
+            " Start a new review? This review's decisions, rounds, threads and spend are \
+             archived, and the agent numbers from Decision 1 again. "
+                .to_string(),
+            Style::default().fg(theme.warning.to_color()),
+        )];
+        spans.extend(key_hint("y/Enter", "start", theme));
+        spans.extend(key_hint("Esc", "keep this review", theme));
+        frame.render_widget(
+            Paragraph::new(Line::from(spans))
+                .wrap(Wrap { trim: true })
+                .style(Style::default().bg(theme.effective_header_bg())),
+            area,
+        );
+        return;
+    }
     if room.developer_pricing || room.developer_confirm.is_some() {
         let mut spans = Vec::new();
         match &room.developer_confirm {
@@ -677,7 +719,12 @@ fn draw_footer(frame: &mut Frame, area: Rect, room: &DesignReviewRoom, theme: &T
         if room.earlier_accepted_count() > 0 {
             hints.push(("z", "earlier accepted"));
         }
-        hints.extend([("Tab", "usage"), ("?", "help"), ("Esc", "close")]);
+        hints.extend([
+            ("N", "new review"),
+            ("Tab", "usage"),
+            ("?", "help"),
+            ("Esc", "close"),
+        ]);
         hints
     } else if room.tab == RoomTab::Usage {
         if room.usage.drill.is_some() {
@@ -714,7 +761,12 @@ fn draw_footer(frame: &mut Frame, area: Rect, room: &DesignReviewRoom, theme: &T
         if room.earlier_accepted_count() > 0 {
             hints.push(("z", "earlier accepted"));
         }
-        hints.extend([("Tab", "usage"), ("?", "help"), ("Esc", "close")]);
+        hints.extend([
+            ("N", "new review"),
+            ("Tab", "usage"),
+            ("?", "help"),
+            ("Esc", "close"),
+        ]);
         hints
     };
     let mut spans = Vec::new();
@@ -801,6 +853,10 @@ fn draw_help(frame: &mut Frame, theme: &Theme) {
             "Round two and later: show or hide items accepted in earlier rounds",
         ),
         entry("o / Enter", "Open the item's files in the diff viewer"),
+        entry(
+            "N",
+            "Start a new review: archive this one, decisions number from 1",
+        ),
         entry("Tab / u", "Open the Usage tab"),
         entry("Esc / q", "Close the room"),
         Line::raw(""),
@@ -863,15 +919,23 @@ fn draw_usage_tab(frame: &mut Frame, area: Rect, room: &mut DesignReviewRoom, th
     let table = room.usage.table();
     let note = Line::from(Span::styled(USAGE_ACCURACY_NOTE, muted(theme)));
 
+    let totals = usage::review_totals_line(&room.usage.rows, &room.usage.earlier);
+    let totals_style = Style::default()
+        .fg(theme.text.to_color())
+        .add_modifier(Modifier::BOLD);
     if room.usage.rows.is_empty() {
-        let lines = vec![
+        let mut lines = vec![
             Line::from(Span::styled(
                 "No usage recorded yet. Staff runs and developer turns made for the review appear here.",
                 muted(theme),
             )),
             Line::raw(""),
-            note,
         ];
+        if let Some(totals) = totals {
+            lines.push(Line::from(Span::styled(totals, totals_style)));
+            lines.push(Line::raw(""));
+        }
+        lines.push(note);
         frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), inner);
         return;
     }
@@ -945,6 +1009,9 @@ fn draw_usage_tab(frame: &mut Frame, area: Rect, room: &mut DesignReviewRoom, th
             text_style(theme),
         )));
         foot.push(Line::from(Span::styled(usage::MARKER_LEGEND, muted(theme))));
+    }
+    if let Some(totals) = totals {
+        foot.push(Line::from(Span::styled(totals, totals_style)));
     }
     foot.push(Line::raw(""));
     foot.push(note);
@@ -1069,6 +1136,8 @@ mod tests {
             developer_batch: Vec::new(),
             developer_pricing: false,
             developer_confirm: None,
+            merged_pr: None,
+            restart_confirm: false,
             snapshot: Default::default(),
         }
     }
@@ -1085,6 +1154,26 @@ mod tests {
             .map(|row| row.iter().map(|c| c.symbol()).collect::<String>())
             .collect::<Vec<_>>()
             .join("\n")
+    }
+
+    #[test]
+    fn a_merged_pull_request_shows_the_new_review_banner_and_confirm() {
+        let mut room = blank_room();
+        let screen = render(&mut room, 220, 36);
+        assert!(!screen.contains("is merged"), "{screen}");
+        assert!(screen.contains("N new review"), "{screen}");
+
+        room.merged_pr = Some(7);
+        let screen = render(&mut room, 160, 36);
+        assert!(
+            screen.contains("PR #7 is merged. N starts a new review"),
+            "{screen}"
+        );
+
+        room.restart_confirm = true;
+        let screen = render(&mut room, 160, 36);
+        assert!(screen.contains("Start a new review?"), "{screen}");
+        assert!(screen.contains("y/Enter start"), "{screen}");
     }
 
     #[test]

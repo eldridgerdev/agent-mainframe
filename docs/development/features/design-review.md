@@ -40,6 +40,7 @@ src/app/design_review/      # App glue
 ├── finish.rs    # `f`: brief + destination + dispatch, or approval
 ├── developer.rs # question ladder L3 and developer windows (measured spend)
 ├── replies.rs   # ingest of `amf review reply` lines
+├── restart.rs   # `N`: start a new review (archive), merged-PR offer
 └── snapshot.rs  # base/head commit, diff fingerprint, changed files
 src/handlers/design_review.rs, src/ui/dialogs/design_review.rs  # keys, draw
 src/db/design_review.rs     # decisions, outbox offsets, room rows, artifacts,
@@ -554,6 +555,53 @@ Pure rules live in `src/design_review/rounds.rs`; `room.rs` applies them.
   input hash, so round `R+1` regenerates only sections whose inputs changed;
   `cache_hit_writes_a_zero_spend_row_and_launches_nothing` (preparing round 2
   with unchanged inputs makes no staff run) pins this.
+
+## New review
+
+`app/design_review/restart.rs`. For a feature that goes on after its work
+is merged: the next piece of work gets a fresh agenda.
+
+- **`N` starts a new review**, from any round (approved rooms too), after a
+  footer confirm (`y`/Enter starts, Esc/`n`/`q` keeps). It closes the room
+  (stopping the packet), ingests the outbox (so lines written since the last
+  turn are archived too), archives, removes the outbox (keeping its owner, so
+  the CLI numbers from Decision 1 again), inserts round 1 with base and head
+  at the current HEAD, and reopens through the ordinary background open.
+- **Archive, never delete.** `archive_review` moves every row of the feature
+  in the Design Review tables, ledger and developer windows included, to
+  `<feature_id>~archived~<tag>~<timestamp>` in one transaction; open windows
+  are closed first (`review-restarted`) and the outbox cursor is dropped.
+  Every per-feature query then skips them, and the project id is untouched,
+  so project deletion still removes them. `tag` is `pr<N>` when the review
+  was archived for merged PR `N`, otherwise `manual`. No migration: the
+  archive key is the only marker. Ingest cannot bring archived decisions
+  back, since their uids stay in the table.
+- **Spend across reviews.** The Usage table lists the current review's
+  calls. `archived_spend` counts archived reviews (distinct round archive
+  keys) and sums their ledger cost into `room.usage.earlier`
+  (`usage::EarlierSpend`). With at least one, the header shows
+  `<this> this review · <all> all reviews` (`usage::header_totals`) and the
+  Usage tab adds `This review · Earlier reviews (N) · All reviews`
+  (`usage::review_totals_line`), also when the new review has no calls yet.
+- **Fresh base.** A feature with an archived review uses its round 1
+  `base_commit` (`design_review_fresh_base`) for the room snapshot and the
+  packet gather. A squash merge leaves the branch's merge-base where it was,
+  so the automatic base would still show the merged work.
+  `snapshot::effective_base` uses the stored commit only while it is an
+  ancestor of HEAD and the automatic base is an ancestor of it; after a
+  rewrite, or once the default branch is merged in past it, the automatic
+  base applies.
+- **Merged-PR offer.** On open, `design_review_merged_offer` sets
+  `room.merged_pr` when the feature's terminal PR
+  (`terminal_pr_for_feature`) is merged, no review was archived with
+  `pr<N>`, and round 1 began before the merge (`began_before_merge`;
+  unparseable times offer). The Agenda tab then shows a one-line banner
+  (`PR #N is merged. N starts a new review…`). It is not modal and asks
+  nothing of the agent: the decision log stays write-only. `N` without the
+  banner still tags `pr<N>` when the offer applies.
+- **Limit.** The first decision recorded after a restart takes its paths
+  from the merge-base (capture does not know the fresh base), so it may list
+  already-merged files.
 
 ## Capture estimates
 

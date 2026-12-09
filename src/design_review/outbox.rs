@@ -76,6 +76,18 @@ pub fn bind(checkout_root: &Path, feature_id: &str) -> Result<bool> {
     Ok(true)
 }
 
+/// Remove the checkout's outbox, keeping its owner, so the CLI numbers from
+/// Decision 1 again. Used when the owner starts a new review. A missing
+/// outbox is not an error.
+pub fn reset(checkout_root: &Path) -> Result<()> {
+    let outbox = outbox_path(checkout_root);
+    match std::fs::remove_file(&outbox) {
+        Ok(()) => Ok(()),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(err) => Err(err).with_context(|| format!("cannot remove {}", outbox.display())),
+    }
+}
+
 /// Append one line, creating the directory as needed. The line is written with
 /// a single `write` on an `O_APPEND` handle, so concurrent appenders never
 /// interleave within a line.

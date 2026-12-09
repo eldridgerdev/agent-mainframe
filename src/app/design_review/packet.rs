@@ -491,6 +491,7 @@ impl App {
             }
         };
 
+        let review_base = self.design_review_fresh_base(&feature_id);
         let runtime = &mut self.design_review_packet;
         runtime.supersede();
         let request = runtime.next_request_id();
@@ -515,7 +516,10 @@ impl App {
         });
         let tx = runtime.gather_tx.clone();
         std::thread::spawn(move || {
-            let _ = tx.send((request, packet_inputs::gather(&workdir)));
+            let _ = tx.send((
+                request,
+                packet_inputs::gather(&workdir, review_base.as_deref()),
+            ));
         });
         self.log_info(
             "design-review",

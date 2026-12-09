@@ -1,7 +1,7 @@
 //! Key handling for the Design Review room. Layers swallow keys in the order
-//! help, text prompt, escalation confirm (presenter, then developer), then
-//! the active tab, so a stray `q` cannot close the room while a note is half
-//! typed.
+//! help, text prompt, escalation confirm (presenter), new-review confirm,
+//! developer pricing and confirm, then the active tab, so a stray `q` cannot
+//! close the room while a note is half typed.
 
 use anyhow::Result;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -29,6 +29,7 @@ pub fn handle_design_review_key(app: &mut App, key: KeyEvent) -> Result<()> {
     };
 
     let finishing = matches!(&app.mode, AppMode::DesignReview(room) if room.finish.is_some());
+    let restarting = matches!(&app.mode, AppMode::DesignReview(room) if room.restart_confirm);
     if finishing && !help_open {
         handle_finish_key(app, key);
         return Ok(());
@@ -55,6 +56,18 @@ pub fn handle_design_review_key(app: &mut App, key: KeyEvent) -> Result<()> {
             KeyCode::Char('y') | KeyCode::Enter => app.design_review_confirm_escalation(),
             KeyCode::Esc | KeyCode::Char('n') | KeyCode::Char('q') => {
                 app.design_review_cancel_escalation()
+            }
+            _ => {}
+        }
+        return Ok(());
+    }
+
+    // Starting a new review: one key archives this one, Esc/n/q keeps it.
+    if restarting {
+        match key.code {
+            KeyCode::Char('y') | KeyCode::Enter => app.design_review_confirm_restart(),
+            KeyCode::Esc | KeyCode::Char('n') | KeyCode::Char('q') => {
+                app.design_review_cancel_restart()
             }
             _ => {}
         }
@@ -121,6 +134,7 @@ pub fn handle_design_review_key(app: &mut App, key: KeyEvent) -> Result<()> {
         }
         (RoomTab::Agenda, KeyCode::Char('3')) => app.design_review_toggle_developer_mark(),
         (RoomTab::Agenda, KeyCode::Char('D')) => app.design_review_begin_developer_ask(),
+        (RoomTab::Agenda, KeyCode::Char('N')) => app.design_review_begin_restart(),
         (RoomTab::Agenda, KeyCode::Char('o') | KeyCode::Enter) => app.design_review_open_files(),
 
         (RoomTab::Usage, KeyCode::Esc) => {

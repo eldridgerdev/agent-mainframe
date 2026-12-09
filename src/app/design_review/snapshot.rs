@@ -98,17 +98,49 @@ fn parse_name_list(output: &str) -> Vec<String> {
         .collect()
 }
 
+/// The base a fresh review diffs against. After "start a new review", the
+/// review's first round stores the HEAD it started from (`review_base`): a
+/// squash merge leaves the branch's merge-base where it was, so without it
+/// the new review's diff would still hold the merged work. The stored commit
+/// is used while it is an ancestor of HEAD and newer than the automatic base
+/// (merging the default branch in later moves the automatic base past it).
+/// `None` means the automatic base. Blocking: runs git.
+pub(crate) fn effective_base(workdir: &Path, review_base: Option<&str>) -> Option<String> {
+    let stored = review_base.filter(|c| !c.is_empty() && !c.starts_with('-'))?;
+    let ancestor = |older: &str, newer: &str| {
+        Command::new("git")
+            .arg("-C")
+            .arg(workdir)
+            .args(["merge-base", "--is-ancestor", older, newer])
+            .status()
+            .is_ok_and(|status| status.success())
+    };
+    if !ancestor(stored, "HEAD") {
+        return None;
+    }
+    match crate::diff::resolve_base_ref(workdir, None) {
+        Ok(auto) if !ancestor(&auto.base_commit, stored) => None,
+        _ => Some(stored.to_string()),
+    }
+}
+
 /// Read the snapshot from `workdir`. `previous_head` is the last round's head
-/// commit, when a new round may start. Never fails: anything git cannot
-/// answer stays `None`.
-pub(crate) fn load_room_snapshot(workdir: &Path, previous_head: Option<&str>) -> RoomSnapshot {
+/// commit, when a new round may start; `review_base` is a fresh review's
+/// stored base ([`effective_base`]). Never fails: anything git cannot answer
+/// stays `None`.
+pub(crate) fn load_room_snapshot(
+    workdir: &Path,
+    previous_head: Option<&str>,
+    review_base: Option<&str>,
+) -> RoomSnapshot {
     let changed_since = previous_head
         .filter(|head| !head.is_empty() && !head.starts_with('-'))
         .and_then(|head| files_changed_since(workdir, head));
     let head_commit = git(workdir, &["rev-parse", "--verify", "--quiet", "HEAD"])
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty());
-    let Ok(snapshot) = crate::diff::load_snapshot(workdir, None, false) else {
+    let base = effective_base(workdir, review_base);
+    let Ok(snapshot) = crate::diff::load_snapshot(workdir, base.as_deref(), false) else {
         return RoomSnapshot {
             head_commit,
             changed_since,

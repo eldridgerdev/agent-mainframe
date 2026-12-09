@@ -21,6 +21,7 @@ use crate::design_review::record::{OutboxLine, parse_decision_ref};
 pub(crate) mod actions;
 pub(crate) mod finish;
 mod replies;
+pub(crate) mod restart;
 pub(crate) mod room;
 mod snapshot;
 pub(crate) mod usage_tab;
@@ -57,6 +58,19 @@ impl App {
     /// new. Runs at agent turn end and is meant to run again when the review
     /// opens, which also covers harnesses without turn-end hooks.
     pub(crate) fn ingest_design_review_outbox(&mut self, pi: usize, fi: usize) -> usize {
+        self.ingest_design_review_outbox_file(pi, fi, None)
+    }
+
+    /// [`Self::ingest_design_review_outbox`] reading `path` instead of the
+    /// checkout's outbox: a new review reads the outbox it set aside
+    /// ([`outbox::set_aside`]). The stored cursor still applies, since the
+    /// aside file holds the same bytes.
+    pub(crate) fn ingest_design_review_outbox_file(
+        &mut self,
+        pi: usize,
+        fi: usize,
+        path: Option<std::path::PathBuf>,
+    ) -> usize {
         let Some(project) = self.store.projects.get(pi) else {
             return 0;
         };
@@ -65,7 +79,7 @@ impl App {
         };
         let project_id = project.id.clone();
         let feature_id = feature.id.clone();
-        let path = outbox::outbox_path(&feature.workdir);
+        let path = path.unwrap_or_else(|| outbox::outbox_path(&feature.workdir));
         if outbox::owner(&feature.workdir).as_deref() != Some(feature_id.as_str()) {
             return 0;
         }
@@ -211,11 +225,20 @@ pub(crate) fn round_snapshot_for_test(
     }
 }
 
+/// [`snapshot::effective_base`], for tests that read a real repository.
+#[cfg(test)]
+pub(crate) fn effective_base_for_test(
+    workdir: &std::path::Path,
+    review_base: Option<&str>,
+) -> Option<String> {
+    snapshot::effective_base(workdir, review_base)
+}
+
 /// [`snapshot::load_room_snapshot`], for tests that read a real repository.
 #[cfg(test)]
 pub(crate) fn load_room_snapshot_for_test(
     workdir: &std::path::Path,
     previous_head: Option<&str>,
 ) -> snapshot::RoomSnapshot {
-    snapshot::load_room_snapshot(workdir, previous_head)
+    snapshot::load_room_snapshot(workdir, previous_head, None)
 }

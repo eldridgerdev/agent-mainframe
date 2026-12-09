@@ -1264,6 +1264,30 @@ impl AmfDb {
         })
     }
 
+    /// Archive the feature's current Design Review under `archive_key`
+    /// ([`design_review::archive_review`]). Returns the decisions archived.
+    pub fn archive_design_review(
+        &self,
+        feature_id: &str,
+        archive_key: &str,
+        closed_at: chrono::DateTime<chrono::Utc>,
+    ) -> Result<usize> {
+        design_review::archive_review(&self.conn, feature_id, archive_key, closed_at)
+    }
+
+    /// Spend on the feature's archived reviews.
+    pub fn design_review_archived_spend(
+        &self,
+        feature_id: &str,
+    ) -> Result<crate::design_review::usage::EarlierSpend> {
+        design_review::archived_spend(&self.conn, feature_id)
+    }
+
+    /// Whether the feature has an archived review (with `tag`, when given).
+    pub fn design_review_has_archive(&self, feature_id: &str, tag: Option<&str>) -> Result<bool> {
+        design_review::has_archived_review(&self.conn, feature_id, tag)
+    }
+
     /// Drop a deleted project's Design Review history. Feature deletion keeps
     /// it: accepted decisions are project memory.
     pub fn delete_design_review_for_project(&self, project_id: &str) -> Result<()> {

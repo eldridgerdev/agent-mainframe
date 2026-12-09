@@ -1350,6 +1350,101 @@ pub fn fail_window_turns(conn: &Connection, turn_ids: &[String], body: &str) -> 
     Ok(())
 }
 
+/// Separates a feature id from the rest of an archive key.
+pub const ARCHIVE_SEPARATOR: &str = "~archived~";
+
+/// The key a feature's archived review is filed under:
+/// `<feature_id>~archived~<tag>~<timestamp>`. `tag` is `pr<N>` when the
+/// review was archived for a merged pull request, `manual` otherwise.
+pub fn archive_key(feature_id: &str, tag: &str, at: &str) -> String {
+    format!("{feature_id}{ARCHIVE_SEPARATOR}{tag}~{at}")
+}
+
+/// Start a fresh review: move every row of the feature's current review
+/// (decisions, rounds, items, turns, artifacts, ledger, developer windows)
+/// to `archive_key`, so every per-feature query skips them while project
+/// cleanup still removes them. Open developer windows are closed first
+/// (`review-restarted`). The outbox cursor is dropped, since the outbox is
+/// reset too. One transaction. Returns how many decisions were archived.
+pub fn archive_review(
+    conn: &Connection,
+    feature_id: &str,
+    archive_key: &str,
+    closed_at: DateTime<Utc>,
+) -> Result<usize> {
+    let tx = conn.unchecked_transaction()?;
+    tx.execute(
+        "UPDATE design_review_windows SET closed_at = ?2, close_reason = 'review-restarted'
+         WHERE feature_id = ?1 AND closed_at IS NULL",
+        params![feature_id, closed_at.to_rfc3339()],
+    )?;
+    let mut decisions = 0;
+    for table in TABLES {
+        if table == "design_review_outbox_offsets" {
+            tx.execute(
+                "DELETE FROM design_review_outbox_offsets WHERE feature_id = ?1",
+                params![feature_id],
+            )?;
+            continue;
+        }
+        let moved = tx.execute(
+            &format!("UPDATE {table} SET feature_id = ?2 WHERE feature_id = ?1"),
+            params![feature_id, archive_key],
+        )?;
+        if table == "design_decisions" {
+            decisions = moved;
+        }
+    }
+    tx.commit()?;
+    Ok(decisions)
+}
+
+/// Whether the feature has an archived review, optionally one archived with
+/// `tag` (such as `pr12`).
+pub fn has_archived_review(conn: &Connection, feature_id: &str, tag: Option<&str>) -> Result<bool> {
+    // `instr` rather than LIKE: feature ids may hold `_` or `%`.
+    let prefix = match tag {
+        Some(tag) => format!("{feature_id}{ARCHIVE_SEPARATOR}{tag}~"),
+        None => format!("{feature_id}{ARCHIVE_SEPARATOR}"),
+    };
+    let found: Option<i64> = conn
+        .query_row(
+            "SELECT 1 FROM design_review_rounds WHERE instr(feature_id, ?1) = 1 LIMIT 1",
+            params![prefix],
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(found.is_some())
+}
+
+/// Spend on the feature's archived reviews: how many there are (distinct
+/// archive keys among rounds and ledger rows, so a review archived without a
+/// round still counts) and their summed ledger cost.
+pub fn archived_spend(
+    conn: &Connection,
+    feature_id: &str,
+) -> Result<crate::design_review::usage::EarlierSpend> {
+    let prefix = format!("{feature_id}{ARCHIVE_SEPARATOR}");
+    let reviews: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM (
+             SELECT feature_id FROM design_review_rounds WHERE instr(feature_id, ?1) = 1
+             UNION
+             SELECT feature_id FROM design_review_usage WHERE instr(feature_id, ?1) = 1
+         )",
+        params![prefix],
+        |row| row.get(0),
+    )?;
+    let cost: Option<f64> = conn.query_row(
+        "SELECT SUM(cost_usd) FROM design_review_usage WHERE instr(feature_id, ?1) = 1",
+        params![prefix],
+        |row| row.get(0),
+    )?;
+    Ok(crate::design_review::usage::EarlierSpend {
+        reviews: reviews.max(0) as usize,
+        cost,
+    })
+}
+
 /// Remove every Design Review row of a deleted project.
 pub fn delete_for_project(conn: &Connection, project_id: &str) -> Result<()> {
     let tx = conn.unchecked_transaction()?;
@@ -1596,6 +1691,18 @@ mod tests {
             row.price_assumed = true;
         }
         row
+    }
+
+    #[test]
+    fn a_review_archived_without_a_round_still_counts_its_spend() {
+        let (_tmp, db) = open_temp_db();
+        db.insert_design_review_usage(&ledger_row(true), "f", "p")
+            .unwrap();
+        let key = archive_key("f", "manual", "2026-12-01 00:00:00.000");
+        db.archive_design_review("f", &key, Utc::now()).unwrap();
+        let earlier = db.design_review_archived_spend("f").unwrap();
+        assert_eq!(earlier.reviews, 1, "no round row, one archived ledger");
+        assert!(earlier.cost.is_some());
     }
 
     #[test]

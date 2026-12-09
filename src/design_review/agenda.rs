@@ -257,6 +257,18 @@ pub fn derive_agenda(inputs: &AgendaInputs) -> Vec<AgendaDraft> {
     out
 }
 
+/// An item's name in the agenda list. A decision or its ask shows only its
+/// name (`Decision 1`, `Decision 1 asks`); the full title is in the content
+/// box, so the list can stay narrow. Other items show their title.
+pub fn list_label<'a>(kind: &str, title: &'a str) -> &'a str {
+    match ItemKind::parse(kind) {
+        Some(ItemKind::Decision | ItemKind::Ask) => {
+            title.split_once(": ").map_or(title, |(name, _)| name)
+        }
+        _ => title,
+    }
+}
+
 /// What an item shows while its packet section has not been written.
 pub const NOT_PREPARED: &str = "Not prepared yet";
 
@@ -545,6 +557,24 @@ mod tests {
 
     fn titles(drafts: &[AgendaDraft]) -> Vec<String> {
         drafts.iter().map(|d| d.title.clone()).collect()
+    }
+
+    #[test]
+    fn list_labels_keep_only_a_decision_or_asks_name() {
+        assert_eq!(
+            list_label("decision", "Decision 3: Use a table"),
+            "Decision 3"
+        );
+        assert_eq!(
+            list_label("ask", "Decision 3 asks: why: really?"),
+            "Decision 3 asks"
+        );
+        assert_eq!(list_label("decision", "d1 Outbox file"), "d1 Outbox file");
+        assert_eq!(
+            list_label("unexplained-hit", "src/a.rs: big"),
+            "src/a.rs: big"
+        );
+        assert_eq!(list_label("brief", "Brief"), "Brief");
     }
 
     #[test]

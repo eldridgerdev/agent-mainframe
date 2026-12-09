@@ -40,6 +40,7 @@ src/app/design_review/      # App glue
 ├── finish.rs    # `f`: brief + destination + dispatch, or approval
 ├── developer.rs # question ladder L3 and developer windows (measured spend)
 ├── replies.rs   # ingest of `amf review reply` lines
+├── restart.rs   # `N`: start a new review (archive), merged-PR offer
 └── snapshot.rs  # base/head commit, diff fingerprint, changed files
 src/handlers/design_review.rs, src/ui/dialogs/design_review.rs  # keys, draw
 src/db/design_review.rs     # decisions, outbox offsets, room rows, artifacts,
@@ -285,6 +286,23 @@ or `q` returns to the session view. The room creates no session row.
   yet" with its packet state: being prepared, failed with the reason, or
   skipped with the reason. A decision, ask or detector hit is rendered from
   its record. Content and thread are re-read on every selection.
+- **Agenda list.** A decision or ask row shows only its name (`Decision 1`,
+  `Decision 1 asks`; `agenda::list_label`); the full title is in the content
+  box's title and body. The agenda box is as wide as its widest row, between
+  22 columns and a third of the room, counting the folded
+  `▸ N accepted earlier (z)` row; longer rows (detector hits) truncate.
+- **Box focus.** The Agenda tab's three boxes (agenda, content, thread) take
+  focus (`room.focus`, `RoomPane`; the PR workspace's colours: warning
+  border and bold warning title, muted border otherwise); `h`/`l` move it,
+  wrapping. `j`/`k`/Up/Down act on the focused box: the agenda moves its
+  selection, content scrolls a line, the thread scrolls a line (`k` towards
+  older turns). `Ctrl+D`/`Ctrl+U` and PgDn/PgUp page the focused box (the
+  content when the agenda is focused); `[`/`]` scroll the thread from any
+  box. Item actions (`a`, `n`, `c`, `s`, `1`–`3`, `o`) always apply to the
+  selected item, whatever has focus. Left/Right and `H`/`L` pan diagrams.
+- **Diagram layout.** The architecture template asks for a top-down
+  flowchart with connected parts. The renderer also favors vertical layouts
+  for every flowchart (see `docs/mermaid-mvp.md`): disconnected parts stack.
 - **Packet in the room.** Closing the room calls
   `cancel_design_review_packet` (runs in flight still reach the ledger).
   `poll_design_review_bg` ends with `design_review_sync_packet`, which copies
@@ -524,8 +542,8 @@ Pure rules live in `src/design_review/rounds.rs`; `room.rs` applies them.
   escalated against the new diff.
 - **Delta agenda.** In round 2 and later, items with `carried_as = accepted`
   collapse behind one unselectable summary row
-  (`▸ N accepted in earlier rounds (z to show)`). `z` toggles them
-  (`▾ ... (z to hide)`); the state is in memory and defaults to collapsed.
+  (`▸ N accepted earlier (z)`). `z` toggles them
+  (`▾ ...`); the state is in memory and defaults to collapsed.
   Navigation and the resume point skip hidden items, and collapsing moves a
   selection that would disappear. Rows carry `new` (`carried_from` NULL) or
   `reopened` (arrived reopened and still pending). An item the reviewer
@@ -538,6 +556,67 @@ Pure rules live in `src/design_review/rounds.rs`; `room.rs` applies them.
   input hash, so round `R+1` regenerates only sections whose inputs changed;
   `cache_hit_writes_a_zero_spend_row_and_launches_nothing` (preparing round 2
   with unchanged inputs makes no staff run) pins this.
+
+## New review
+
+`app/design_review/restart.rs`. For a feature that goes on after its work
+is merged: the next piece of work gets a fresh agenda.
+
+- **`N` starts a new review**, from any round (approved rooms too), after a
+  footer confirm (`y`/Enter starts, Esc/`n`/`q` keeps). The confirm stops
+  the packet (no new runs start). While anything is in flight
+  (`PacketRuntime::pending`: staff runs, presenter answers, developer
+  windows, capture recompute) the room waits (`room.restart_waiting`, footer
+  `Starting a new review once the calls in flight finish…`; Esc/`q` keeps
+  the review and prepares the packet again), so every ledger row, answer and
+  window lands in the review it was made for. `poll_design_review_bg` starts
+  the restart once nothing is pending (`design_review_restart_if_idle`).
+  The restart moves the outbox aside in one rename
+  (`outbox::set_aside`, `outbox.restarting.jsonl`; the owner file stays, so
+  the CLI's next line starts a fresh outbox numbered from Decision 1 and no
+  line can fall between ingest and reset), ingests the aside file with the
+  stored cursor, archives, inserts round 1 with base and head at the current
+  HEAD, removes the aside file, then closes the room and reopens it through
+  the ordinary background open. When the outbox cannot be moved or the
+  archive fails, the outbox is restored (unless the CLI already began a new
+  one) and the room stays open on the current review with an error toast; a
+  missing database refuses at the confirm.
+- **Archive, never delete.** `archive_review` moves every row of the feature
+  in the Design Review tables, ledger and developer windows included, to
+  `<feature_id>~archived~<tag>~<timestamp>` in one transaction; open windows
+  are closed first (`review-restarted`) and the outbox cursor is dropped.
+  Every per-feature query then skips them, and the project id is untouched,
+  so project deletion still removes them. `tag` is `pr<N>` when the review
+  was archived for merged PR `N`, otherwise `manual`. No migration: the
+  archive key is the only marker. Ingest cannot bring archived decisions
+  back, since their uids stay in the table.
+- **Spend across reviews.** The Usage table lists the current review's
+  calls. `archived_spend` counts archived reviews (distinct archive keys
+  among rounds and ledger rows, so a review archived without a round still
+  counts) and sums their ledger cost into `room.usage.earlier`
+  (`usage::EarlierSpend`). With at least one, the header shows
+  `<this> this review · <all> all reviews` (`usage::header_totals`) and the
+  Usage tab adds `This review · Earlier reviews (N) · All reviews`
+  (`usage::review_totals_line`), also when the new review has no calls yet.
+- **Fresh base.** A feature with an archived review uses its round 1
+  `base_commit` (`design_review_fresh_base`) for the room snapshot and the
+  packet gather. A squash merge leaves the branch's merge-base where it was,
+  so the automatic base would still show the merged work.
+  `snapshot::effective_base` uses the stored commit only while it is an
+  ancestor of HEAD and the automatic base is an ancestor of it; after a
+  rewrite, or once the default branch is merged in past it, the automatic
+  base applies.
+- **Merged-PR offer.** On open, `design_review_merged_offer` sets
+  `room.merged_pr` when the feature's terminal PR
+  (`terminal_pr_for_feature`) is merged, no review was archived with
+  `pr<N>`, and round 1 began before the merge (`began_before_merge`;
+  unparseable times offer). The Agenda tab then shows a one-line banner
+  (`PR #N is merged. N starts a new review…`). It is not modal and asks
+  nothing of the agent: the decision log stays write-only. `N` without the
+  banner still tags `pr<N>` when the offer applies.
+- **Limit.** The first decision recorded after a restart takes its paths
+  from the merge-base (capture does not know the fresh base), so it may list
+  already-merged files.
 
 ## Capture estimates
 

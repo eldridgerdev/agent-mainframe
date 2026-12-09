@@ -2,7 +2,7 @@
 //! states and threads, diff-viewer round trip, and Usage tab.
 
 use super::support::*;
-use crate::app::design_review::room::{RoomTab, header_label};
+use crate::app::design_review::room::{RoomPane, RoomTab, header_label};
 use crate::app::*;
 use crate::design_review::outbox;
 use crate::design_review::record::{DecisionKind, DecisionRecord, OutboxLine};
@@ -292,6 +292,51 @@ fn a_decision_whose_paths_left_the_diff_is_marked_stale() {
 }
 
 // ── Item states ───────────────────────────────────────────
+
+#[test]
+fn h_and_l_move_focus_between_boxes_and_j_k_act_on_the_focused_one() {
+    let dir = TempDir::new().unwrap();
+    let (_db, mut app) = setup(&dir);
+    open(&mut app);
+    assert_eq!(room(&app).focus, RoomPane::Agenda);
+
+    // Agenda: j/k move the selection.
+    press(&mut app, KeyCode::Char('j'));
+    assert_eq!(room(&app).selected, 1);
+    press(&mut app, KeyCode::Char('k'));
+    assert_eq!(room(&app).selected, 0);
+
+    // Content: j/k scroll it a line and leave the selection alone.
+    press(&mut app, KeyCode::Char('l'));
+    assert_eq!(room(&app).focus, RoomPane::Content);
+    press(&mut app, KeyCode::Char('j'));
+    press(&mut app, KeyCode::Down);
+    assert_eq!((room(&app).selected, room(&app).content_scroll), (0, 2));
+    press(&mut app, KeyCode::Char('k'));
+    assert_eq!(room(&app).content_scroll, 1);
+    press(&mut app, KeyCode::PageDown);
+    assert_eq!(room(&app).content_scroll, 11);
+
+    // Thread: k scrolls to older turns (up from its end), j back down.
+    press(&mut app, KeyCode::Char('l'));
+    assert_eq!(room(&app).focus, RoomPane::Thread);
+    press(&mut app, KeyCode::Char('k'));
+    press(&mut app, KeyCode::Char('k'));
+    assert_eq!(room(&app).thread_scroll, 2);
+    press(&mut app, KeyCode::Char('j'));
+    assert_eq!(room(&app).thread_scroll, 1);
+    assert_eq!(room(&app).content_scroll, 11, "the content keeps its place");
+
+    // l wraps to the agenda, h goes back the other way.
+    press(&mut app, KeyCode::Char('l'));
+    assert_eq!(room(&app).focus, RoomPane::Agenda);
+    press(&mut app, KeyCode::Char('h'));
+    assert_eq!(room(&app).focus, RoomPane::Thread);
+
+    // Item actions still apply to the selected item from any box.
+    press(&mut app, KeyCode::Char('a'));
+    assert_eq!(state_of(&app, "Brief"), "accepted");
+}
 
 #[test]
 fn item_states_and_threads_persist_and_resume_after_reopening() {

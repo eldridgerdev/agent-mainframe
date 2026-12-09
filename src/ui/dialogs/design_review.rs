@@ -15,9 +15,9 @@ use ratatui::{
 use super::super::dashboard::centered_rect;
 use crate::app::design_review::finish::verdict_label;
 use crate::app::design_review::room::{
-    DesignReviewRoom, FinishStage, InputKind, RoomTab, header_label, section_badge,
+    DesignReviewRoom, FinishStage, InputKind, RoomPane, RoomTab, header_label, section_badge,
 };
-use crate::design_review::agenda::ItemState;
+use crate::design_review::agenda::{self, ItemState};
 use crate::design_review::usage::{self, CALL_COLUMNS, COLUMNS};
 use crate::theme::Theme;
 
@@ -36,7 +36,12 @@ pub fn draw_design_review(frame: &mut Frame, room: &mut DesignReviewRoom, theme:
     );
 
     let typing = room.input.is_some();
-    let mut constraints = vec![Constraint::Length(2), Constraint::Min(3)];
+    let banner = room.merged_pr.filter(|_| room.tab == RoomTab::Agenda);
+    let mut constraints = vec![Constraint::Length(2)];
+    if banner.is_some() {
+        constraints.push(Constraint::Length(1));
+    }
+    constraints.push(Constraint::Min(3));
     if typing {
         constraints.push(Constraint::Length(3));
     }
@@ -47,11 +52,31 @@ pub fn draw_design_review(frame: &mut Frame, room: &mut DesignReviewRoom, theme:
         .split(area);
 
     draw_header(frame, chunks[0], room, theme);
-    match room.tab {
-        RoomTab::Agenda => draw_agenda_tab(frame, chunks[1], room, theme),
-        RoomTab::Usage => draw_usage_tab(frame, chunks[1], room, theme),
+    let mut next = 1;
+    if let Some(number) = banner {
+        frame.render_widget(
+            Paragraph::new(Line::from(vec![
+                Span::styled(
+                    format!(" PR #{number} is merged. "),
+                    Style::default()
+                        .fg(theme.pr_merged.to_color())
+                        .add_modifier(Modifier::BOLD),
+                ),
+                Span::styled(
+                    "N starts a new review for the next piece of work; this one is archived.",
+                    text_style(theme),
+                ),
+            ]))
+            .style(Style::default().bg(theme.effective_header_bg())),
+            chunks[next],
+        );
+        next += 1;
     }
-    let mut next = 2;
+    match room.tab {
+        RoomTab::Agenda => draw_agenda_tab(frame, chunks[next], room, theme),
+        RoomTab::Usage => draw_usage_tab(frame, chunks[next], room, theme),
+    }
+    next += 1;
     if typing {
         draw_input(frame, chunks[next], room, theme);
         next += 1;
@@ -244,6 +269,26 @@ fn draw_header(frame: &mut Frame, area: Rect, room: &DesignReviewRoom, theme: &T
     );
 }
 
+/// A box of the Agenda tab. Focus uses the PR workspace's colours: the
+/// focused box has a warning-coloured border and a bold title in the same
+/// colour, the others a muted border.
+fn focus_block<'a>(title: String, focused: bool, theme: &Theme) -> Block<'a> {
+    let (border, title_style) = if focused {
+        let accent = theme.warning.to_color();
+        (
+            accent,
+            Style::default().fg(accent).add_modifier(Modifier::BOLD),
+        )
+    } else {
+        (theme.text_muted.to_color(), text_style(theme))
+    };
+    Block::default()
+        .borders(Borders::ALL)
+        .border_style(Style::default().fg(border))
+        .title(Span::styled(title, title_style))
+        .style(Style::default().bg(theme.effective_header_bg()))
+}
+
 fn pane_block<'a>(title: String, theme: &Theme) -> Block<'a> {
     Block::default()
         .borders(Borders::ALL)
@@ -255,7 +300,10 @@ fn pane_block<'a>(title: String, theme: &Theme) -> Block<'a> {
 fn draw_agenda_tab(frame: &mut Frame, area: Rect, room: &mut DesignReviewRoom, theme: &Theme) {
     let panes = Layout::default()
         .direction(Direction::Horizontal)
-        .constraints([Constraint::Percentage(32), Constraint::Min(20)])
+        .constraints([
+            Constraint::Length(agenda_width(room, area.width)),
+            Constraint::Min(20),
+        ])
         .split(area);
     draw_agenda(frame, panes[0], room, theme);
     let right = Layout::default()
@@ -264,6 +312,70 @@ fn draw_agenda_tab(frame: &mut Frame, area: Rect, room: &mut DesignReviewRoom, t
         .split(panes[1]);
     draw_content(frame, right[0], room, theme);
     draw_thread(frame, right[1], room, theme);
+}
+
+/// The agenda box's width: its widest row plus borders, at least
+/// [`AGENDA_MIN_WIDTH`] and at most a third of the room. Long detector-hit
+/// summaries are truncated rather than widening the box.
+fn agenda_width(room: &DesignReviewRoom, total: u16) -> u16 {
+    let earlier = room.earlier_accepted_count();
+    let widest = room
+        .items
+        .iter()
+        .filter(|item| !room.is_hidden(item))
+        .map(|item| {
+            let row = AgendaRow::new(room, item);
+            3 + row.label.chars().count() + row.decorations()
+        })
+        .chain((earlier > 0).then(|| earlier_summary("▸", earlier).chars().count()))
+        .max()
+        .unwrap_or(0);
+    let cap = (total / 3).max(AGENDA_MIN_WIDTH);
+    (widest as u16 + 2).clamp(AGENDA_MIN_WIDTH, cap)
+}
+
+/// The folded row standing for the items accepted in earlier rounds.
+fn earlier_summary(glyph: &str, count: usize) -> String {
+    format!("{glyph} {count} accepted earlier (z)")
+}
+
+/// The narrowest the agenda box gets, borders included.
+const AGENDA_MIN_WIDTH: u16 = 22;
+
+/// The parts of one agenda row after its state glyph.
+struct AgendaRow<'a> {
+    label: &'a str,
+    marker: &'static str,
+    badge: &'static str,
+    dev: &'static str,
+    stale: &'static str,
+}
+
+impl<'a> AgendaRow<'a> {
+    fn new(room: &DesignReviewRoom, item: &'a crate::db::design_review::DesignReviewItem) -> Self {
+        Self {
+            label: agenda::list_label(&item.kind, &item.title),
+            marker: delta_marker(room.round, item),
+            badge: room
+                .section_state(item)
+                .and_then(section_badge)
+                .unwrap_or(""),
+            dev: if room.developer_batch.contains(&item.id) {
+                " → dev"
+            } else {
+                ""
+            },
+            stale: item.stale.tag(),
+        }
+    }
+
+    /// Columns taken by everything after the label.
+    fn decorations(&self) -> usize {
+        [self.marker, self.badge, self.dev, self.stale]
+            .iter()
+            .map(|part| part.chars().count())
+            .sum()
+    }
 }
 
 fn truncate(text: &str, width: usize) -> String {
@@ -275,7 +387,8 @@ fn truncate(text: &str, width: usize) -> String {
 }
 
 fn draw_agenda(frame: &mut Frame, area: Rect, room: &mut DesignReviewRoom, theme: &Theme) {
-    let block = pane_block(" Agenda ".to_string(), theme);
+    let focused = room.focus == RoomPane::Agenda;
+    let block = focus_block(" Agenda ".to_string(), focused, theme);
     let inner = block.inner(area);
     frame.render_widget(block, area);
     let visible = inner.height as usize;
@@ -312,41 +425,27 @@ fn draw_agenda(frame: &mut Frame, area: Rect, room: &mut DesignReviewRoom, theme
         .take(visible)
         .map(|row| {
             let Some(index) = *row else {
-                let (glyph, hint) = if room.show_earlier_accepted {
-                    ("▾", "z to hide")
+                let glyph = if room.show_earlier_accepted {
+                    "▾"
                 } else {
-                    ("▸", "z to show")
+                    "▸"
                 };
                 return Line::from(Span::styled(
-                    truncate(
-                        &format!("{glyph} {earlier} accepted in earlier rounds ({hint})"),
-                        width,
-                    ),
+                    truncate(&earlier_summary(glyph, earlier), width),
                     muted(theme),
                 ));
             };
             let item = &room.items[index];
             let state = ItemState::parse(&item.state);
-            let marker = delta_marker(room.round, item);
-            let stale = item.stale.tag();
-            let badge = room
-                .section_state(item)
-                .and_then(section_badge)
-                .unwrap_or("");
-            let dev = if room.developer_batch.contains(&item.id) {
-                " → dev"
-            } else {
-                ""
-            };
-            let body = truncate(
-                &item.title,
-                width.saturating_sub(
-                    3 + stale.chars().count()
-                        + badge.chars().count()
-                        + dev.chars().count()
-                        + marker.chars().count(),
-                ),
-            );
+            let row = AgendaRow::new(room, item);
+            let body = truncate(row.label, width.saturating_sub(3 + row.decorations()));
+            let AgendaRow {
+                marker,
+                badge,
+                dev,
+                stale,
+                ..
+            } = row;
             let mut line = Line::from(vec![
                 Span::styled(
                     format!("{} ", state.glyph()),
@@ -401,7 +500,7 @@ fn draw_content(frame: &mut Frame, area: Rect, room: &mut DesignReviewRoom, them
         ),
         None => (" Content ".to_string(), None),
     };
-    let block = pane_block(title, theme);
+    let block = focus_block(title, room.focus == RoomPane::Content, theme);
     let mut inner = block.inner(area);
     frame.render_widget(block, area);
     if inner.height == 0 || inner.width == 0 {
@@ -489,7 +588,11 @@ fn thread_lines<'a>(room: &DesignReviewRoom, theme: &Theme) -> Vec<Line<'a>> {
 }
 
 fn draw_thread(frame: &mut Frame, area: Rect, room: &mut DesignReviewRoom, theme: &Theme) {
-    let block = pane_block(" Thread ".to_string(), theme);
+    let block = focus_block(
+        " Thread ".to_string(),
+        room.focus == RoomPane::Thread,
+        theme,
+    );
     let inner = block.inner(area);
     frame.render_widget(block, area);
     if inner.height == 0 || inner.width == 0 {
@@ -568,6 +671,37 @@ fn draw_footer(frame: &mut Frame, area: Rect, room: &DesignReviewRoom, theme: &T
         );
         return;
     }
+    if room.restart_waiting {
+        let mut spans = vec![Span::styled(
+            " Starting a new review once the calls in flight finish… ".to_string(),
+            Style::default().fg(theme.warning.to_color()),
+        )];
+        spans.extend(key_hint("Esc", "keep this review", theme));
+        frame.render_widget(
+            Paragraph::new(Line::from(spans))
+                .wrap(Wrap { trim: true })
+                .style(Style::default().bg(theme.effective_header_bg())),
+            area,
+        );
+        return;
+    }
+    if room.restart_confirm {
+        let mut spans = vec![Span::styled(
+            " Start a new review? This review's decisions, rounds, threads and spend are \
+             archived, and the agent numbers from Decision 1 again. "
+                .to_string(),
+            Style::default().fg(theme.warning.to_color()),
+        )];
+        spans.extend(key_hint("y/Enter", "start", theme));
+        spans.extend(key_hint("Esc", "keep this review", theme));
+        frame.render_widget(
+            Paragraph::new(Line::from(spans))
+                .wrap(Wrap { trim: true })
+                .style(Style::default().bg(theme.effective_header_bg())),
+            area,
+        );
+        return;
+    }
     if room.developer_pricing || room.developer_confirm.is_some() {
         let mut spans = Vec::new();
         match &room.developer_confirm {
@@ -593,16 +727,25 @@ fn draw_footer(frame: &mut Frame, area: Rect, room: &DesignReviewRoom, theme: &T
         return;
     }
     let ask_label = format!("ask developer ({})", room.developer_batch.len());
+    let jk = match room.focus {
+        RoomPane::Agenda => "move",
+        RoomPane::Content | RoomPane::Thread => "scroll",
+    };
     let hints: Vec<(&str, &str)> = if room.input.is_some() {
         vec![("Enter", "send"), ("Esc", "cancel"), ("Ctrl+U", "clear")]
     } else if room.finish.is_some() {
         vec![("j/k", "choose"), ("Enter", "next"), ("Esc", "back")]
     } else if room.read_only() && room.tab == RoomTab::Agenda {
-        let mut hints = vec![("j/k", "move"), ("o", "open files")];
+        let mut hints = vec![("j/k", jk), ("h/l", "switch box"), ("o", "open files")];
         if room.earlier_accepted_count() > 0 {
             hints.push(("z", "earlier accepted"));
         }
-        hints.extend([("Tab", "usage"), ("?", "help"), ("Esc", "close")]);
+        hints.extend([
+            ("N", "new review"),
+            ("Tab", "usage"),
+            ("?", "help"),
+            ("Esc", "close"),
+        ]);
         hints
     } else if room.tab == RoomTab::Usage {
         if room.usage.drill.is_some() {
@@ -624,7 +767,8 @@ fn draw_footer(frame: &mut Frame, area: Rect, room: &DesignReviewRoom, theme: &T
         }
     } else {
         let mut hints = vec![
-            ("j/k", "move"),
+            ("j/k", jk),
+            ("h/l", "switch box"),
             ("a", "accept"),
             ("n", "note"),
             ("c", "request change"),
@@ -638,7 +782,12 @@ fn draw_footer(frame: &mut Frame, area: Rect, room: &DesignReviewRoom, theme: &T
         if room.earlier_accepted_count() > 0 {
             hints.push(("z", "earlier accepted"));
         }
-        hints.extend([("Tab", "usage"), ("?", "help"), ("Esc", "close")]);
+        hints.extend([
+            ("N", "new review"),
+            ("Tab", "usage"),
+            ("?", "help"),
+            ("Esc", "close"),
+        ]);
         hints
     };
     let mut spans = Vec::new();
@@ -679,9 +828,19 @@ fn draw_help(frame: &mut Frame, theme: &Theme) {
         heading("Design Review (Claude only for now)"),
         Line::raw(""),
         heading("Agenda"),
-        entry("j / k", "Move through the agenda"),
-        entry("PgUp / PgDn", "Scroll the content pane"),
-        entry("[ / ]", "Scroll the thread"),
+        entry(
+            "h / l",
+            "Focus the previous / next box: agenda, content, thread",
+        ),
+        entry(
+            "j / k",
+            "Move through the agenda, or scroll the focused box",
+        ),
+        entry(
+            "Ctrl+D / U",
+            "Scroll the focused box a page (PgDn / PgUp too)",
+        ),
+        entry("[ / ]", "Scroll the thread from any box"),
         entry("← / →", "Pan a wide diagram"),
         entry("m", "Show a diagram's source"),
         entry("a", "Accept the item"),
@@ -715,6 +874,10 @@ fn draw_help(frame: &mut Frame, theme: &Theme) {
             "Round two and later: show or hide items accepted in earlier rounds",
         ),
         entry("o / Enter", "Open the item's files in the diff viewer"),
+        entry(
+            "N",
+            "Start a new review: archive this one, decisions number from 1",
+        ),
         entry("Tab / u", "Open the Usage tab"),
         entry("Esc / q", "Close the room"),
         Line::raw(""),
@@ -777,15 +940,23 @@ fn draw_usage_tab(frame: &mut Frame, area: Rect, room: &mut DesignReviewRoom, th
     let table = room.usage.table();
     let note = Line::from(Span::styled(USAGE_ACCURACY_NOTE, muted(theme)));
 
+    let totals = usage::review_totals_line(&room.usage.rows, &room.usage.earlier);
+    let totals_style = Style::default()
+        .fg(theme.text.to_color())
+        .add_modifier(Modifier::BOLD);
     if room.usage.rows.is_empty() {
-        let lines = vec![
+        let mut lines = vec![
             Line::from(Span::styled(
                 "No usage recorded yet. Staff runs and developer turns made for the review appear here.",
                 muted(theme),
             )),
             Line::raw(""),
-            note,
         ];
+        if let Some(totals) = totals {
+            lines.push(Line::from(Span::styled(totals, totals_style)));
+            lines.push(Line::raw(""));
+        }
+        lines.push(note);
         frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), inner);
         return;
     }
@@ -859,6 +1030,9 @@ fn draw_usage_tab(frame: &mut Frame, area: Rect, room: &mut DesignReviewRoom, th
             text_style(theme),
         )));
         foot.push(Line::from(Span::styled(usage::MARKER_LEGEND, muted(theme))));
+    }
+    if let Some(totals) = totals {
+        foot.push(Line::from(Span::styled(totals, totals_style)));
     }
     foot.push(Line::raw(""));
     foot.push(note);
@@ -973,6 +1147,7 @@ mod tests {
             diagrams: Default::default(),
             thread_scroll: 0,
             tab: RoomTab::Agenda,
+            focus: RoomPane::Agenda,
             input: None,
             help_open: false,
             usage: Default::default(),
@@ -982,6 +1157,9 @@ mod tests {
             developer_batch: Vec::new(),
             developer_pricing: false,
             developer_confirm: None,
+            merged_pr: None,
+            restart_confirm: false,
+            restart_waiting: false,
             snapshot: Default::default(),
         }
     }
@@ -998,6 +1176,86 @@ mod tests {
             .map(|row| row.iter().map(|c| c.symbol()).collect::<String>())
             .collect::<Vec<_>>()
             .join("\n")
+    }
+
+    #[test]
+    fn a_merged_pull_request_shows_the_new_review_banner_and_confirm() {
+        let mut room = blank_room();
+        let screen = render(&mut room, 220, 36);
+        assert!(!screen.contains("is merged"), "{screen}");
+        assert!(screen.contains("N new review"), "{screen}");
+
+        room.merged_pr = Some(7);
+        let screen = render(&mut room, 160, 36);
+        assert!(
+            screen.contains("PR #7 is merged. N starts a new review"),
+            "{screen}"
+        );
+
+        room.restart_confirm = true;
+        let screen = render(&mut room, 160, 36);
+        assert!(screen.contains("Start a new review?"), "{screen}");
+        assert!(screen.contains("y/Enter start"), "{screen}");
+    }
+
+    #[test]
+    fn the_focused_box_uses_the_pr_workspace_focus_colours() {
+        let theme = Theme::default();
+        let corners = |room: &mut DesignReviewRoom| {
+            let mut terminal = Terminal::new(TestBackend::new(120, 36)).unwrap();
+            terminal
+                .draw(|frame| draw_design_review(frame, room, &theme))
+                .unwrap();
+            let buffer = terminal.backend().buffer().clone();
+            // Each box's top-left corner: agenda, then the box after it.
+            let row: Vec<_> = (0..120).map(|x| buffer[(x, 2)].clone()).collect();
+            let starts: Vec<usize> = row
+                .iter()
+                .enumerate()
+                .filter(|(_, cell)| cell.symbol() == "┌")
+                .map(|(x, _)| x)
+                .collect();
+            (row[starts[0]].fg, row[starts[1]].fg)
+        };
+        let warning = theme.warning.to_color();
+        let muted = theme.text_muted.to_color();
+        let mut room = blank_room();
+        assert_eq!(corners(&mut room), (warning, muted));
+        room.focus = RoomPane::Content;
+        assert_eq!(corners(&mut room), (muted, warning));
+    }
+
+    #[test]
+    fn the_agenda_lists_decisions_by_name_and_stays_narrow() {
+        let mut room = blank_room();
+        room.items[1].title =
+            "Decision 1: Target Antigravity CLI (agy), not Gemini CLI, for Gemini/Neon support"
+                .into();
+        room.items.push(DesignReviewItem {
+            kind: "ask".into(),
+            title: "Decision 1 asks: Should AMF write .agents/hooks.json when one exists?".into(),
+            position: 3,
+            ..room.items[1].clone()
+        });
+        let screen = render(&mut room, 200, 36);
+        let row = |label: &str| {
+            screen
+                .lines()
+                .find(|line| line.contains(label))
+                .unwrap_or_else(|| panic!("missing {label:?}:\n{screen}"))
+                .to_string()
+        };
+        // The full title is only in the content box's title.
+        assert!(!row("○ Decision 1 ").contains("Antigravity"), "{screen}");
+        assert!(!row("○ Decision 1 asks").contains("hooks.json"), "{screen}");
+        assert!(
+            screen.contains("Antigravity"),
+            "the content box shows it:\n{screen}"
+        );
+        // The agenda box ends well short of a third of the 200 columns.
+        let brief = row("✓ Brief");
+        let edge = brief.chars().skip(1).position(|c| c == '│').unwrap();
+        assert!(edge < 40, "agenda {edge} columns wide:\n{screen}");
     }
 
     #[test]
@@ -1145,13 +1403,23 @@ mod tests {
     }
 
     #[test]
+    fn the_agenda_is_wide_enough_for_the_earlier_accepted_row() {
+        let mut room = round_two_room();
+        for item in &mut room.items {
+            item.title = "x".into();
+        }
+        let screen = render(&mut room, 200, 36);
+        assert!(screen.contains("▸ 1 accepted earlier (z)"), "{screen}");
+    }
+
+    #[test]
     fn round_two_folds_earlier_accepted_items_behind_a_summary_row() {
         let mut room = round_two_room();
         let screen = render(&mut room, 200, 36);
         for want in [
             "Round 2",
             "(since round 1: 1 new, 1 reopened, 2 replied)",
-            "▸ 1 accepted in earlier rounds (z to show)",
+            "▸ 1 accepted earlier (z)",
             "○ d1 Outbox file · reopened",
             "○ Cargo.toml · new",
             "z earlier accepted",
@@ -1162,10 +1430,7 @@ mod tests {
 
         room.show_earlier_accepted = true;
         let screen = render(&mut room, 200, 36);
-        assert!(
-            screen.contains("▾ 1 accepted in earlier rounds (z to hide)"),
-            "{screen}"
-        );
+        assert!(screen.contains("▾ 1 accepted earlier (z)"), "{screen}");
         assert!(screen.contains("✓ Brief"), "{screen}");
     }
 

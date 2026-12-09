@@ -63,6 +63,14 @@ doc always says exactly what remains.
 
 ## Index
 
+- [Gemini / Antigravity harness integration](gemini-antigravity-integration-plan.md) —
+  _Designing._ Investigation of adding Google's coding agent as an AMF
+  harness. Gemini 4 Neon is a model served through the Antigravity CLI
+  (`agy`), which replaced Gemini CLI. The doc has a capability matrix
+  against Claude Code (hooks, headless, transcripts, skills, MCP) and
+  lists the gaps: no Notification hook, no local config file, no system
+  prompt flag, and an undocumented transcript format. It also covers a
+  verification spike and seven epics.
 - [TUI first-run UX sweep](tui-first-run-ux-sweep-plan.md) — _Shipped: all nine epics and the re-run follow-ups; a few cosmetic items remain open._ A
   new-user sweep of the TUI found four P0 problems (Esc on the dashboard quits
   AMF unconfirmed, `d` removes a live session unconfirmed, the diff viewer

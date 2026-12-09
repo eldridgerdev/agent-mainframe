@@ -19,7 +19,9 @@ resources/
 │               # window attribution
 └── doctor.rs   # `amf doctor` checks + text/JSON rendering
                 # (reads via AmfDb::open_read_only + setup::read_config:
-                #  no file creation, no migration, no journal change)
+                #  no file creation, no migration, no journal change;
+                #  probe_uplink reads /proc/net/route + /sys/class/net
+                #  for the remote-mtu check, Linux only)
 ```
 
 - **Pre-start gate** (`app/resource_gate.rs`): `check_start_preconditions()`

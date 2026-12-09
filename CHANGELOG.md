@@ -90,6 +90,13 @@ are tagged.
   the browser now says the app is paired as well and can be opened from
   the home screen.
 
+- **`amf doctor` checks the network MTU for AMF Remote.** While Tailscale
+  serves AMF, a `remote-mtu` finding warns when the default-route
+  interface's MTU is below the 1360 bytes Tailscale's packets need. Below
+  that the phone connects and pings but HTTPS never loads. Under WSL2,
+  whose `eth0` can inherit the Windows Tailscale adapter's 1280, the advice
+  includes the `/etc/wsl.conf` fix.
+
 ### Changed
 
 - **AMF Remote says what to check when it can't reach AMF.** Pairing, the

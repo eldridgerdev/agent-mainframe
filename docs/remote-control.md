@@ -184,7 +184,8 @@ HTTPS handshake never completes: the phone shows "Could not reach AMF" or a
 page that never loads, and `journalctl -u tailscaled` logs `TLS handshake
 error … EOF` for the phone's address. Fix it with `sudo ip link set dev eth0
 mtu 1500`, and make it stick by adding `command = ip link set dev eth0 mtu
-1500` under `[boot]` in `/etc/wsl.conf`.
+1500` under `[boot]` in `/etc/wsl.conf`. `amf doctor` warns about this
+(`remote-mtu`) while Tailscale serves AMF.
 
 ## Other computers
 

@@ -146,6 +146,13 @@ Python 3 with venv; the
 [full guide](https://github.com/eldridgerdev/agent-mainframe/blob/main/docs/remote-control.md#better-voices-for-read-aloud)
 has the details.
 
+The phone app has the same `⋯` menu in a session, beside its own Prompts,
+History and text-size buttons: **Text size** for the brief, and **Read
+aloud ›** with the same settings, using the phone's voices or the natural
+voice. Phones only play sound a tap started, so the first tap after read-aloud
+is switched on readies it; after that new summaries are read without one
+while the app is open.
+
 The window's menu bar has these actions and the hotkeys' ones. The overlay
 stays connected to up to four computers: switch from the **Computers** menu,
 which also shows where agents need you.

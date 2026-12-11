@@ -239,6 +239,86 @@ fn uppercase_s_keeps_the_saved_transcript_picker_for_a_stopped_feature() {
 }
 
 #[test]
+fn containerized_projects_exclude_antigravity_even_when_the_host_has_it() {
+    let root = TempDir::new().unwrap();
+    let mut store = store_with_repo(root.path().into(), ProjectStatus::Stopped);
+    store.available_harnesses = vec![AgentKind::Claude, AgentKind::Antigravity];
+    store.projects[0].containerized = true;
+    let mut app = App::new_for_test(
+        store,
+        Box::new(MockTmuxOps::new()),
+        Box::new(MockWorktreeOps::new()),
+    );
+
+    assert!(
+        !app.allowed_agents_for_repo(root.path())
+            .contains(&AgentKind::Antigravity)
+    );
+    let error = app
+        .add_builtin_session_unchecked(0, 0, SessionKind::Antigravity, None)
+        .unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("unavailable in containerized projects")
+    );
+    assert!(app.store.projects[0].features[0].sessions.is_empty());
+
+    app.store.projects[0].containerized = false;
+    assert!(
+        app.allowed_agents_for_repo(root.path())
+            .contains(&AgentKind::Antigravity)
+    );
+}
+
+#[test]
+fn stopped_antigravity_feature_resumes_unless_explicitly_started_fresh() {
+    for start_fresh in [false, true] {
+        let root = TempDir::new().unwrap();
+        let mut store = store_with_repo(root.path().into(), ProjectStatus::Stopped);
+        let feature = &mut store.projects[0].features[0];
+        feature.agent = AgentKind::Antigravity;
+        let session = feature.add_session(SessionKind::Antigravity);
+        session.set_token_usage_source_exact(TokenUsageSource {
+            provider: TokenUsageProvider::Antigravity,
+            id: "saved-conversation".into(),
+        });
+        let session_id = session.id.clone();
+        let mut tmux = MockTmuxOps::new();
+        tmux.expect_session_exists().return_const(false);
+        tmux.expect_create_session_with_window()
+            .returning(|_, _, _| Ok(()));
+        tmux.expect_set_session_env().returning(|_, _, _| Ok(()));
+        tmux.expect_select_window().returning(|_, _| Ok(()));
+        tmux.expect_launch_antigravity()
+            .once()
+            .withf(move |_, _, _, resume, _| {
+                resume.as_deref() == (!start_fresh).then_some("saved-conversation")
+            })
+            .returning(|_, _, _, _, _| Ok(()));
+        let mut app = App::new_for_test(store, Box::new(tmux), Box::new(MockWorktreeOps::new()));
+
+        if start_fresh {
+            app.ensure_feature_running_for_recovery(
+                0,
+                0,
+                crate::app::feature_ops::RecoveryLaunch {
+                    session_id,
+                    resume_id: None,
+                    only_this_agent: false,
+                },
+                &mut false,
+                StartIntent::Approved,
+            )
+            .unwrap();
+        } else {
+            app.ensure_feature_running(0, 0, StartIntent::Approved)
+                .unwrap();
+        }
+    }
+}
+
+#[test]
 fn stopped_session_without_resume_metadata_starts_directly() {
     let store = store_with_stopped_agent_session(SessionKind::Claude, None);
     let mut app = App::new_for_test(

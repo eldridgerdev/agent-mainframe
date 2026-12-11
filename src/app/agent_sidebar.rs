@@ -348,7 +348,12 @@ impl App {
         SidebarRuntime {
             pending_inputs,
             attention: self.feature_attention(&feature.tmux_session),
-            running_tool: self.ipc_tool_sessions.contains(&feature.tmux_session),
+            running_tool: self.ipc_tool_sessions.contains(&feature.tmux_session)
+                || feature.sessions.iter().any(|session| {
+                    session.kind == SessionKind::Antigravity
+                        && session.runs_with_feature()
+                        && self.ipc_tool_feature_sessions.contains(&session.id)
+                }),
             thinking: self.is_feature_thinking(&feature.tmux_session),
             summary_generating: self
                 .summary_state

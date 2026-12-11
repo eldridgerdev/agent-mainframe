@@ -143,43 +143,28 @@ pub fn handle_create_project_key(app: &mut App, key: KeyEvent) -> Result<()> {
             app.after_create_project_text_edit();
         }
         code if is_agent_step
-            && matches!(code, KeyCode::Char('j') | KeyCode::Down | KeyCode::Right) =>
+            && matches!(
+                code,
+                KeyCode::Char('j' | 'k')
+                    | KeyCode::Down
+                    | KeyCode::Right
+                    | KeyCode::Up
+                    | KeyCode::Left
+            ) =>
         {
-            let (is_agent_step, path, next_index) = match &app.mode {
-                AppMode::CreatingProject(state) => (
-                    matches!(state.step, CreateProjectStep::Agent),
-                    std::path::PathBuf::from(&state.path),
-                    state.agent_index.saturating_add(1),
-                ),
-                _ => (false, std::path::PathBuf::new(), 0),
-            };
-            if is_agent_step {
-                let allowed = app.allowed_agents_for_project_path(&path);
-                if next_index < allowed.len()
+            if let AppMode::CreatingProject(state) = &app.mode {
+                let allowed = app.create_project_agent_choices(state);
+                let next_index =
+                    if matches!(code, KeyCode::Char('j') | KeyCode::Down | KeyCode::Right) {
+                        state.agent_index.saturating_add(1)
+                    } else {
+                        state.agent_index.saturating_sub(1)
+                    };
+                if let Some(agent) = allowed.get(next_index)
                     && let AppMode::CreatingProject(state) = &mut app.mode
                 {
                     state.agent_index = next_index;
-                    state.agent = allowed[next_index].clone();
-                }
-            }
-        }
-        code if is_agent_step
-            && matches!(code, KeyCode::Char('k') | KeyCode::Up | KeyCode::Left) =>
-        {
-            let (is_agent_step, path, current_index) = match &app.mode {
-                AppMode::CreatingProject(state) => (
-                    matches!(state.step, CreateProjectStep::Agent),
-                    std::path::PathBuf::from(&state.path),
-                    state.agent_index,
-                ),
-                _ => (false, std::path::PathBuf::new(), 0),
-            };
-            if is_agent_step && current_index > 0 {
-                let next_index = current_index - 1;
-                let allowed = app.allowed_agents_for_project_path(&path);
-                if let AppMode::CreatingProject(state) = &mut app.mode {
-                    state.agent_index = next_index;
-                    state.agent = allowed[next_index].clone();
+                    state.agent = agent.clone();
                 }
             }
         }

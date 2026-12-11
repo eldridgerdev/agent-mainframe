@@ -383,6 +383,7 @@ impl App {
             // satisfied, rather than re-entering the asking variant and
             // parking the user in the same dialog they just answered.
             PendingStart::EnterView { auto_compose } => self.enter_view_approved(auto_compose),
+            PendingStart::OpenEditReview(input) => self.enter_view_for_edit_review(*input, true),
             PendingStart::SwitchViewToFeature { pi, fi } => {
                 self.switch_view_to_feature_approved(pi, fi)
             }

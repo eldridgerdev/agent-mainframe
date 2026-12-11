@@ -609,6 +609,11 @@ impl App {
         mut prepared: PreparedFeatureLaunch,
         resource_approved: bool,
     ) -> Result<()> {
+        prepared.agent.ensure_container_support(
+            self.store
+                .find_project(&prepared.project_name)
+                .is_some_and(|project| project.containerized),
+        )?;
         prepared.design_review = self.effective_design_review(
             &prepared.project_name,
             &prepared.agent,
@@ -1291,6 +1296,21 @@ impl App {
             && let Some(feature) = self.store.projects.get(pi).and_then(|p| p.features.get(fi))
         {
             ensure_workdir_present(feature)?;
+            if self.store.projects[pi].containerized {
+                feature.agent.ensure_container_support(true)?;
+                let target = launch_override
+                    .as_ref()
+                    .map(|target| target.session_id.as_str());
+                let all_windows_stopped = feature.sessions_to_start().next().is_none();
+                if feature.sessions.iter().any(|session| {
+                    session.kind == SessionKind::Antigravity
+                        && (target == Some(session.id.as_str())
+                            || (!only_launch_target_agent
+                                && (session.runs_with_feature() || all_windows_stopped)))
+                }) {
+                    AgentKind::Antigravity.ensure_container_support(true)?;
+                }
+            }
         }
         if !already_running && self.gate_launch(intent) == Started::Parked {
             return Ok(Started::Parked);
@@ -1327,6 +1347,9 @@ impl App {
         };
 
         for agent in &feature_harnesses(feature) {
+            if containerized && !agent.supports_containerized() {
+                continue;
+            }
             ensure_notification_hooks(
                 &feature.workdir,
                 &repo,
@@ -1585,7 +1608,8 @@ impl App {
                         &feature.tmux_session,
                         &session.tmux_window,
                         &session.id,
-                        resume_override.flatten(),
+                        resume_override
+                            .unwrap_or_else(|| super::session_ops::persisted_resume_id(session)),
                         args,
                     )?;
                 }
@@ -1880,6 +1904,11 @@ impl App {
             Some(f) => f,
             None => return Ok(None),
         };
+        for session in &feature.sessions {
+            self.antigravity_tool_calls.remove(&session.id);
+            self.ipc_thinking_feature_sessions.remove(&session.id);
+            self.ipc_tool_feature_sessions.remove(&session.id);
+        }
         feature.status = ProjectStatus::Stopped;
         let name = feature.name.clone();
         let feature_id = feature.id.clone();

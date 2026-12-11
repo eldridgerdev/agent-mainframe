@@ -164,6 +164,26 @@ impl AgentKind {
         AgentKind::Antigravity,
     ];
 
+    pub fn supports_headless(&self) -> bool {
+        match self {
+            Self::Claude | Self::Codex | Self::Opencode | Self::Pi => true,
+            Self::Antigravity => false,
+        }
+    }
+
+    pub(crate) fn supports_containerized(&self) -> bool {
+        !matches!(self, Self::Antigravity)
+    }
+
+    pub(crate) fn ensure_container_support(&self, containerized: bool) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            !containerized || self.supports_containerized(),
+            "{} is unavailable in containerized projects",
+            self.display_name()
+        );
+        Ok(())
+    }
+
     pub fn allowed_list(configured: Option<&[AgentKind]>) -> Vec<AgentKind> {
         Self::ALL
             .iter()

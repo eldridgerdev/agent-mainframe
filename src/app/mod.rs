@@ -1245,7 +1245,7 @@ pub struct App {
     /// review viewer and drained by the main loop, which suspends the TUI,
     /// runs the editor, and restores the screen.
     pub pending_editor: Option<PendingEditorOpen>,
-    /// Outstanding agy tool calls, keyed by tmux session and tool call ID.
+    /// Outstanding agy tool calls, keyed by feature-session ID and tool call ID.
     pub(crate) antigravity_tool_calls: HashMap<String, std::collections::HashSet<String>>,
     pub ipc_tool_sessions: std::collections::HashSet<String>,
     /// Feature-session IDs currently reported as thinking by hook/plugin IPC.
@@ -2324,7 +2324,16 @@ impl App {
     }
 
     pub(crate) fn allowed_agents_for_repo(&self, repo: &Path) -> Vec<AgentKind> {
-        self.installed_agents(self.extension_for_repo(repo).allowed_agents())
+        let mut allowed = self.installed_agents(self.extension_for_repo(repo).allowed_agents());
+        if self
+            .store
+            .projects
+            .iter()
+            .any(|project| project.repo == repo && project.containerized)
+        {
+            allowed.retain(AgentKind::supports_containerized);
+        }
+        allowed
     }
 
     /// The global choices alone, for a project that does not exist yet and so
@@ -2483,12 +2492,26 @@ impl App {
         }
     }
 
+    pub(crate) fn create_project_agent_choices(
+        &self,
+        state: &CreateProjectState,
+    ) -> Vec<AgentKind> {
+        let mut allowed = self.allowed_agents_for_project_path(Path::new(&state.path));
+        if state.containerized && !state.url.trim().is_empty() {
+            allowed.retain(AgentKind::supports_containerized);
+        }
+        allowed
+    }
+
     pub(crate) fn refresh_create_project_agent_selection(&mut self) {
-        let (path, preferred) = match &self.mode {
-            AppMode::CreatingProject(state) => (PathBuf::from(&state.path), state.agent.clone()),
-            _ => return,
+        let AppMode::CreatingProject(state) = &self.mode else {
+            return;
         };
-        let (agent, agent_index) = self.normalize_agent_for_project_path(&path, &preferred);
+        let path = PathBuf::from(&state.path);
+        let allowed = self.create_project_agent_choices(state);
+        let agent =
+            AgentKind::preferred_in(&allowed, &state.agent).unwrap_or_else(|| state.agent.clone());
+        let agent_index = AgentKind::index_in(&allowed, &agent);
         let path_is_git = match &self.create_project_git_probe {
             Some((cached, result)) if *cached == path => *result,
             _ => {

@@ -1193,6 +1193,11 @@ impl App {
                 } else {
                     if feature.status != ProjectStatus::Stopped {
                         stopped_sessions.push(feature.tmux_session.clone());
+                        for session in &feature.sessions {
+                            self.antigravity_tool_calls.remove(&session.id);
+                            self.ipc_thinking_feature_sessions.remove(&session.id);
+                            self.ipc_tool_feature_sessions.remove(&session.id);
+                        }
                     }
                     feature.status = ProjectStatus::Stopped;
                 }
@@ -1277,9 +1282,14 @@ impl App {
         // fallback, which requires &mut self — collect probe targets up
         // front instead of borrowing the store across the loop.
         struct ThinkingProbe {
+            project_name: String,
+            feature_name: String,
+            cwd: String,
             tmux_session: String,
             agent: AgentKind,
             opencode_window: Option<String>,
+            antigravity_thinking: bool,
+            antigravity_permission_windows: Vec<String>,
         }
         let probes: Vec<ThinkingProbe> = self
             .store
@@ -1290,7 +1300,15 @@ impl App {
                     if feature.status == ProjectStatus::Stopped {
                         return None;
                     }
+                    let antigravity_sessions = || {
+                        feature.sessions.iter().filter(|session| {
+                            session.kind == SessionKind::Antigravity && !session.stopped
+                        })
+                    };
                     Some(ThinkingProbe {
+                        project_name: project.name.clone(),
+                        feature_name: feature.name.clone(),
+                        cwd: feature.workdir.to_string_lossy().into_owned(),
                         tmux_session: feature.tmux_session.clone(),
                         agent: feature.agent.clone(),
                         opencode_window: feature
@@ -1298,6 +1316,14 @@ impl App {
                             .iter()
                             .find(|s| s.kind == SessionKind::Opencode)
                             .map(|s| s.tmux_window.clone()),
+                        antigravity_thinking: antigravity_sessions().any(|session| {
+                            self.ipc_thinking_feature_sessions.contains(&session.id)
+                                || self.ipc_tool_feature_sessions.contains(&session.id)
+                        }),
+                        antigravity_permission_windows: antigravity_sessions()
+                            .filter(|session| self.antigravity_tool_calls.contains_key(&session.id))
+                            .map(|session| session.tmux_window.clone())
+                            .collect(),
                     })
                 })
             })
@@ -1335,7 +1361,7 @@ impl App {
                 }
                 AgentKind::Pi => Self::is_session_marked_thinking(&probe.tmux_session),
             };
-            if thinking {
+            if thinking || probe.antigravity_thinking {
                 self.thinking_features.insert(probe.tmux_session.clone());
             }
         }
@@ -1343,59 +1369,43 @@ impl App {
         // Agent-agnostic fallback: if a feature transitions from
         // thinking to not-thinking, treat it as waiting for user
         // input unless another pending notification already exists.
-        let active_features: Vec<(String, String, String, String, AgentKind)> = self
-            .store
-            .projects
-            .iter()
-            .flat_map(|project| {
-                project.features.iter().filter_map(|feature| {
-                    if feature.status == ProjectStatus::Stopped {
-                        return None;
-                    }
-                    Some((
-                        project.name.clone(),
-                        feature.name.clone(),
-                        feature.tmux_session.clone(),
-                        feature.workdir.to_string_lossy().into_owned(),
-                        feature.agent.clone(),
-                    ))
-                })
-            })
-            .collect();
-
         let mut pending_inputs_changed = false;
-        for (project_name, feature_name, sid, cwd, agent) in active_features {
+        for ThinkingProbe {
+            project_name,
+            feature_name,
+            cwd,
+            tmux_session: sid,
+            agent,
+            antigravity_permission_windows,
+            ..
+        } in probes
+        {
             let was_thinking = old_thinking.contains(&sid);
             let is_thinking = self.thinking_features.contains(&sid);
 
-            if is_thinking {
-                // Only the *transition* back into thinking means the session
-                // started producing output again. Clearing on every poll while
-                // thinking would retire attention the session raised while it
-                // was already busy — Claude keeps its thinking marker set
-                // through a permission prompt, and OpenCode stays busy while
-                // its `question` tool is open, so a real Question would be
-                // dropped within one poll of being raised.
-                //
-                // This is the "clear on new output" path for every harness
-                // whose thinking state AMF can observe; harnesses that report
-                // no thinking at all clear on open instead (see
-                // `HarnessCapabilities::clears_on_open`).
-                if !was_thinking && self.clear_attention(&sid) {
-                    pending_inputs_changed = true;
-                }
-                if agent == AgentKind::Antigravity {
-                    let pending = if self.antigravity_tool_calls.contains_key(&sid) {
-                        self.get_window_for_session(&sid, &agent)
-                            .and_then(|window| self.tmux.capture_pane(&sid, &window).ok())
-                            .map(|pane| antigravity_pane_requests_permission(&pane))
-                    } else {
-                        Some(false)
-                    };
-                    if let Some(pending) = pending {
-                        pending_inputs_changed |= self.sync_antigravity_permission(&sid, pending);
+            // A transition into thinking retires older attention. Keeping
+            // that rule scoped to the transition preserves questions raised
+            // while a harness is still marked as working.
+            if is_thinking && !was_thinking {
+                pending_inputs_changed |= self.clear_attention(&sid);
+            }
+
+            let mut permission_pending = Some(false);
+            for window in antigravity_permission_windows {
+                match self.tmux.capture_pane(&sid, &window) {
+                    Ok(pane) if antigravity_pane_requests_permission(&pane) => {
+                        permission_pending = Some(true);
+                        break;
                     }
+                    Ok(_) => {}
+                    Err(_) => permission_pending = None,
                 }
+            }
+            if let Some(pending) = permission_pending {
+                pending_inputs_changed |= self.sync_antigravity_permission(&sid, pending);
+            }
+
+            if is_thinking {
                 if let Some(watch) = self.awaiting_review_fixes.get_mut(&sid) {
                     watch.started_thinking = true;
                 }
@@ -1421,9 +1431,6 @@ impl App {
                 continue;
             }
 
-            if agent == AgentKind::Antigravity {
-                pending_inputs_changed |= self.sync_antigravity_permission(&sid, false);
-            }
             if was_thinking && !is_thinking {
                 // Agent-agnostic completion signal, mirroring the pending-input
                 // fallback below: a session that stops working has finished a

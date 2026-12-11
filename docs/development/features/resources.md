@@ -33,7 +33,9 @@ resources/
    - `Approved` — an upstream gate already cleared this start.
    - `Ask(PendingStart)` — park in `AppMode::ConfirmResourceStart`,
      replayed by `confirm_pending_start()`. Used by the dashboard start,
-     session adds, `enter_view`, and `switch_view_to_feature`.
+     session adds, `enter_view`, and `switch_view_to_feature`. When an edit
+     review opens a stopped feature from the notification picker, the parked
+     start carries the selected request through confirmation.
    - `Warn(&str)` — toast and proceed, for flows whose resume state lives
      in the `AppMode` the dialog would replace (TODO spawn, PR triage,
      final review, saved-transcript pickers).

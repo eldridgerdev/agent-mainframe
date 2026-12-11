@@ -183,15 +183,8 @@ impl App {
         if let AppMode::BrowsingPath(mut state) = browse {
             state.create_state.path = path;
             state.create_state.step = CreateProjectStep::Path;
-            let (agent, agent_index) = self.normalize_agent_for_project_path(
-                &PathBuf::from(&state.create_state.path),
-                &state.create_state.agent,
-            );
-            state.create_state.agent = agent;
-            state.create_state.agent_index = agent_index;
-            state.create_state.path_is_git =
-                self.probe_path_is_git(&PathBuf::from(&state.create_state.path));
             self.mode = AppMode::CreatingProject(state.create_state);
+            self.refresh_create_project_agent_selection();
         }
     }
 

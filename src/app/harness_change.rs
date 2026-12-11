@@ -41,6 +41,7 @@ impl App {
         ensure_workdir_present(feature)?;
         let repo = project.repo.clone();
         let containerized = project.containerized;
+        next.ensure_container_support(containerized)?;
         anyhow::ensure!(
             self.extension_for_repo(&repo)
                 .allowed_agents()

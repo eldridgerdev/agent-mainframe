@@ -1174,23 +1174,26 @@ impl App {
                     .insert(feature_session_id.clone());
             }
             if let Some(sid) = msg.session_id {
-                self.ipc_thinking_sessions.insert(sid.clone());
+                if msg.antigravity_hook_event.is_none() {
+                    self.ipc_thinking_sessions.insert(sid.clone());
+                }
                 self.touch_feature_for_session(&sid);
             }
             return;
         }
 
         if msg_type == "thinking-stop" {
-            if let Some(feature_session_id) = msg.amf_feature_session_id.as_ref() {
-                self.ipc_thinking_feature_sessions
-                    .remove(feature_session_id);
-            }
-            if let Some(sid) = msg.session_id {
-                self.ipc_thinking_sessions.remove(&sid);
+            if let Some(id) = msg.amf_feature_session_id.as_deref() {
+                self.ipc_thinking_feature_sessions.remove(id);
                 if msg.antigravity_hook_event.as_deref() == Some("Stop") {
-                    self.antigravity_tool_calls.remove(&sid);
-                    self.ipc_tool_sessions.remove(&sid);
+                    self.antigravity_tool_calls.remove(id);
+                    self.ipc_tool_feature_sessions.remove(id);
                 }
+            }
+            if msg.antigravity_hook_event.is_none()
+                && let Some(sid) = msg.session_id
+            {
+                self.ipc_thinking_sessions.remove(&sid);
             }
             return;
         }
@@ -1282,14 +1285,19 @@ impl App {
                 self.ipc_tool_feature_sessions
                     .insert(feature_session_id.clone());
             }
+            let agy = msg.antigravity_hook_event.is_some() || msg.antigravity_tool_call.is_some();
+            if let Some(session_id) = msg.amf_feature_session_id.as_ref()
+                && let Some(id) = msg.antigravity_tool_call.and_then(|call| call.id)
+            {
+                self.antigravity_tool_calls
+                    .entry(session_id.clone())
+                    .or_default()
+                    .insert(id);
+            }
             if let Some(sid) = msg.session_id {
-                if let Some(id) = msg.antigravity_tool_call.and_then(|call| call.id) {
-                    self.antigravity_tool_calls
-                        .entry(sid.clone())
-                        .or_default()
-                        .insert(id);
+                if !agy {
+                    self.ipc_tool_sessions.insert(sid.clone());
                 }
-                self.ipc_tool_sessions.insert(sid.clone());
                 self.touch_feature_for_session(&sid);
                 let label = msg
                     .tool_name
@@ -1321,8 +1329,19 @@ impl App {
 
         if msg_type == "tool-stop" {
             let cwd_path = PathBuf::from(msg.cwd.as_deref().unwrap_or_default());
-            if let Some(feature_session_id) = msg.amf_feature_session_id.as_ref() {
-                self.ipc_tool_feature_sessions.remove(feature_session_id);
+            let agy = msg.antigravity_hook_event.is_some() || msg.antigravity_tool_call.is_some();
+            if let Some(session_id) = msg.amf_feature_session_id.as_deref() {
+                if let Some(id) = msg.antigravity_tool_call.and_then(|call| call.id)
+                    && let Some(calls) = self.antigravity_tool_calls.get_mut(session_id)
+                {
+                    calls.remove(&id);
+                    if calls.is_empty() {
+                        self.antigravity_tool_calls.remove(session_id);
+                    }
+                }
+                if !self.antigravity_tool_calls.contains_key(session_id) {
+                    self.ipc_tool_feature_sessions.remove(session_id);
+                }
             }
             let label = msg
                 .tool_name
@@ -1330,15 +1349,7 @@ impl App {
                 .or(msg.tool.clone())
                 .unwrap_or_default();
             if let Some(sid) = msg.session_id {
-                if let Some(id) = msg.antigravity_tool_call.and_then(|call| call.id)
-                    && let Some(calls) = self.antigravity_tool_calls.get_mut(&sid)
-                {
-                    calls.remove(&id);
-                    if calls.is_empty() {
-                        self.antigravity_tool_calls.remove(&sid);
-                    }
-                }
-                if !self.antigravity_tool_calls.contains_key(&sid) {
+                if !agy {
                     self.ipc_tool_sessions.remove(&sid);
                 }
                 if let Some((codex_session, _)) =
@@ -1983,24 +1994,13 @@ impl App {
                         );
                     }
                     self.selection = Selection::Feature(pi, fi);
-                    if !is_structured_diff_review {
-                        self.pending_inputs.remove(idx);
+                    if is_structured_diff_review {
+                        return self.enter_view_for_edit_review(input, false);
                     }
+                    self.pending_inputs.remove(idx);
                     self.enter_view()?;
                     if input.notification_type == "review-ready" {
                         self.trigger_final_review()?;
-                        return Ok(());
-                    }
-                    if is_structured_diff_review {
-                        if !self.pending_inputs.iter().any(|pending| {
-                            pending.session_id == input.session_id
-                                && pending.notification_type == input.notification_type
-                                && pending.request_id == input.request_id
-                        }) {
-                            self.pending_inputs.push(input.clone());
-                        }
-                        self.open_diff_review_prompt(&input);
-                        let _ = std::fs::remove_file(&input.file_path);
                         return Ok(());
                     }
                     return Ok(());

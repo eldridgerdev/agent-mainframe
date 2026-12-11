@@ -1126,6 +1126,9 @@ impl App {
             return self.add_todos_session_for_picker(pi, fi, label);
         }
 
+        if let Some(agent) = agent_for_session_kind(&kind) {
+            agent.ensure_container_support(self.store.projects[pi].containerized)?;
+        }
         self.ensure_feature_running_for_new_session(pi, fi, StartIntent::Approved)?;
 
         match kind {
@@ -1733,6 +1736,10 @@ impl App {
         harness: Option<AgentKind>,
         intent: StartIntent,
     ) -> Result<(usize, String, String)> {
+        // The caller may pin a harness (e.g. the final review prompts for one);
+        // otherwise fall back to the project's preferred agent.
+        let agent = harness.unwrap_or_else(|| self.store.projects[pi].preferred_agent.clone());
+        agent.ensure_container_support(self.store.projects[pi].containerized)?;
         // This always launches a harness, so the gate runs unconditionally --
         // once, here, covering both the new session and any of the feature's
         // own agents that come up with it.
@@ -1746,9 +1753,6 @@ impl App {
 
         let repo = self.store.projects[pi].repo.clone();
         let containerized = self.store.projects[pi].containerized;
-        // The caller may pin a harness (e.g. the final review prompts for one);
-        // otherwise fall back to the project's preferred agent.
-        let agent = harness.unwrap_or_else(|| self.store.projects[pi].preferred_agent.clone());
         let kind = session_kind_for_agent(&agent);
 
         // Resolve before the mutable borrow of `feature` below.
@@ -2046,6 +2050,10 @@ impl App {
             )
         };
 
+        self.antigravity_tool_calls.remove(&session_id);
+        self.ipc_thinking_feature_sessions.remove(&session_id);
+        self.ipc_tool_feature_sessions.remove(&session_id);
+
         // Reference notes an agent left for this terminal go with it.
         let _ = super::terminal_notes::clear_notes(&workdir, &session_id);
 
@@ -2119,6 +2127,11 @@ impl App {
             .and_then(|f| f.sessions.get_mut(si))
         {
             session.stopped = stopped;
+            if stopped {
+                self.antigravity_tool_calls.remove(&session.id);
+                self.ipc_thinking_feature_sessions.remove(&session.id);
+                self.ipc_tool_feature_sessions.remove(&session.id);
+            }
         }
     }
 
@@ -2390,6 +2403,10 @@ impl App {
                 self.save()?;
             }
             return Ok(false);
+        }
+
+        if let Some(agent) = agent_for_session_kind(&session.kind) {
+            agent.ensure_container_support(self.store.projects[pi].containerized)?;
         }
 
         if session.kind.is_agent_harness()

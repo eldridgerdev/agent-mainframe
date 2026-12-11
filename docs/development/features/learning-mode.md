@@ -86,6 +86,9 @@ option, and answers are pitched at a first-time reader by default. See
   (`LearningRunMode::effective_for` downgrades every Codex request to
   `DeepDive`, since `codex exec` has no no-tools mode), so the label,
   the stored row, and the command always agree.
+- **Harness selection:** Both pickers offer harnesses that support headless
+  answers. The desktop settings action rejects unsupported harnesses, and
+  opening a saved session with an unsupported harness uses the current default.
 - **Execution:** `HeadlessRunner::run(..., restricted = true)` for the
   default answer, `run_read_only` for a deep dive (`D`). Runs are
   non-blocking and several may be in flight: a persistent `mpsc` channel

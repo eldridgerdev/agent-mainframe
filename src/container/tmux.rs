@@ -256,21 +256,9 @@ impl TmuxOps for SandboxTmux {
         resume_id: Option<String>,
         extra_args: Vec<String>,
     ) -> Result<()> {
-        if self.registry.get(session).is_none() {
-            return self.inner.launch_antigravity(
-                session,
-                window,
-                feature_session_id,
-                resume_id,
-                extra_args,
-            );
-        }
-        let mut program = String::from(crate::antigravity::BINARY);
-        if let Some(id) = resume_id {
-            program.push_str(&quoted_args(&crate::antigravity::resume_args(&id)));
-        }
-        program.push_str(&quoted_args(&extra_args));
-        self.sandbox_launch(session, window, feature_session_id, program)
+        AgentKind::Antigravity.ensure_container_support(self.registry.get(session).is_some())?;
+        self.inner
+            .launch_antigravity(session, window, feature_session_id, resume_id, extra_args)
     }
 
     fn run_shell_command(&self, session: &str, window: &str, command: &str) -> Result<()> {

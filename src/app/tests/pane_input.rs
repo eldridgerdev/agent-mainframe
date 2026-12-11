@@ -869,6 +869,65 @@ fn custom_diff_review_notification_marks_new_files_as_added() {
 }
 
 #[test]
+fn notification_picker_opens_only_the_selected_edit_review() {
+    let workdir = TempDir::new().unwrap();
+    let store = store_with_custom_session(workdir.path(), "amf-my-feat");
+    let mut tmux = MockTmuxOps::new();
+    tmux.expect_session_exists().return_const(true);
+    let mut app = App::new_for_test(store, Box::new(tmux), Box::new(MockWorktreeOps::new()));
+    for request in ["first", "second"] {
+        let file_path = workdir.path().join(format!("{request}.json"));
+        std::fs::write(&file_path, "{}").unwrap();
+        app.pending_inputs.push(PendingInput {
+            session_id: "amf-my-feat".into(),
+            cwd: workdir.path().display().to_string(),
+            notification_type: "change-reason".into(),
+            project_name: Some("my-project".into()),
+            feature_name: Some("my-feat".into()),
+            request_id: Some(request.into()),
+            response_file: Some(
+                workdir
+                    .path()
+                    .join(format!("{request}.response"))
+                    .display()
+                    .to_string(),
+            ),
+            proceed_signal: Some(
+                workdir
+                    .path()
+                    .join(format!("{request}.proceed"))
+                    .display()
+                    .to_string(),
+            ),
+            file_path,
+            ..Default::default()
+        });
+    }
+
+    app.mode = AppMode::NotificationPicker(1, None);
+    app.handle_notification_select().unwrap();
+
+    let AppMode::DiffReviewPrompt(review) = &app.mode else {
+        panic!("expected selected review");
+    };
+    assert_eq!(review.request_id.as_deref(), Some("second"));
+    assert!(review.return_to_view.is_some());
+    assert_eq!(app.pending_inputs.len(), 2);
+    assert!(workdir.path().join("first.json").exists());
+    assert!(!workdir.path().join("second.json").exists());
+
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    crate::handlers::diff_review::handle_diff_review_key(
+        &mut app,
+        KeyEvent::new(KeyCode::Char('q'), KeyModifiers::NONE),
+    )
+    .unwrap();
+    assert!(workdir.path().join("second.proceed").exists());
+    assert_eq!(app.pending_inputs.len(), 1);
+    assert_eq!(app.pending_inputs[0].request_id.as_deref(), Some("first"));
+}
+
+#[test]
 fn custom_diff_review_notification_queues_with_toast_from_normal_mode() {
     let workdir = TempDir::new().unwrap();
     let store = store_with_custom_session(workdir.path(), "amf-my-feat");

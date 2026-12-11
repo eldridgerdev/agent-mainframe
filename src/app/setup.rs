@@ -1430,7 +1430,11 @@ fn cleanup_agent_injected_files_with_io(io: &mut SetupIo, workdir: &Path, agent:
         AgentKind::Codex => cleanup_codex_notify_hook_with_io(io, workdir),
         AgentKind::Pi => cleanup_amf_skills_with_io(io, workdir, agent),
         AgentKind::Antigravity => {
-            antigravity::cleanup_hooks_with_io(io, workdir);
+            antigravity::cleanup_hooks_with_io(
+                io,
+                workdir,
+                &crate::project::amf_claude_hooks_dir(),
+            );
             cleanup_amf_skills_with_io(io, workdir, agent);
         }
     }

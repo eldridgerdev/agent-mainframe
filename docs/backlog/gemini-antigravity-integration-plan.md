@@ -303,6 +303,13 @@ implementer agents at once (see the WSL memory limits).
   - Known risk: older AMF builds read an `antigravity` row in the shared
     `amf.db` as Claude (the same precedent as Pi).
 - [x] **Epic 2: Hooks and attention** (P0).
+  - Permission polling follows each feature-session ID to its own pane, including
+    Antigravity windows attached to another harness's feature. Stop hooks
+    report completion only when `fullyIdle` is true.
+  - Setup and cleanup recognize AMF's generated hook in either mode before
+    touching an existing `amf` entry. Setup reports name conflicts and write failures.
+  - Containerized projects exclude Antigravity until their sandbox provides
+    both the CLI and access to the hook scripts.
   - [x] Merge and clean up AMF's named hook. Git-exclude files AMF creates.
     Skip tracked or unparseable files and log that hook status is unavailable.
   - [x] Normalize camelCase payloads, including `conversationId` for resume

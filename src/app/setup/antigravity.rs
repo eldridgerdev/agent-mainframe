@@ -49,7 +49,7 @@ fn command(script: &Path, args: &[&str]) -> serde_json::Value {
 }
 
 /// The `"amf"` hook: events mapped onto the scripts Claude's hooks use.
-fn amf_hook(hooks_dir: &Path, workdir: &Path, diff_review: Option<&str>) -> serde_json::Value {
+fn amf_hook(hooks_dir: &Path, workdir: &Path, vibeless: bool) -> serde_json::Value {
     let script = |name: &str| hooks_dir.join(name);
     let mut hook = serde_json::json!({
         // Every model call. `hook_payload` sets `prompt` only on a turn's
@@ -81,16 +81,16 @@ fn amf_hook(hooks_dir: &Path, workdir: &Path, diff_review: Option<&str>) -> serd
                 "hooks": [command(&script("tool-stop.sh"), &[])]
             }
         ],
-        // Once per turn, `fullyIdle: true`: the turn ended, awaiting review.
+        // hook_payload forwards Stop only when `fullyIdle` is true.
         "Stop": [
             command(&script("thinking-stop.sh"), &[]),
             command(&script("notify.sh"), &[]),
             command(&script("attention.sh"), &["completed"]),
         ],
     });
-    if let Some(script) = diff_review {
+    if vibeless {
         let mut gate = command(
-            Path::new(script),
+            &script("custom-diff-review.sh"),
             &["--antigravity", &workdir.to_string_lossy()],
         );
         gate["timeout"] = serde_json::json!(600);
@@ -103,6 +103,14 @@ fn amf_hook(hooks_dir: &Path, workdir: &Path, diff_review: Option<&str>) -> serd
             }));
     }
     hook
+}
+
+/// Recognize existing AMF installs in either mode. An edited entry is
+/// treated as user-owned, even if it still contains some AMF handlers.
+fn is_amf_hook(value: &serde_json::Value, hooks_dir: &Path, workdir: &Path) -> bool {
+    [false, true]
+        .into_iter()
+        .any(|vibeless| *value == amf_hook(hooks_dir, workdir, vibeless))
 }
 
 /// Whether `relative` is tracked in `workdir`'s repository. AMF never edits
@@ -127,6 +135,8 @@ pub(crate) enum HooksOutcome {
     SkippedTracked,
     /// The existing file is not a JSON object; AMF will not overwrite it.
     SkippedUnreadable,
+    SkippedNameConflict,
+    WriteFailed,
 }
 
 /// Write AMF's hook into `<workdir>/.agents/hooks.json`, preserving every
@@ -153,22 +163,27 @@ pub(super) fn ensure_hooks_with_io(
     if !io.can_write() {
         return HooksOutcome::SkippedUnreadable;
     }
-    // Use the staged AMF script, which supports agy's verdict protocol.
-    let diff_review = hooks_dir.join("custom-diff-review.sh");
-    root[AMF_HOOK_NAME] = amf_hook(
-        hooks_dir,
-        workdir,
-        matches!(mode, VibeMode::Vibeless)
-            .then(|| diff_review.to_string_lossy())
-            .as_deref(),
-    );
-    if let Some(parent) = path.parent() {
-        let _ = io.create_dir_all(parent);
+    if root
+        .get(AMF_HOOK_NAME)
+        .is_some_and(|value| !is_amf_hook(value, hooks_dir, workdir))
+    {
+        return HooksOutcome::SkippedNameConflict;
     }
-    let _ = io.write(
-        &path,
-        serde_json::to_string_pretty(&root).unwrap_or_default() + "\n",
-    );
+    root[AMF_HOOK_NAME] = amf_hook(hooks_dir, workdir, matches!(mode, VibeMode::Vibeless));
+    if let Some(parent) = path.parent()
+        && io.create_dir_all(parent).is_err()
+    {
+        return HooksOutcome::WriteFailed;
+    }
+    if io
+        .write(
+            &path,
+            serde_json::to_string_pretty(&root).unwrap_or_default() + "\n",
+        )
+        .is_err()
+    {
+        return HooksOutcome::WriteFailed;
+    }
     // Hide only a file AMF created. A user's own untracked hooks file stays
     // visible to `git status`, with AMF's key merged in.
     if !existed {
@@ -184,7 +199,7 @@ pub(super) fn ensure_hooks_with_io(
 }
 
 /// Remove AMF's hook, and the file when nothing else is left in it.
-pub(super) fn cleanup_hooks_with_io(io: &mut SetupIo, workdir: &Path) {
+pub(super) fn cleanup_hooks_with_io(io: &mut SetupIo, workdir: &Path, hooks_dir: &Path) {
     if is_tracked(workdir, HOOKS_FILE) {
         return;
     }
@@ -195,9 +210,13 @@ pub(super) fn cleanup_hooks_with_io(io: &mut SetupIo, workdir: &Path) {
     let Ok(serde_json::Value::Object(mut root)) = serde_json::from_str(&text) else {
         return;
     };
-    if root.remove(AMF_HOOK_NAME).is_none() {
+    if !root
+        .get(AMF_HOOK_NAME)
+        .is_some_and(|value| is_amf_hook(value, hooks_dir, workdir))
+    {
         return;
     }
+    root.remove(AMF_HOOK_NAME);
     if root.is_empty() {
         let _ = io.remove_file(&path);
     } else {
@@ -283,8 +302,46 @@ mod tests {
     }
 
     #[test]
+    fn user_hook_with_amf_name_survives_setup_and_cleanup() {
+        let workspace = tempfile::tempdir().unwrap();
+        let hooks_dir = Path::new("/opt/amf hooks");
+        let path = workspace.path().join(HOOKS_FILE);
+        std::fs::create_dir(path.parent().unwrap()).unwrap();
+        let content = r#"{"amf":{"Stop":[{"type":"command","command":"./my-hook.sh"}]}}"#;
+        std::fs::write(&path, content).unwrap();
+        let mut io = SetupIo::default();
+
+        assert_eq!(
+            ensure_hooks_with_io(&mut io, workspace.path(), hooks_dir, &VibeMode::Vibeless),
+            HooksOutcome::SkippedNameConflict,
+        );
+        cleanup_hooks_with_io(&mut io, workspace.path(), hooks_dir);
+        assert_eq!(std::fs::read_to_string(path).unwrap(), content);
+    }
+
+    #[test]
+    fn failed_write_is_reported_with_default_setup_io() {
+        let workspace = tempfile::tempdir().unwrap();
+        std::os::unix::fs::symlink(
+            workspace.path().join("missing"),
+            workspace.path().join(".agents"),
+        )
+        .unwrap();
+
+        assert_eq!(
+            ensure_hooks_with_io(
+                &mut SetupIo::default(),
+                workspace.path(),
+                Path::new("/opt/amf hooks"),
+                &VibeMode::Vibe,
+            ),
+            HooksOutcome::WriteFailed,
+        );
+    }
+
+    #[test]
     fn hook_commands_quote_script_paths_and_arguments() {
-        let hook = amf_hook(Path::new("/opt/amf hooks"), Path::new("/repo"), None);
+        let hook = amf_hook(Path::new("/opt/amf hooks"), Path::new("/repo"), false);
         let stop = hook["Stop"].as_array().unwrap();
         assert_eq!(
             stop[2]["command"],

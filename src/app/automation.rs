@@ -917,8 +917,15 @@ impl App {
             .preferred_agent
             .clone()
             .unwrap_or_else(|| self.default_project_preferred_agent());
-        let (preferred_agent, _) =
+        let (mut preferred_agent, _) =
             self.normalize_agent_for_project_path(&project_path, &preferred_agent);
+        if request.containerized && !preferred_agent.supports_containerized() {
+            preferred_agent = self
+                .allowed_agents_for_project_path(&project_path)
+                .into_iter()
+                .find(AgentKind::supports_containerized)
+                .unwrap_or_default();
+        }
 
         if request.dry_run {
             let message = format!("Dry run: would create project '{}'", request.project_name);

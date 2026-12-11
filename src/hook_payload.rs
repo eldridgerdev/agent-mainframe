@@ -91,6 +91,13 @@ pub fn build_payload(stdin: &str, env: &HookEnv, options: &NotifyOptions) -> Opt
         // session identity, which is enough for the dashboard to act on.
         _ => Map::new(),
     };
+    // agy can emit Stop between continuations. Suppress every Stop
+    // notification, including file fallbacks, until the turn is fully idle.
+    if payload.get("hookEventName").and_then(Value::as_str) == Some("Stop")
+        && payload.get("fullyIdle").and_then(Value::as_bool) != Some(true)
+    {
+        return None;
+    }
     normalize_antigravity_fields(&mut payload);
 
     // The harness's own session id, kept under a distinct key so it survives
@@ -414,6 +421,28 @@ mod tests {
         NotifyOptions {
             event_type: Some(event_type.to_string()),
             ..Default::default()
+        }
+    }
+
+    #[test]
+    fn antigravity_stop_notifications_require_a_fully_idle_turn() {
+        let env = HookEnv {
+            amf_session: Some("amf-feature".into()),
+            ..Default::default()
+        };
+        for event_type in [None, Some("thinking-stop"), Some("attention")] {
+            let options = NotifyOptions {
+                event_type: event_type.map(str::to_string),
+                ..Default::default()
+            };
+            for (idle, expected) in [
+                ("", false),
+                (",\"fullyIdle\":false", false),
+                (",\"fullyIdle\":true", true),
+            ] {
+                let stdin = format!(r#"{{"hookEventName":"Stop"{idle}}}"#);
+                assert_eq!(build_payload(&stdin, &env, &options).is_some(), expected);
+            }
         }
     }
 

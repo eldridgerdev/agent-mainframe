@@ -9,6 +9,7 @@ mod design_review_developer;
 mod design_review_ladder;
 mod design_review_packet;
 mod design_review_refine;
+mod design_review_restart;
 mod design_review_room;
 mod design_review_rounds;
 mod editor_lifecycle;

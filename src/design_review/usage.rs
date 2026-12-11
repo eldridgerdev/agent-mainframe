@@ -400,10 +400,62 @@ pub const CALL_COLUMNS: [&str; 7] = [
 
 /// The header's one-line total: dollars, or `—` when the ledger has no cost.
 pub fn header_total(rows: &[UsageRow]) -> String {
+    current_cost(rows).map_or_else(|| "—".to_string(), money)
+}
+
+fn current_cost(rows: &[UsageRow]) -> Option<f64> {
     let all: Vec<&UsageRow> = rows.iter().collect();
-    UsageStats::of(&all)
-        .cost
-        .map_or_else(|| "—".to_string(), money)
+    UsageStats::of(&all).cost
+}
+
+/// Spend on a feature's earlier reviews, archived by "start a new review".
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct EarlierSpend {
+    /// How many reviews were archived.
+    pub reviews: usize,
+    /// Their summed cost; `None` when no archived call had a cost.
+    pub cost: Option<f64>,
+}
+
+impl EarlierSpend {
+    /// The cost of this review plus the earlier ones.
+    fn all(&self, rows: &[UsageRow]) -> Option<f64> {
+        match (current_cost(rows), self.cost) {
+            (None, None) => None,
+            (a, b) => Some(a.unwrap_or(0.0) + b.unwrap_or(0.0)),
+        }
+    }
+}
+
+fn money_or_dash(cost: Option<f64>) -> String {
+    cost.map_or_else(|| "—".to_string(), money)
+}
+
+/// The header's cost: this review's, and with earlier reviews also the total
+/// across all of them.
+pub fn header_totals(rows: &[UsageRow], earlier: &EarlierSpend) -> String {
+    if earlier.reviews == 0 {
+        return header_total(rows);
+    }
+    format!(
+        "{} this review · {} all reviews",
+        header_total(rows),
+        money_or_dash(earlier.all(rows))
+    )
+}
+
+/// The Usage tab's line comparing this review with the earlier ones, or
+/// `None` when there were none. The table itself lists this review's calls.
+pub fn review_totals_line(rows: &[UsageRow], earlier: &EarlierSpend) -> Option<String> {
+    (earlier.reviews > 0).then(|| {
+        format!(
+            "This review: {}  ·  Earlier reviews ({}): {}  ·  All reviews: {}",
+            header_total(rows),
+            earlier.reviews,
+            money_or_dash(earlier.cost),
+            money_or_dash(earlier.all(rows)),
+        )
+    })
 }
 
 #[cfg(test)]
@@ -447,6 +499,32 @@ mod tests {
             cached,
             row("scribe", "unexplained", "haiku", 200, 20, 0.0),
         ]
+    }
+
+    #[test]
+    fn earlier_reviews_add_a_total_beside_this_review() {
+        let rows = vec![row("staff", "brief", "m", 10, 10, 1.25)];
+        let none = EarlierSpend::default();
+        assert_eq!(header_totals(&rows, &none), "$1.25");
+        assert_eq!(review_totals_line(&rows, &none), None);
+
+        let earlier = EarlierSpend {
+            reviews: 2,
+            cost: Some(3.0),
+        };
+        assert_eq!(
+            header_totals(&rows, &earlier),
+            "$1.25 this review · $4.25 all reviews"
+        );
+        assert_eq!(
+            review_totals_line(&rows, &earlier).unwrap(),
+            "This review: $1.25  ·  Earlier reviews (2): $3.00  ·  All reviews: $4.25"
+        );
+        // A fresh review with no calls yet still shows the earlier spend.
+        assert_eq!(
+            header_totals(&[], &earlier),
+            "— this review · $3.00 all reviews"
+        );
     }
 
     #[test]

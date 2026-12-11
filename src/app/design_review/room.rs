@@ -39,6 +39,37 @@ pub enum RoomTab {
     Usage,
 }
 
+/// The Agenda tab's box that `j`/`k` act on. `h`/`l` move between them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum RoomPane {
+    /// `j`/`k` move the agenda selection.
+    #[default]
+    Agenda,
+    /// `j`/`k` scroll the item's content.
+    Content,
+    /// `j`/`k` scroll the item's thread.
+    Thread,
+}
+
+impl RoomPane {
+    /// The next box in reading order (agenda, content, thread), wrapping.
+    pub fn next(self) -> Self {
+        match self {
+            Self::Agenda => Self::Content,
+            Self::Content => Self::Thread,
+            Self::Thread => Self::Agenda,
+        }
+    }
+
+    pub fn prev(self) -> Self {
+        match self {
+            Self::Agenda => Self::Thread,
+            Self::Content => Self::Agenda,
+            Self::Thread => Self::Content,
+        }
+    }
+}
+
 /// What the text prompt at the bottom is collecting.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InputKind {
@@ -92,6 +123,8 @@ pub struct RoomInput {
 /// tab opens and on `r`.
 pub struct UsageTabState {
     pub rows: Vec<UsageRow>,
+    /// Spend on the feature's earlier, archived reviews.
+    pub earlier: crate::design_review::usage::EarlierSpend,
     pub grouping: Grouping,
     /// Selected row of the group table (the total row is not selectable).
     pub selected: usize,
@@ -107,6 +140,7 @@ impl UsageTabState {
     pub fn new() -> Self {
         Self {
             rows: Vec::new(),
+            earlier: Default::default(),
             grouping: Grouping::default(),
             selected: 0,
             drill: None,
@@ -169,6 +203,8 @@ pub struct DesignReviewRoom {
     /// Lines the thread is scrolled up from its end.
     pub thread_scroll: usize,
     pub tab: RoomTab,
+    /// The Agenda tab's focused box.
+    pub focus: RoomPane,
     pub input: Option<RoomInput>,
     pub help_open: bool,
     pub usage: UsageTabState,
@@ -186,6 +222,14 @@ pub struct DesignReviewRoom {
     pub developer_pricing: bool,
     /// A priced developer ask waiting for its confirm key.
     pub developer_confirm: Option<DeveloperAsk>,
+    /// The feature's merged pull request, when this review predates its
+    /// merge and has not been archived for it: the room offers a new review.
+    pub merged_pr: Option<u32>,
+    /// `N` asked to start a new review; waiting for its confirm key.
+    pub restart_confirm: bool,
+    /// The new review is confirmed and waits for the calls in flight to
+    /// report, so their rows land in the review they were made for.
+    pub restart_waiting: bool,
     /// The git snapshot the room opened with: re-deriving the agenda and the
     /// presenter's linked hunks read it.
     pub(crate) snapshot: RoomSnapshot,
@@ -495,9 +539,14 @@ impl App {
         let feature_id = feature.id.clone();
         let workdir = feature.workdir.clone();
         let previous_head = self.design_review_previous_head(&feature_id);
+        let review_base = self.design_review_fresh_base(&feature_id);
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
-            let _ = tx.send(load_room_snapshot(&workdir, previous_head.as_deref()));
+            let _ = tx.send(load_room_snapshot(
+                &workdir,
+                previous_head.as_deref(),
+                review_base.as_deref(),
+            ));
         });
         self.design_review_opening = Some(DesignReviewOpening { feature_id, rx });
         self.push_toast_info("Reading the diff for Design Review…");
@@ -602,7 +651,8 @@ impl App {
         self.expire_design_review_windows(pi, fi, chrono::Utc::now());
         let snapshot = snapshot.unwrap_or_else(|| {
             let previous_head = self.design_review_previous_head(&feature_id);
-            load_room_snapshot(&workdir, previous_head.as_deref())
+            let review_base = self.design_review_fresh_base(&feature_id);
+            load_room_snapshot(&workdir, previous_head.as_deref(), review_base.as_deref())
         });
 
         let round = match self.ensure_design_review_round(&project_id, &feature_id, &snapshot) {
@@ -653,7 +703,12 @@ impl App {
             }
         };
 
-        let cost_total = usage::header_total(&usage_rows);
+        let earlier = self
+            .db
+            .as_ref()
+            .and_then(|db| db.design_review_archived_spend(&feature_id).ok())
+            .unwrap_or_default();
+        let cost_total = usage::header_totals(&usage_rows, &earlier);
         label_usage_items(&mut usage_rows, &items);
         let packet = self.design_review_packet_status(&feature_id);
         let mut room = DesignReviewRoom {
@@ -681,10 +736,12 @@ impl App {
             diagrams: Default::default(),
             thread_scroll: 0,
             tab: RoomTab::Agenda,
+            focus: RoomPane::Agenda,
             input: None,
             help_open: false,
             usage: UsageTabState {
                 rows: usage_rows,
+                earlier,
                 ..UsageTabState::new()
             },
             cost_total,
@@ -693,8 +750,12 @@ impl App {
             developer_batch: Vec::new(),
             developer_pricing: false,
             developer_confirm: None,
+            merged_pr: None,
+            restart_confirm: false,
+            restart_waiting: false,
             snapshot,
         };
+        room.merged_pr = self.design_review_merged_offer(&room.feature_id);
         // Resume at the first item still waiting on the reviewer.
         room.selected = room
             .items
@@ -705,6 +766,21 @@ impl App {
         self.mode = AppMode::DesignReview(Box::new(room));
         self.design_review_load_selected();
         true
+    }
+
+    /// A fresh review's stored base: round 1's base commit, when the
+    /// feature has an archived review (it started from "start a new
+    /// review"). `None` uses the automatic base.
+    pub(crate) fn design_review_fresh_base(&self, feature_id: &str) -> Option<String> {
+        let db = self.db.as_ref()?;
+        if !db.design_review_has_archive(feature_id, None).ok()? {
+            return None;
+        }
+        db.design_review_rounds(feature_id)
+            .ok()?
+            .into_iter()
+            .find(|round| round.round == 1)?
+            .base_commit
     }
 
     /// The last round's head commit when a new round may start (it was sent
@@ -1004,6 +1080,32 @@ impl App {
     pub fn design_review_scroll_thread(&mut self, delta: isize) {
         if let Some(room) = self.design_review_room_mut() {
             room.thread_scroll = room.thread_scroll.saturating_add_signed(delta);
+        }
+    }
+
+    /// Move the Agenda tab's focus to the next (`forward`) or previous box.
+    pub fn design_review_cycle_focus(&mut self, forward: bool) {
+        if let Some(room) = self.design_review_room_mut() {
+            room.focus = if forward {
+                room.focus.next()
+            } else {
+                room.focus.prev()
+            };
+        }
+    }
+
+    /// `j`/`k` (and the paging keys) on the focused box: `delta` rows down,
+    /// negative for up. The agenda moves its selection; content and thread
+    /// scroll.
+    pub fn design_review_focused_move(&mut self, delta: isize) {
+        let Some(focus) = self.design_review_room_mut().map(|room| room.focus) else {
+            return;
+        };
+        match focus {
+            RoomPane::Agenda => self.design_review_move(delta),
+            RoomPane::Content => self.design_review_scroll_content(delta),
+            // The thread counts from its end, so down is towards zero.
+            RoomPane::Thread => self.design_review_scroll_thread(-delta),
         }
     }
 

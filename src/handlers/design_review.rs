@@ -1,25 +1,26 @@
 //! Key handling for the Design Review room. Layers swallow keys in the order
-//! help, text prompt, escalation confirm (presenter, then developer), then
-//! the active tab, so a stray `q` cannot close the room while a note is half
-//! typed.
+//! help, text prompt, escalation confirm (presenter), new-review wait and confirm,
+//! developer pricing and confirm, then the active tab, so a stray `q` cannot
+//! close the room while a note is half typed.
 
 use anyhow::Result;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::app::design_review::presenter::LadderLevel;
-use crate::app::design_review::room::{InputKind, RoomTab};
+use crate::app::design_review::room::{InputKind, RoomPane, RoomTab};
 use crate::app::{App, AppMode};
 
-/// Lines the paging keys move the content pane.
+/// Lines the paging keys scroll a box.
 const PAGE_STEP: isize = 10;
 
 pub fn handle_design_review_key(app: &mut App, key: KeyEvent) -> Result<()> {
-    let (help_open, typing, confirming, tab, drilled, pricing, asking) = match &app.mode {
+    let (help_open, typing, confirming, tab, focus, drilled, pricing, asking) = match &app.mode {
         AppMode::DesignReview(room) => (
             room.help_open,
             room.input.is_some(),
             room.confirm.is_some(),
             room.tab,
+            room.focus,
             room.usage.drill.is_some(),
             room.developer_pricing,
             room.developer_confirm.is_some(),
@@ -28,6 +29,8 @@ pub fn handle_design_review_key(app: &mut App, key: KeyEvent) -> Result<()> {
     };
 
     let finishing = matches!(&app.mode, AppMode::DesignReview(room) if room.finish.is_some());
+    let restarting = matches!(&app.mode, AppMode::DesignReview(room) if room.restart_confirm);
+    let restart_waiting = matches!(&app.mode, AppMode::DesignReview(room) if room.restart_waiting);
     if finishing && !help_open {
         handle_finish_key(app, key);
         return Ok(());
@@ -54,6 +57,27 @@ pub fn handle_design_review_key(app: &mut App, key: KeyEvent) -> Result<()> {
             KeyCode::Char('y') | KeyCode::Enter => app.design_review_confirm_escalation(),
             KeyCode::Esc | KeyCode::Char('n') | KeyCode::Char('q') => {
                 app.design_review_cancel_escalation()
+            }
+            _ => {}
+        }
+        return Ok(());
+    }
+
+    // Starting a new review: one key archives this one, Esc/n/q keeps it.
+    // A confirmed new review waits for the calls in flight: Esc keeps this
+    // review, the rest wait.
+    if restart_waiting {
+        if matches!(key.code, KeyCode::Esc | KeyCode::Char('q')) {
+            app.design_review_cancel_restart_wait();
+        }
+        return Ok(());
+    }
+
+    if restarting {
+        match key.code {
+            KeyCode::Char('y') | KeyCode::Enter => app.design_review_confirm_restart(),
+            KeyCode::Esc | KeyCode::Char('n') | KeyCode::Char('q') => {
+                app.design_review_cancel_restart()
             }
             _ => {}
         }
@@ -90,16 +114,14 @@ pub fn handle_design_review_key(app: &mut App, key: KeyEvent) -> Result<()> {
         (_, KeyCode::Char('u')) if !ctrl => app.design_review_set_tab(RoomTab::Usage),
 
         (RoomTab::Agenda, KeyCode::Esc | KeyCode::Char('q')) => app.close_design_review(),
-        (RoomTab::Agenda, KeyCode::Char('j') | KeyCode::Down) => app.design_review_move(1),
-        (RoomTab::Agenda, KeyCode::Char('k') | KeyCode::Up) => app.design_review_move(-1),
-        (RoomTab::Agenda, KeyCode::PageDown) => app.design_review_scroll_content(PAGE_STEP),
-        (RoomTab::Agenda, KeyCode::PageUp) => app.design_review_scroll_content(-PAGE_STEP),
-        (RoomTab::Agenda, KeyCode::Char('d')) if ctrl => {
-            app.design_review_scroll_content(PAGE_STEP)
-        }
-        (RoomTab::Agenda, KeyCode::Char('u')) if ctrl => {
-            app.design_review_scroll_content(-PAGE_STEP)
-        }
+        (RoomTab::Agenda, KeyCode::Char('l')) => app.design_review_cycle_focus(true),
+        (RoomTab::Agenda, KeyCode::Char('h')) => app.design_review_cycle_focus(false),
+        (RoomTab::Agenda, KeyCode::Char('j') | KeyCode::Down) => app.design_review_focused_move(1),
+        (RoomTab::Agenda, KeyCode::Char('k') | KeyCode::Up) => app.design_review_focused_move(-1),
+        (RoomTab::Agenda, KeyCode::PageDown) => page(app, focus, PAGE_STEP),
+        (RoomTab::Agenda, KeyCode::PageUp) => page(app, focus, -PAGE_STEP),
+        (RoomTab::Agenda, KeyCode::Char('d')) if ctrl => page(app, focus, PAGE_STEP),
+        (RoomTab::Agenda, KeyCode::Char('u')) if ctrl => page(app, focus, -PAGE_STEP),
         (RoomTab::Agenda, KeyCode::Char(']')) => app.design_review_scroll_thread(-3),
         (RoomTab::Agenda, KeyCode::Char('[')) => app.design_review_scroll_thread(3),
         (RoomTab::Agenda, KeyCode::Left | KeyCode::Right | KeyCode::Char('H' | 'L')) => {
@@ -122,6 +144,7 @@ pub fn handle_design_review_key(app: &mut App, key: KeyEvent) -> Result<()> {
         }
         (RoomTab::Agenda, KeyCode::Char('3')) => app.design_review_toggle_developer_mark(),
         (RoomTab::Agenda, KeyCode::Char('D')) => app.design_review_begin_developer_ask(),
+        (RoomTab::Agenda, KeyCode::Char('N')) => app.design_review_begin_restart(),
         (RoomTab::Agenda, KeyCode::Char('o') | KeyCode::Enter) => app.design_review_open_files(),
 
         (RoomTab::Usage, KeyCode::Esc) => {
@@ -145,6 +168,16 @@ pub fn handle_design_review_key(app: &mut App, key: KeyEvent) -> Result<()> {
         _ => {}
     }
     Ok(())
+}
+
+/// A page of the focused box. With the agenda focused it pages the content,
+/// as it did before the boxes took focus, since a page of agenda items is
+/// rarely wanted.
+fn page(app: &mut App, focus: RoomPane, delta: isize) {
+    match focus {
+        RoomPane::Agenda | RoomPane::Content => app.design_review_scroll_content(delta),
+        RoomPane::Thread => app.design_review_scroll_thread(-delta),
+    }
 }
 
 /// Keys while the finish flow (destination, confirmation) is open.

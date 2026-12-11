@@ -31,8 +31,11 @@ pub(crate) struct GatheredInputs {
 /// Load the branch diff against its resolved base, the commit subjects since
 /// the base, the base's directories and the plan excerpt. Blocking: run it on
 /// a worker thread.
-pub(crate) fn gather(workdir: &Path) -> Result<GatheredInputs, String> {
-    let snapshot = crate::diff::load_snapshot(workdir, None, false)
+/// `review_base` is a fresh review's stored base
+/// ([`super::snapshot::effective_base`]).
+pub(crate) fn gather(workdir: &Path, review_base: Option<&str>) -> Result<GatheredInputs, String> {
+    let base = super::snapshot::effective_base(workdir, review_base);
+    let snapshot = crate::diff::load_snapshot(workdir, base.as_deref(), false)
         .map_err(|err| format!("cannot load the diff: {err}"))?;
     let base = crate::diff::ResolvedBase {
         branch: snapshot.branch.clone(),

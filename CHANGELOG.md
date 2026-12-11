@@ -12,6 +12,42 @@ are tagged.
 
 _No unreleased changes yet._
 
+## [v0.56.0] - 2026-12-11
+
+### Added
+
+- **Antigravity session sidebar (TUI and GUI).** Viewing an Antigravity
+  session now opens the full agent sidebar with status, active model,
+  per-session token usage and cost, 5-hour and weekly quota bars, context
+  window usage and fresh-context hints, latest prompt, plan, terminal notes,
+  issue, PR triage, work and diff-review state, summary, in-session step
+  checklist, and active AMF TODOs.
+- **Antigravity usage on the dashboard.** The dashboard usage bar now cycles
+  an `[antigravity]` view showing 5-hour and weekly quota limits alongside
+  today's message and token totals whenever Antigravity usage is present, and
+  feature and session rows show Antigravity token totals and context
+  percentages.
+- **Antigravity saved session picker and recovery.** Press `S` on an
+  Antigravity feature or session to browse and resume earlier conversations
+  for that workspace, or recover a stopped Antigravity session in the GUI.
+
+### Changed
+
+- **Cleaner TUI agent sidebar outline.** Removed the outer harness sidebar
+  title label from the TUI sidebar border while keeping the outline box.
+
+### Fixed
+
+- Antigravity sessions no longer fall back to reading Claude prompt history
+  in shared workspaces, and pending Antigravity diff reviews no longer show a
+  generic `?` input marker on dashboard feature rows.
+
+### Migration
+
+- No migration is required. Sign in to the `agy` CLI on the host to populate
+  Antigravity quota bars; transcript-derived usage, context, and session
+  recovery work automatically for new and existing Antigravity sessions.
+
 ## [v0.55.0] - 2026-12-11
 
 ### Added

@@ -85,7 +85,7 @@ pub(crate) const SCROLLBAR_WIDTH: u16 = 1;
 
 pub(crate) use crate::app::agent_sidebar::AgentSidebarData;
 use crate::app::agent_sidebar::{
-    SidebarSectionKind, SidebarTone, parse_usage_bar_line, sidebar_section_bodies, sidebar_title,
+    SidebarSectionKind, SidebarTone, parse_usage_bar_line, sidebar_section_bodies,
     sidebar_value_tone,
 };
 
@@ -617,24 +617,11 @@ fn draw_agent_sidebar(
         return;
     }
 
-    let (agent_kind, title, title_color) = data
-        .map(|data| {
-            let (title, color) = sidebar_title_and_color(&data.agent_kind, theme);
-            (data.agent_kind.clone(), title, color)
-        })
-        .unwrap_or_else(|| {
-            let kind = fallback_agent_kind;
-            let (title, color) = sidebar_title_and_color(&kind, theme);
-            (kind, title, color)
-        });
+    let agent_kind = data
+        .map(|data| data.agent_kind.clone())
+        .unwrap_or(fallback_agent_kind);
 
     let block = Block::default()
-        .title(Span::styled(
-            format!(" {title} "),
-            Style::default()
-                .fg(title_color)
-                .add_modifier(Modifier::BOLD),
-        ))
         .borders(Borders::ALL)
         .style(Style::default().bg(theme.effective_bg()))
         .border_style(Style::default().fg(theme.border.to_color()));
@@ -832,18 +819,6 @@ fn sidebar_sections(data: &AgentSidebarData, section_width: u16) -> Vec<SidebarS
             }
         })
         .collect()
-}
-
-fn sidebar_title_and_color(agent_kind: &SessionKind, theme: &Theme) -> (&'static str, Color) {
-    let color = match agent_kind {
-        SessionKind::Claude => theme.session_icon_claude.to_color(),
-        SessionKind::Codex => theme.session_icon_codex.to_color(),
-        SessionKind::Opencode => theme.session_icon_opencode.to_color(),
-        SessionKind::Pi => theme.primary.to_color(),
-        SessionKind::Antigravity => theme.secondary.to_color(),
-        _ => theme.border.to_color(),
-    };
-    (sidebar_title(agent_kind), color)
 }
 
 fn sidebar_section_color(title: &str, theme: &Theme) -> Color {
@@ -2269,7 +2244,8 @@ mod tests {
         let buffer = terminal.backend().buffer();
         let rendered: String = buffer.content().iter().map(|cell| cell.symbol()).collect();
 
-        assert!(rendered.contains("Claude Sidebar"));
+        assert!(!rendered.contains("Claude Sidebar"));
+        assert!(rendered.contains('┌'));
         assert!(rendered.contains("Sidebar ready."));
         assert!(rendered.contains("Waiting for input"));
         assert!(rendered.contains("Resume the task."));
@@ -2421,7 +2397,8 @@ mod tests {
         let buffer = terminal.backend().buffer();
         let rendered: String = buffer.content().iter().map(|cell| cell.symbol()).collect();
 
-        assert!(rendered.contains("Codex Sidebar"));
+        assert!(!rendered.contains("Codex Sidebar"));
+        assert!(rendered.contains('┌'));
         assert!(rendered.contains("Codex sidebar ready."));
         assert!(rendered.contains("Continue the"));
     }
@@ -3034,7 +3011,7 @@ mod tests {
     }
 
     #[test]
-    fn codex_sidebar_without_data_keeps_codex_title_and_skips_placeholder_sections() {
+    fn codex_sidebar_without_data_keeps_outline_and_skips_placeholder_sections() {
         let backend = TestBackend::new(120, 24);
         let mut terminal = Terminal::new(backend).unwrap();
         let view = sample_view(crate::project::SessionKind::Codex);
@@ -3060,7 +3037,8 @@ mod tests {
         let buffer = terminal.backend().buffer();
         let rendered: String = buffer.content().iter().map(|cell| cell.symbol()).collect();
 
-        assert!(rendered.contains("Codex Sidebar"));
+        assert!(rendered.contains('┌'));
+        assert!(!rendered.contains("Codex Sidebar"));
         assert!(!rendered.contains("Claude Sidebar"));
         assert!(!rendered.contains("Status"));
         assert!(!rendered.contains("Prompt"));

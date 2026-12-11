@@ -1,6 +1,6 @@
 # Gemini / Antigravity harness integration
 
-- **Status:** In progress (Phase 0 spike and Epics 1–2 done)
+- **Status:** In progress (Phase 0 spike and Epics 1–2, 5 done)
 - **Owner:** unassigned
 - **Relates to:** `AgentKind` (`src/project.rs:107`), hook setup
   (`src/app/setup.rs:1472`), `HeadlessRunner` (`src/headless.rs`),
@@ -341,10 +341,11 @@ implementer agents at once (see the WSL memory limits).
   - [ ] `agent_skills_dir` gets `.agents/skills`.
   - [ ] AGENTS.md plan block.
   - [ ] Screenshot rule file.
-- [ ] **Epic 5: Sessions, transcripts and usage** (P2).
-  - [ ] `brain/` scan for the picker and sidebar.
-  - [ ] Transcript parser for title, latest prompt and context %.
-  - [ ] `token_tracking` provider and `context_collectors` entry.
+- [x] **Epic 5: Sessions, transcripts and usage** (P2).
+  - [x] `conversation_summaries.db` + `brain/` reader (`src/antigravity_sessions.rs`) for the `S` saved-session picker, GUI session recovery, and sidebar.
+  - [x] Transcript parser for title, latest prompt, model, `update_steps` todos, and context %.
+  - [x] `token_tracking` provider, `context_collectors` entry, `fswatch` root, `agy usage --json` 5h/weekly quota windows, dashboard usage bar (`[antigravity]`), and TUI/GUI `antigravity_sidebar()` parity.
+- [ ] **Follow-up (Viewing-mode refresh while waiting on agents):** When viewing an active Antigravity session waiting on subagents/tools with no user input, elapsed timers only update on keypress; investigate raising the active-view pane refresh cadence without hurting background/idle perf.
 - [ ] **Epic 6: Models** (P2). `agy models` discovery with base slugs,
   and `model_evidence` notes.
 - [ ] **Epic 7: Docs** (P1, alongside the epics).

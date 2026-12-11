@@ -9,12 +9,13 @@ use crate::token_tracking::SessionTokenUsage;
 use chrono::{DateTime, TimeZone, Utc};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const CLAUDE_DEFAULT_CONTEXT_LIMIT: u64 = 900_000;
+const ANTIGRAVITY_DEFAULT_CONTEXT_LIMIT: u64 = 1_000_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ContextUnavailableReason {
@@ -323,6 +324,70 @@ impl SessionContextCollector {
         ))
     }
 
+    fn collect_antigravity(&self, target: &ContextCollectionTarget<'_>) -> ContextCollectionResult {
+        let Some(home) = self.home_dir.as_deref() else {
+            return self.fallback(target, FallbackFormula::Antigravity);
+        };
+        let base_dir = home.join(".gemini").join("antigravity-cli");
+        self.collect_antigravity_in(&base_dir, target)
+    }
+
+    pub(crate) fn collect_antigravity_in(
+        &self,
+        base_dir: &Path,
+        target: &ContextCollectionTarget<'_>,
+    ) -> ContextCollectionResult {
+        let conversation_id = target.conversation_id.map(str::to_string).or_else(|| {
+            let excluded: HashSet<String> =
+                target.excluded_conversation_ids.iter().cloned().collect();
+            crate::antigravity_sessions::discover_conversation_for_workdir_in(
+                base_dir,
+                target.workdir,
+                target.session_created_at.timestamp(),
+                &excluded,
+            )
+        });
+
+        let Some(conversation_id) = conversation_id else {
+            return self.fallback(target, FallbackFormula::Antigravity);
+        };
+
+        let Some(reading) =
+            crate::antigravity_sessions::read_latest_context_usage_in(base_dir, &conversation_id)
+        else {
+            let reason =
+                if crate::antigravity_sessions::transcript_path_in(base_dir, &conversation_id)
+                    .is_some()
+                {
+                    ContextUnavailableReason::MalformedTelemetry
+                } else if target.conversation_id.is_some() {
+                    ContextUnavailableReason::MissingTelemetry
+                } else {
+                    ContextUnavailableReason::MissingSession
+                };
+            return self.fallback_or(target, FallbackFormula::Antigravity, reason);
+        };
+
+        let context_limit = target.fallback_context_limit.unwrap_or_else(|| {
+            crate::antigravity_sessions::default_context_window_for_model(reading.model.as_deref())
+        });
+        let sampled_at = reading
+            .observed_at
+            .and_then(|secs| Utc.timestamp_opt(secs, 0).single())
+            .or_else(|| modified_millis(&reading.source_path).and_then(millis_timestamp))
+            .unwrap_or(target.collected_at);
+
+        ContextCollectionResult::Collected(make_sample(
+            reading.used_tokens,
+            Some(context_limit),
+            ContextProvenance::Estimated,
+            sampled_at,
+            target.collected_at,
+            Some(conversation_id),
+            None,
+        ))
+    }
+
     fn fallback(
         &self,
         target: &ContextCollectionTarget<'_>,
@@ -357,9 +422,13 @@ impl SessionContextCollector {
             // twice. Existing AMF usage is cumulative, hence Estimated.
             FallbackFormula::Codex => usage.input_tokens,
             FallbackFormula::Opencode => usage.total_tokens,
+            FallbackFormula::Antigravity => {
+                usage.input_tokens.saturating_add(usage.cache_read_tokens)
+            }
         };
         let context_limit = target.fallback_context_limit.or(match formula {
             FallbackFormula::Claude => Some(CLAUDE_DEFAULT_CONTEXT_LIMIT),
+            FallbackFormula::Antigravity => Some(ANTIGRAVITY_DEFAULT_CONTEXT_LIMIT),
             _ => None,
         });
 
@@ -427,6 +496,7 @@ impl ContextCollector for SessionContextCollector {
             SessionKind::Codex => self.collect_codex(&target),
             SessionKind::Opencode => self.collect_opencode(&target),
             SessionKind::Pi => self.collect_pi(&target),
+            SessionKind::Antigravity => self.collect_antigravity(&target),
             _ => ContextCollectionResult::Unavailable(
                 ContextUnavailableReason::UnsupportedSessionKind,
             ),
@@ -439,6 +509,7 @@ enum FallbackFormula {
     Claude,
     Codex,
     Opencode,
+    Antigravity,
 }
 
 #[derive(Default)]
@@ -1714,5 +1785,160 @@ mod tests {
             collector(&roots).collect(target(&SessionKind::Codex, &workdir, Some("codex-reset"))),
             ContextCollectionResult::ResetPending { .. }
         ));
+    }
+
+    #[test]
+    fn antigravity_transcript_uses_model_limits_discovery_and_override() {
+        let roots = TempDir::new().unwrap();
+        let workdir = roots.path().join("repo");
+        fs::create_dir_all(&workdir).unwrap();
+        let cli_dir = roots.path().join(".gemini").join("antigravity-cli");
+
+        let gemini_transcript =
+            cli_dir.join("brain/agy-gemini/.system_generated/logs/transcript_full.jsonl");
+        write(
+            &gemini_transcript,
+            concat!(
+                "{\"type\":\"USER_INPUT\",\"content\":\"hello\"}\n",
+                "{\"step_index\":1,\"type\":\"PLANNER_RESPONSE\",\"created_at\":\"2026-08-23T11:58:00Z\",\"model\":\"gemini-4-neon-high\",\"input_tokens\":5000,\"cache_read_tokens\":1000,\"output_tokens\":200}\n",
+                "{\"step_index\":2,\"type\":\"PLANNER_RESPONSE\",\"created_at\":\"2026-08-23T11:59:00Z\",\"model\":\"gemini-4-neon-high\",\"input_tokens\":12000,\"cache_read_tokens\":8000,\"output_tokens\":500}\n",
+            ),
+        );
+
+        let kind = SessionKind::Antigravity;
+        let ContextCollectionResult::Collected(sample) =
+            collector(&roots).collect(target(&kind, &workdir, Some("agy-gemini")))
+        else {
+            panic!("expected Antigravity Gemini sample");
+        };
+        assert_eq!(sample.used_tokens, 20_000);
+        assert_eq!(sample.context_limit, Some(1_000_000));
+        assert_eq!(sample.provenance, ContextProvenance::Estimated);
+        assert_eq!(sample.reset.conversation_id.as_deref(), Some("agy-gemini"));
+        assert_eq!(
+            sample.sampled_at,
+            Utc.with_ymd_and_hms(2026, 8, 23, 11, 59, 0)
+                .single()
+                .unwrap()
+        );
+
+        // Claude model hosted in Antigravity uses 900k window.
+        let claude_transcript =
+            cli_dir.join("brain/agy-claude/.system_generated/logs/transcript_full.jsonl");
+        write(
+            &claude_transcript,
+            "{\"step_index\":1,\"type\":\"PLANNER_RESPONSE\",\"model\":\"claude-opus-5-5-high\",\"input_tokens\":10000,\"cache_read_tokens\":50000,\"output_tokens\":300}\n",
+        );
+        let ContextCollectionResult::Collected(claude_sample) =
+            collector(&roots).collect(target(&kind, &workdir, Some("agy-claude")))
+        else {
+            panic!("expected Antigravity Claude-model sample");
+        };
+        assert_eq!(claude_sample.used_tokens, 60_000);
+        assert_eq!(claude_sample.context_limit, Some(900_000));
+
+        // Explicit fallback_context_limit overrides model default.
+        let mut override_target = target(&kind, &workdir, Some("agy-claude"));
+        override_target.fallback_context_limit = Some(500_000);
+        let ContextCollectionResult::Collected(override_sample) =
+            collector(&roots).collect(override_target)
+        else {
+            panic!("expected Antigravity override sample");
+        };
+        assert_eq!(override_sample.context_limit, Some(500_000));
+
+        // When conversation_id is None, discovers via conversation_summaries.db.
+        let conn = Connection::open(cli_dir.join("conversation_summaries.db")).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE conversation_summaries (
+                conversation_id TEXT PRIMARY KEY,
+                title TEXT,
+                preview TEXT,
+                step_count INTEGER,
+                last_modified_time TEXT,
+                workspace_uris TEXT,
+                status TEXT,
+                mode TEXT,
+                parent_conversation_id TEXT
+            );",
+        )
+        .unwrap();
+        let uri = format!("file://{}", workdir.to_string_lossy());
+        conn.execute(
+            "INSERT INTO conversation_summaries VALUES ('agy-gemini', 'G', '', 2, ?1, ?2, 'DONE', '', '')",
+            params![now().to_rfc3339(), serde_json::json!([uri]).to_string()],
+        )
+        .unwrap();
+
+        let ContextCollectionResult::Collected(discovered) =
+            collector(&roots).collect(target(&kind, &workdir, None))
+        else {
+            panic!("expected discovered Antigravity sample");
+        };
+        assert_eq!(discovered.used_tokens, 20_000);
+        assert_eq!(
+            discovered.reset.conversation_id.as_deref(),
+            Some("agy-gemini")
+        );
+    }
+
+    #[test]
+    fn antigravity_missing_or_malformed_falls_back_to_usage_or_unavailable() {
+        let roots = TempDir::new().unwrap();
+        let workdir = roots.path().join("repo");
+        let kind = SessionKind::Antigravity;
+
+        // Missing transcript with no fallback usage -> MissingSession / MissingTelemetry.
+        assert_eq!(
+            collector(&roots).collect(target(&kind, &workdir, None)),
+            ContextCollectionResult::Unavailable(ContextUnavailableReason::MissingSession)
+        );
+        assert_eq!(
+            collector(&roots).collect(target(&kind, &workdir, Some("agy-missing"))),
+            ContextCollectionResult::Unavailable(ContextUnavailableReason::MissingTelemetry)
+        );
+
+        // Malformed transcript with no fallback usage -> MalformedTelemetry.
+        let broken_path = roots.path().join(
+            ".gemini/antigravity-cli/brain/agy-broken/.system_generated/logs/transcript.jsonl",
+        );
+        write(&broken_path, "{not-json\n");
+        assert_eq!(
+            collector(&roots).collect(target(&kind, &workdir, Some("agy-broken"))),
+            ContextCollectionResult::Unavailable(ContextUnavailableReason::MalformedTelemetry)
+        );
+
+        // Missing/malformed transcript with fallback_usage -> input_tokens + cache_read_tokens and 1M default limit.
+        let usage = SessionTokenUsage {
+            source: TokenUsageSource {
+                provider: TokenUsageProvider::Antigravity,
+                id: "agy-missing".to_string(),
+            },
+            input_tokens: 30_000,
+            output_tokens: 2_000,
+            cache_read_tokens: 15_000,
+            cache_write_tokens: 1_000,
+            reasoning_tokens: 0,
+            total_tokens: 48_000,
+        };
+        let mut fallback_target = target(&kind, &workdir, Some("agy-missing"));
+        fallback_target.fallback_usage = Some(&usage);
+        let ContextCollectionResult::Collected(sample) = collector(&roots).collect(fallback_target)
+        else {
+            panic!("expected Antigravity fallback sample");
+        };
+        assert_eq!(sample.used_tokens, 45_000);
+        assert_eq!(sample.context_limit, Some(1_000_000));
+        assert_eq!(sample.provenance, ContextProvenance::Estimated);
+
+        let mut fallback_override = target(&kind, &workdir, Some("agy-missing"));
+        fallback_override.fallback_usage = Some(&usage);
+        fallback_override.fallback_context_limit = Some(250_000);
+        let ContextCollectionResult::Collected(sample_override) =
+            collector(&roots).collect(fallback_override)
+        else {
+            panic!("expected Antigravity fallback override sample");
+        };
+        assert_eq!(sample_override.context_limit, Some(250_000));
     }
 }

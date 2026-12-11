@@ -229,6 +229,9 @@ fn read_prompts_for_session(
             read_prompts_from_opencode_storage(workdir, preferred_session_id)
         }
         Some(SessionKind::Codex) => read_prompts_from_codex_history(workdir, preferred_session_id),
+        Some(SessionKind::Antigravity) => {
+            read_prompts_from_antigravity_sessions(workdir, preferred_session_id, full)
+        }
         _ => read_prompts_from_claude_sessions(workdir, preferred_session_id, full),
     };
 
@@ -259,6 +262,20 @@ fn read_prompts_for_session(
     });
 
     entries
+}
+
+fn read_prompts_from_antigravity_sessions(
+    workdir: &Path,
+    preferred_session_id: Option<&str>,
+    full: bool,
+) -> Vec<PromptEntry> {
+    crate::antigravity_sessions::read_prompts(workdir, preferred_session_id, full)
+        .into_iter()
+        .map(|entry| PromptEntry {
+            text: entry.text,
+            timestamp: entry.timestamp,
+        })
+        .collect()
 }
 
 fn read_prompts_from_codex_history(workdir: &Path, session_id: Option<&str>) -> Vec<PromptEntry> {

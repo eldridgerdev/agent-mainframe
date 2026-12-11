@@ -9,9 +9,10 @@ use ratatui::{
 
 use crate::app::attention::AttentionRow;
 use crate::app::{
-    BookmarkPickerState, ClaudeSessionPickerState, CodexSessionPickerState, CommandAction,
-    CommandPickerState, MarkdownFilePickerState, OpencodeSessionPickerState, PendingInput,
-    SessionPickerState, SessionSwitcherState, SyntaxLanguagePickerState, SyntaxOperationAction,
+    AntigravitySessionPickerState, BookmarkPickerState, ClaudeSessionPickerState,
+    CodexSessionPickerState, CommandAction, CommandPickerState, MarkdownFilePickerState,
+    OpencodeSessionPickerState, PendingInput, SessionPickerState, SessionSwitcherState,
+    SyntaxLanguagePickerState, SyntaxOperationAction,
 };
 use crate::custom_session_icons::resolve_custom_session_icon;
 use crate::project::SessionKind;
@@ -1280,20 +1281,59 @@ pub fn draw_codex_session_picker(
     state: &CodexSessionPickerState,
     theme: &Theme,
 ) {
+    draw_saved_session_picker_modal(
+        frame,
+        theme,
+        "Codex Sessions",
+        theme.session_icon_codex.to_color(),
+        state.selected,
+        state
+            .sessions
+            .iter()
+            .map(|s| (s.updated, s.id.as_str(), s.title.as_str())),
+    );
+}
+
+pub fn draw_antigravity_session_picker(
+    frame: &mut Frame,
+    state: &AntigravitySessionPickerState,
+    theme: &Theme,
+) {
+    draw_saved_session_picker_modal(
+        frame,
+        theme,
+        "Antigravity Sessions",
+        theme.primary.to_color(),
+        state.selected,
+        state
+            .sessions
+            .iter()
+            .map(|s| (s.updated, s.id.as_str(), s.title.as_str())),
+    );
+}
+
+fn draw_saved_session_picker_modal<'a>(
+    frame: &mut Frame,
+    theme: &Theme,
+    title_prefix: &str,
+    accent: Color,
+    selected: usize,
+    entries: impl ExactSizeIterator<Item = (i64, &'a str, &'a str)>,
+) {
     let area = centered_rect(60, 50, frame.area());
     crate::ui::draw_modal_overlay(frame, area, theme);
 
-    let title = format!(" Codex Sessions ({}) ", state.sessions.len());
+    let title = format!(" {title_prefix} ({}) ", entries.len());
     let block = Block::default()
         .title(title)
         .borders(Borders::ALL)
         .style(Style::default().bg(theme.effective_bg()))
-        .border_style(Style::default().fg(theme.session_icon_codex.to_color()));
+        .border_style(Style::default().fg(accent));
 
     let inner = block.inner(area);
     frame.render_widget(block, area);
 
-    if state.sessions.is_empty() {
+    if entries.len() == 0 {
         let empty = Paragraph::new(Line::from(Span::styled(
             "  No sessions for this worktree.",
             Style::default().fg(theme.text_muted.to_color()),
@@ -1308,26 +1348,24 @@ pub fn draw_codex_session_picker(
         .split(inner);
     let row_width = inner.width as usize;
 
-    let items: Vec<ListItem> = state
-        .sessions
-        .iter()
+    let items: Vec<ListItem> = entries
         .enumerate()
-        .map(|(i, session)| {
+        .map(|(i, (updated, id, title))| {
             session_picker_item(
                 theme,
-                theme.session_icon_codex.to_color(),
+                accent,
                 row_width,
-                i == state.selected,
-                session.updated,
-                &short_session_id(&session.id),
-                &session.title,
+                i == selected,
+                updated,
+                &short_session_id(id),
+                title,
                 theme.info.to_color(),
             )
         })
         .collect();
 
     let list = List::new(items);
-    let mut list_state = ListState::default().with_selected(Some(state.selected));
+    let mut list_state = ListState::default().with_selected(Some(selected));
     frame.render_stateful_widget(list, chunks[0], &mut list_state);
 
     let hints = Paragraph::new(Line::from(vec![
@@ -1599,6 +1637,10 @@ pub fn draw_codex_session_confirm(frame: &mut Frame, theme: &Theme) {
 
 pub fn draw_opencode_session_confirm(frame: &mut Frame, theme: &Theme) {
     draw_session_restore_confirm(frame, theme, "opencode");
+}
+
+pub fn draw_antigravity_session_confirm(frame: &mut Frame, theme: &Theme) {
+    draw_session_restore_confirm(frame, theme, "antigravity");
 }
 
 /// What a built-in session kind is, in a word or two, for the Start Session

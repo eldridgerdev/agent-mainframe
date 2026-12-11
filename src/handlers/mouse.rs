@@ -348,6 +348,8 @@ fn handle_click(
             | AppMode::ConfirmingClaudeSession { .. }
             | AppMode::CodexSessionPicker(_)
             | AppMode::ConfirmingCodexSession { .. }
+            | AppMode::AntigravitySessionPicker(_)
+            | AppMode::ConfirmingAntigravitySession { .. }
             | AppMode::StoppedSessionDialog(_)
             | AppMode::SessionPicker(_)
             | AppMode::NamingNewSession(_)

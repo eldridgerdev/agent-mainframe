@@ -159,6 +159,7 @@ pub fn handle_command_picker_key(app: &mut App, key: KeyCode) -> Result<()> {
                                             SessionKind::Claude
                                                 | SessionKind::Opencode
                                                 | SessionKind::Codex
+                                                | SessionKind::Antigravity
                                         )
                                     })
                                     .map(|s| s.tmux_window.clone())
@@ -733,6 +734,39 @@ pub fn handle_codex_session_picker_key(app: &mut App, key: KeyCode) -> Result<()
     Ok(())
 }
 
+pub fn handle_antigravity_session_picker_key(app: &mut App, key: KeyCode) -> Result<()> {
+    match key {
+        KeyCode::Esc | KeyCode::Char('q') => {
+            app.cancel_antigravity_session_picker();
+        }
+        KeyCode::Down | KeyCode::Char('j') => {
+            if let AppMode::AntigravitySessionPicker(ref mut state) = app.mode {
+                let len = state.sessions.len();
+                if len > 0 {
+                    state.selected = (state.selected + 1) % len;
+                }
+            }
+        }
+        KeyCode::Up | KeyCode::Char('k') => {
+            if let AppMode::AntigravitySessionPicker(ref mut state) = app.mode {
+                let len = state.sessions.len();
+                if len > 0 {
+                    state.selected = if state.selected == 0 {
+                        len - 1
+                    } else {
+                        state.selected - 1
+                    };
+                }
+            }
+        }
+        KeyCode::Enter => {
+            app.confirm_antigravity_session();
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
 pub fn handle_claude_session_confirm_key(app: &mut App, key: KeyCode) -> Result<()> {
     match key {
         KeyCode::Esc | KeyCode::Char('n') => {
@@ -766,6 +800,19 @@ pub fn handle_opencode_session_confirm_key(app: &mut App, key: KeyCode) -> Resul
         }
         KeyCode::Char('y') => {
             app.confirm_and_start_opencode()?;
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+pub fn handle_antigravity_session_confirm_key(app: &mut App, key: KeyCode) -> Result<()> {
+    match key {
+        KeyCode::Esc | KeyCode::Char('n') => {
+            app.cancel_antigravity_session_confirm();
+        }
+        KeyCode::Char('y') => {
+            app.confirm_and_start_antigravity()?;
         }
         _ => {}
     }

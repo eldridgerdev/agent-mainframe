@@ -1053,6 +1053,7 @@ pub struct App {
     next_compose_clipboard_paste_id: u64,
     pub latest_prompt_cache: HashMap<String, String>,
     pub sidebar_model_cache: HashMap<String, String>,
+    pub sidebar_antigravity_todos_cache: HashMap<String, String>,
     pub sidebar_plan_cache: HashMap<String, String>,
     /// The sidebar's "Current: <path>" line for each feature's effective
     /// plan (see `app::plan::resolve_effective_plan`); no entry means no
@@ -1349,6 +1350,7 @@ struct SidebarLoadResult {
     changed: bool,
     latest_prompt: Option<String>,
     model_text: Option<String>,
+    antigravity_todos_text: Option<String>,
     opencode_sidebar: Option<opencode_storage::OpencodeSidebarData>,
     plan_text: Option<String>,
 }
@@ -1819,7 +1821,7 @@ impl App {
             return;
         };
 
-        let dedicated_opencode_session = match &self.mode {
+        let request = match &self.mode {
             AppMode::PrReview(state) if state.workdir == feature.workdir => {
                 pr_review::pr_triage_session_index_named(
                     feature,
@@ -1828,13 +1830,43 @@ impl App {
                 )
                 .map(|si| &feature.sessions[si])
                 .filter(|session| session.kind == SessionKind::Opencode)
+                .map_or_else(
+                    || SidebarLoadRequest::from_feature(feature),
+                    |session| SidebarLoadRequest::from_opencode_session(feature, session),
+                )
             }
-            _ => None,
+            AppMode::Viewing(view) if view.session == feature.tmux_session => feature
+                .sessions
+                .iter()
+                .find(|session| {
+                    session.tmux_window == view.window && session.kind.is_agent_harness()
+                })
+                .map_or_else(
+                    || SidebarLoadRequest::from_feature(feature),
+                    |session| SidebarLoadRequest::from_session(feature, session),
+                ),
+            _ => SidebarLoadRequest::from_feature(feature),
         };
-        let request = dedicated_opencode_session.map_or_else(
+        self.schedule_sidebar_load_request(request);
+    }
+
+    pub(crate) fn schedule_sidebar_load_for_session(&mut self, pi: usize, fi: usize, si: usize) {
+        let Some(feature) = self
+            .store
+            .projects
+            .get(pi)
+            .and_then(|project| project.features.get(fi))
+        else {
+            return;
+        };
+        let request = feature.sessions.get(si).map_or_else(
             || SidebarLoadRequest::from_feature(feature),
-            |session| SidebarLoadRequest::from_opencode_session(feature, session),
+            |session| SidebarLoadRequest::from_session(feature, session),
         );
+        self.schedule_sidebar_load_request(request);
+    }
+
+    fn schedule_sidebar_load_request(&mut self, request: SidebarLoadRequest) {
         if !self
             .sidebar_runtime
             .pending_sidebar_loads
@@ -1915,6 +1947,20 @@ impl App {
                 self.sidebar_model_cache.remove(&result.tmux_session);
             }
 
+            if let Some(todos_text) = result.antigravity_todos_text {
+                let todos_text = todos_text.trim().to_string();
+                if todos_text.is_empty() {
+                    self.sidebar_antigravity_todos_cache
+                        .remove(&result.tmux_session);
+                } else {
+                    self.sidebar_antigravity_todos_cache
+                        .insert(result.tmux_session.clone(), todos_text);
+                }
+            } else {
+                self.sidebar_antigravity_todos_cache
+                    .remove(&result.tmux_session);
+            }
+
             if let Some(plan_text) = result.plan_text {
                 self.sidebar_effective_plan_cache
                     .insert(result.tmux_session.clone(), plan_text);
@@ -1942,6 +1988,7 @@ impl App {
             .remove(tmux_session);
         self.latest_prompt_cache.remove(tmux_session);
         self.sidebar_model_cache.remove(tmux_session);
+        self.sidebar_antigravity_todos_cache.remove(tmux_session);
         self.sidebar_plan_cache.remove(tmux_session);
         self.sidebar_effective_plan_cache.remove(tmux_session);
         self.codex_live_threads.remove(tmux_session);
@@ -1985,7 +2032,20 @@ impl App {
             return;
         };
 
-        if let Some(prompt) = latest_prompt_text_for_feature(feature)
+        let prompt = match &self.mode {
+            AppMode::Viewing(view) if view.session == feature.tmux_session => feature
+                .sessions
+                .iter()
+                .find(|session| {
+                    session.tmux_window == view.window && session.kind.is_agent_harness()
+                })
+                .map_or_else(
+                    || latest_prompt_text_for_feature(feature),
+                    |session| latest_prompt_text_for_session(feature, session),
+                ),
+            _ => latest_prompt_text_for_feature(feature),
+        };
+        if let Some(prompt) = prompt
             .map(|prompt| prompt.trim().to_string())
             .filter(|prompt| !prompt.is_empty())
         {
@@ -2957,23 +3017,52 @@ fn latest_prompt_text_for_feature(feature: &Feature) -> Option<String> {
         AgentKind::Antigravity => Some(SessionKind::Antigravity),
     };
 
-    let preferred_opencode_session_id = if feature.agent == AgentKind::Opencode {
+    let preferred_session_id = preferred_session_kind.as_ref().and_then(|kind| {
         feature
             .sessions
             .iter()
-            .find(|session| session.kind == SessionKind::Opencode)
-            .and_then(|session| session.token_usage_source.as_ref())
-            .filter(|source| source.provider == crate::token_tracking::TokenUsageProvider::Opencode)
-            .map(|source| source.id.as_str())
-    } else {
-        None
-    };
+            .find(|session| &session.kind == kind)
+            .and_then(|session| preferred_session_id_for_kind(session, kind))
+    });
 
     crate::app::util::read_latest_prompt_for_session(
         &feature.workdir,
         preferred_session_kind.as_ref(),
-        preferred_opencode_session_id,
+        preferred_session_id.as_deref(),
     )
+}
+
+fn latest_prompt_text_for_session(feature: &Feature, session: &FeatureSession) -> Option<String> {
+    let preferred_session_id = preferred_session_id_for_kind(session, &session.kind);
+    crate::app::util::read_latest_prompt_for_session(
+        &feature.workdir,
+        Some(&session.kind),
+        preferred_session_id.as_deref(),
+    )
+}
+
+fn preferred_session_id_for_kind(session: &FeatureSession, kind: &SessionKind) -> Option<String> {
+    match kind {
+        SessionKind::Claude => session.claude_session_id.clone(),
+        SessionKind::Opencode => session
+            .token_usage_source
+            .as_ref()
+            .filter(|source| source.provider == crate::token_tracking::TokenUsageProvider::Opencode)
+            .map(|source| source.id.clone()),
+        SessionKind::Codex => session
+            .token_usage_source
+            .as_ref()
+            .filter(|source| source.provider == crate::token_tracking::TokenUsageProvider::Codex)
+            .map(|source| source.id.clone()),
+        SessionKind::Antigravity => session
+            .token_usage_source
+            .as_ref()
+            .filter(|source| {
+                source.provider == crate::token_tracking::TokenUsageProvider::Antigravity
+            })
+            .map(|source| source.id.clone()),
+        _ => None,
+    }
 }
 
 struct SidebarLoadRequest {
@@ -2993,33 +3082,13 @@ impl SidebarLoadRequest {
             AgentKind::Pi => Some(SessionKind::Pi),
             AgentKind::Antigravity => Some(SessionKind::Antigravity),
         };
-        let preferred_session_id = match feature.agent {
-            AgentKind::Claude => feature
+        let preferred_session_id = preferred_session_kind.as_ref().and_then(|kind| {
+            feature
                 .sessions
                 .iter()
-                .find(|session| session.kind == SessionKind::Claude)
-                .and_then(|session| session.claude_session_id.clone()),
-            AgentKind::Opencode => feature
-                .sessions
-                .iter()
-                .find(|session| session.kind == SessionKind::Opencode)
-                .and_then(|session| session.token_usage_source.as_ref())
-                .filter(|source| {
-                    source.provider == crate::token_tracking::TokenUsageProvider::Opencode
-                })
-                .map(|source| source.id.clone()),
-            AgentKind::Codex => feature
-                .sessions
-                .iter()
-                .find(|session| session.kind == SessionKind::Codex)
-                .and_then(|session| session.token_usage_source.as_ref())
-                .filter(|source| {
-                    source.provider == crate::token_tracking::TokenUsageProvider::Codex
-                })
-                .map(|source| source.id.clone()),
-            // Antigravity has no sidebar transcript reader yet (Epic 5).
-            AgentKind::Pi | AgentKind::Antigravity => None,
-        };
+                .find(|session| &session.kind == kind)
+                .and_then(|session| preferred_session_id_for_kind(session, kind))
+        });
 
         Self {
             tmux_session: feature.tmux_session.clone(),
@@ -3030,12 +3099,21 @@ impl SidebarLoadRequest {
         }
     }
 
+    fn from_session(feature: &Feature, session: &FeatureSession) -> Self {
+        if !session.kind.is_agent_harness() {
+            return Self::from_feature(feature);
+        }
+        Self {
+            tmux_session: feature.tmux_session.clone(),
+            workdir: feature.workdir.clone(),
+            preferred_session_kind: Some(session.kind.clone()),
+            preferred_session_id: preferred_session_id_for_kind(session, &session.kind),
+            selected_plan_path: feature.selected_plan_path.clone(),
+        }
+    }
+
     fn from_opencode_session(feature: &Feature, session: &FeatureSession) -> Self {
-        let preferred_session_id = session
-            .token_usage_source
-            .as_ref()
-            .filter(|source| source.provider == crate::token_tracking::TokenUsageProvider::Opencode)
-            .map(|source| source.id.clone());
+        let preferred_session_id = preferred_session_id_for_kind(session, &SessionKind::Opencode);
         Self {
             tmux_session: feature.tmux_session.clone(),
             workdir: feature.workdir.clone(),
@@ -3078,6 +3156,13 @@ impl SidebarLoadRequest {
                 hash_path_metadata(&mut hasher, session.rollout_path);
             }
         }
+        if self.preferred_session_kind == Some(SessionKind::Antigravity) {
+            crate::antigravity_sessions::sidebar_input_signature(
+                &self.workdir,
+                self.preferred_session_id.as_deref(),
+            )
+            .hash(&mut hasher);
+        }
 
         hasher.finish()
     }
@@ -3093,6 +3178,7 @@ impl SidebarLoadRequest {
                 changed,
                 latest_prompt: None,
                 model_text: None,
+                antigravity_todos_text: None,
                 opencode_sidebar: None,
                 plan_text: None,
             };
@@ -3105,6 +3191,14 @@ impl SidebarLoadRequest {
         );
         let opencode_sidebar = if self.preferred_session_kind == Some(SessionKind::Opencode) {
             opencode_storage::read_sidebar_data(&self.workdir, self.preferred_session_id.as_deref())
+        } else {
+            None
+        };
+        let antigravity_metadata = if self.preferred_session_kind == Some(SessionKind::Antigravity)
+        {
+            self.preferred_session_id
+                .as_deref()
+                .and_then(crate::antigravity_sessions::sidebar_metadata_for_session_id)
         } else {
             None
         };
@@ -3122,8 +3216,12 @@ impl SidebarLoadRequest {
                 let configured_model = crate::codex_config::configured_model();
                 model_line(configured_model.as_deref(), None)
             }
+            Some(SessionKind::Antigravity) => antigravity_metadata
+                .as_ref()
+                .and_then(|metadata| model_line(metadata.model.as_deref(), None)),
             _ => None,
         };
+        let antigravity_todos_text = antigravity_metadata.and_then(|metadata| metadata.todos_text);
         let plan_text = crate::app::plan::plan_sidebar_display_text(
             &self.workdir,
             self.selected_plan_path.as_deref(),
@@ -3135,6 +3233,7 @@ impl SidebarLoadRequest {
             changed,
             latest_prompt,
             model_text,
+            antigravity_todos_text,
             opencode_sidebar,
             plan_text,
         }

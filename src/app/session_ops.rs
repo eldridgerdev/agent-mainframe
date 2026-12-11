@@ -144,6 +144,7 @@ fn harness_session_picker_kind(kind: &SessionKind) -> Option<AgentKind> {
         SessionKind::Claude => Some(AgentKind::Claude),
         SessionKind::Codex => Some(AgentKind::Codex),
         SessionKind::Opencode => Some(AgentKind::Opencode),
+        SessionKind::Antigravity => Some(AgentKind::Antigravity),
         _ => None,
     }
 }
@@ -197,6 +198,10 @@ pub(crate) fn saved_sessions_for_kind(
             .map(|session| (session.id, session.title, session.updated))
             .collect()),
         SessionKind::Opencode => Ok(super::opencode::fetch_opencode_sessions(workdir)?
+            .into_iter()
+            .map(|session| (session.id, session.title, session.updated))
+            .collect()),
+        SessionKind::Antigravity => Ok(crate::antigravity_sessions::fetch_sessions(workdir)?
             .into_iter()
             .map(|session| (session.id, session.title, session.updated))
             .collect()),
@@ -478,6 +483,7 @@ impl App {
             Some(AgentKind::Claude) => self.pick_claude_session(),
             Some(AgentKind::Codex) => self.pick_codex_session(),
             Some(AgentKind::Opencode) => self.pick_opencode_session(),
+            Some(AgentKind::Antigravity) => self.pick_antigravity_session(),
             _ => {}
         }
     }
@@ -2515,5 +2521,695 @@ impl App {
         self.save()?;
         self.message = Some(format!("Restarted '{}'", session.label));
         Ok(true)
+    }
+
+    pub fn pick_antigravity_session(&mut self) {
+        let selected = match &self.selection {
+            Selection::Feature(pi, fi) | Selection::Session(pi, fi, _) => Some((*pi, *fi)),
+            _ => None,
+        };
+        if let Some((pi, fi)) = selected
+            && self.block_if_feature_pending_worktree_script(pi, fi)
+        {
+            return;
+        }
+
+        let workdir = match &self.selection {
+            Selection::Feature(pi, fi) | Selection::Session(pi, fi, _) => self
+                .store
+                .projects
+                .get(*pi)
+                .and_then(|p| p.features.get(*fi))
+                .map(|f| f.workdir.clone()),
+            _ => None,
+        };
+        let workdir = match workdir {
+            Some(w) => w,
+            None => {
+                self.message = Some("Select a feature or session first".into());
+                return;
+            }
+        };
+
+        let target_session_id = self.antigravity_session_picker_target(&self.selection);
+
+        let sessions = match crate::antigravity_sessions::fetch_sessions(&workdir) {
+            Ok(s) => s,
+            Err(e) => {
+                self.message = Some(format!("Failed to fetch sessions: {}", e));
+                return;
+            }
+        };
+
+        if sessions.is_empty() {
+            self.message = Some("No antigravity sessions for this worktree".into());
+            return;
+        }
+
+        self.mode = AppMode::AntigravitySessionPicker(AntigravitySessionPickerState {
+            sessions,
+            selected: 0,
+            workdir,
+            target_session_id,
+        });
+    }
+
+    /// Resolves which `FeatureSession` an antigravity-session restore should
+    /// target: the exact session the picker was opened from, or — when opened
+    /// from the feature row rather than a session row — the feature's first
+    /// antigravity-kind session (falling back to its first session of any kind).
+    fn antigravity_session_picker_target(&self, selection: &Selection) -> Option<String> {
+        let (pi, fi, si) = match selection {
+            Selection::Session(pi, fi, si) => (*pi, *fi, Some(*si)),
+            Selection::Feature(pi, fi) => (*pi, *fi, None),
+            _ => return None,
+        };
+        let feature = self.store.projects.get(pi)?.features.get(fi)?;
+        if let Some(si) = si {
+            return feature.sessions.get(si).map(|s| s.id.clone());
+        }
+        feature
+            .sessions
+            .iter()
+            .find(|s| s.kind == SessionKind::Antigravity)
+            .or_else(|| feature.sessions.first())
+            .map(|s| s.id.clone())
+    }
+
+    pub fn cancel_antigravity_session_picker(&mut self) {
+        self.mode = AppMode::Normal;
+    }
+
+    pub fn confirm_antigravity_session(&mut self) {
+        let session_id = match &self.mode {
+            AppMode::AntigravitySessionPicker(state) => {
+                state.sessions.get(state.selected).map(|s| s.id.clone())
+            }
+            _ => return,
+        };
+
+        let Some(session_id) = session_id else {
+            return;
+        };
+
+        let feature_running = self.selected_feature().is_some_and(|(_, f)| {
+            f.status != ProjectStatus::Stopped && self.tmux.session_exists(&f.tmux_session)
+        });
+
+        if feature_running {
+            let (workdir, target_session_id) = match &self.mode {
+                AppMode::AntigravitySessionPicker(state) => {
+                    (state.workdir.clone(), state.target_session_id.clone())
+                }
+                _ => return,
+            };
+            self.mode = AppMode::ConfirmingAntigravitySession {
+                session_id,
+                workdir,
+                target_session_id,
+            };
+        } else {
+            let target_session_id = match &self.mode {
+                AppMode::AntigravitySessionPicker(state) => state.target_session_id.clone(),
+                _ => return,
+            };
+            self.mode = AppMode::Normal;
+            if let Err(e) = self
+                .restart_feature_with_antigravity_session(&session_id, target_session_id.as_deref())
+            {
+                self.message = Some(format!("Error: {}", e));
+            }
+        }
+    }
+
+    pub fn cancel_antigravity_session_confirm(&mut self) {
+        let (workdir, target_session_id) = match &self.mode {
+            AppMode::ConfirmingAntigravitySession {
+                workdir,
+                target_session_id,
+                ..
+            } => (workdir.clone(), target_session_id.clone()),
+            _ => return,
+        };
+
+        self.mode = AppMode::AntigravitySessionPicker(AntigravitySessionPickerState {
+            sessions: crate::antigravity_sessions::fetch_sessions(&workdir).unwrap_or_default(),
+            selected: 0,
+            workdir,
+            target_session_id,
+        });
+    }
+
+    pub fn confirm_and_start_antigravity(&mut self) -> Result<()> {
+        let (session_id, target_session_id) = match &self.mode {
+            AppMode::ConfirmingAntigravitySession {
+                session_id,
+                target_session_id,
+                ..
+            } => (session_id.clone(), target_session_id.clone()),
+            _ => return Ok(()),
+        };
+
+        self.mode = AppMode::Normal;
+        self.restart_feature_with_antigravity_session(&session_id, target_session_id.as_deref())
+    }
+
+    fn restart_feature_with_antigravity_session(
+        &mut self,
+        antigravity_session_id: &str,
+        target_session_id: Option<&str>,
+    ) -> Result<()> {
+        let (pi, fi) = match self.selection {
+            Selection::Feature(pi, fi) | Selection::Session(pi, fi, _) => (pi, fi),
+            _ => return Ok(()),
+        };
+
+        let Some((tmux_session, containerized)) = self.store.projects.get(pi).and_then(|p| {
+            p.features
+                .get(fi)
+                .map(|f| (f.tmux_session.clone(), p.containerized))
+        }) else {
+            return Ok(());
+        };
+
+        AgentKind::Antigravity.ensure_container_support(containerized)?;
+
+        if self.tmux.session_exists(&tmux_session) {
+            self.tmux.kill_session(&tmux_session)?;
+        }
+
+        self.ensure_feature_running_with_antigravity_session(
+            pi,
+            fi,
+            antigravity_session_id,
+            target_session_id,
+        )?;
+
+        let (
+            project_name,
+            feature_name,
+            tmux_session,
+            session_window,
+            session_label,
+            vibe_mode,
+            review,
+        ) = {
+            let project = &self.store.projects[pi];
+            let feature = &project.features[fi];
+
+            let si = target_session_id
+                .and_then(|id| feature.sessions.iter().position(|s| s.id == id))
+                .or_else(|| {
+                    feature
+                        .sessions
+                        .iter()
+                        .position(|s| s.kind == SessionKind::Antigravity)
+                })
+                .unwrap_or(0);
+
+            let session = &feature.sessions[si];
+            self.selection = Selection::Session(pi, fi, si);
+            (
+                project.name.clone(),
+                feature.name.clone(),
+                feature.tmux_session.clone(),
+                session.tmux_window.clone(),
+                session.label.clone(),
+                feature.mode.clone(),
+                feature.review,
+            )
+        };
+
+        let feature = self.store.projects[pi].features.get_mut(fi).unwrap();
+        feature.touch();
+        feature.status = ProjectStatus::Active;
+
+        let mut view = ViewState::new(
+            project_name,
+            feature_name,
+            tmux_session,
+            session_window,
+            session_label,
+            SessionKind::Antigravity,
+            vibe_mode,
+            review,
+        );
+        view.show_startup_mask();
+
+        self.save()?;
+        self.pane_content.clear();
+        self.mode = AppMode::Viewing(view);
+        self.refresh_sidebar_for_current_view();
+        self.message = Some("Restored antigravity session".into());
+
+        Ok(())
+    }
+
+    fn ensure_feature_running_with_antigravity_session(
+        &mut self,
+        pi: usize,
+        fi: usize,
+        antigravity_session_id: &str,
+        target_session_id: Option<&str>,
+    ) -> Result<()> {
+        self.sync_sandbox_registry();
+        // Same launch this feature's own start would do, reached from the
+        // saved-transcript picker: gate it too. The picked session id lives in
+        // the picker's state, which the confirmation dialog would replace, so
+        // this warns rather than parks.
+        let already_running = self
+            .store
+            .projects
+            .get(pi)
+            .and_then(|p| p.features.get(fi))
+            .is_some_and(|feature| self.tmux.session_exists(&feature.tmux_session));
+        if !already_running {
+            if let Some(feature) = self.store.projects.get(pi).and_then(|p| p.features.get(fi)) {
+                super::feature_ops::ensure_workdir_present(feature)?;
+            }
+            self.gate_launch(StartIntent::Warn("the resumed agent session"));
+        }
+
+        let repo = self.store.projects[pi].repo.clone();
+        let containerized = self.store.projects[pi].containerized;
+        let viewport = self.view_pane_viewport();
+        let rc_allowed = self.remote_control_allowed();
+        let feature = match self
+            .store
+            .projects
+            .get_mut(pi)
+            .and_then(|p| p.features.get_mut(fi))
+        {
+            Some(f) => f,
+            None => return Ok(()),
+        };
+
+        ensure_notification_hooks(
+            &feature.workdir,
+            &repo,
+            &feature.mode,
+            &feature.agent,
+            feature.is_worktree,
+        );
+        if feature.agent != AgentKind::Antigravity && !containerized {
+            ensure_notification_hooks(
+                &feature.workdir,
+                &repo,
+                &feature.mode,
+                &AgentKind::Antigravity,
+                feature.is_worktree,
+            );
+        }
+        ensure_feature_review_instructions(&feature.workdir, feature, containerized);
+
+        App::initialize_feature_sessions(feature, false, None);
+
+        if self.tmux.session_exists(&feature.tmux_session) {
+            return Ok(());
+        }
+
+        // The session the picked transcript resumes into runs even if it was
+        // stopped individually; the other stopped sessions stay stopped.
+        let resume_target = target_session_id.map(str::to_string).or_else(|| {
+            feature
+                .sessions
+                .iter()
+                .find(|session| session.kind == SessionKind::Antigravity)
+                .map(|session| session.id.clone())
+        });
+        feature.prepare_sessions_for_start(resume_target.as_deref());
+        let first_window = feature
+            .first_start_window()
+            .unwrap_or(&feature.sessions[0].tmux_window)
+            .to_string();
+
+        self.tmux.create_session_with_window(
+            &feature.tmux_session,
+            &first_window,
+            &feature.workdir,
+        )?;
+        self.tmux
+            .set_session_env(&feature.tmux_session, "AMF_SESSION", &feature.tmux_session)?;
+
+        for session in feature
+            .sessions_to_start()
+            .filter(|session| session.tmux_window != first_window)
+        {
+            self.tmux.create_window(
+                &feature.tmux_session,
+                &session.tmux_window,
+                &feature.workdir,
+            )?;
+        }
+
+        let tmux_session = feature.tmux_session.clone();
+        let windows: Vec<String> = feature
+            .sessions_to_start()
+            .map(|session| session.tmux_window.clone())
+            .collect();
+        App::resize_session_windows_for_viewport(
+            self.tmux.as_ref(),
+            viewport,
+            &tmux_session,
+            &windows,
+        )?;
+
+        for session in feature
+            .sessions
+            .iter_mut()
+            .filter(|s| s.runs_with_feature())
+        {
+            if session.kind.is_agent_harness()
+                && session.command.is_some()
+                && resume_target.as_deref() != Some(session.id.as_str())
+            {
+                let args = crate::custom_agent::launch_args(
+                    session,
+                    &feature.workdir,
+                    &feature.mode,
+                    feature.mode.cli_flags(LaunchOpts::default()),
+                );
+                crate::custom_agent::launch(
+                    self.tmux.as_ref(),
+                    &feature.tmux_session,
+                    &feature.workdir,
+                    session,
+                    args,
+                )?;
+                continue;
+            }
+            match session.kind {
+                SessionKind::Antigravity => {
+                    let resume_id = if target_session_id.is_none_or(|id| id == session.id) {
+                        session.set_token_usage_source_exact(
+                            crate::token_tracking::TokenUsageSource {
+                                provider: crate::token_tracking::TokenUsageProvider::Antigravity,
+                                id: antigravity_session_id.to_string(),
+                            },
+                        );
+                        Some(antigravity_session_id.to_string())
+                    } else {
+                        None
+                    };
+                    self.tmux.launch_antigravity(
+                        &feature.tmux_session,
+                        &session.tmux_window,
+                        &session.id,
+                        resume_id,
+                        crate::antigravity::launch_args(&feature.workdir, &feature.mode),
+                    )?;
+                }
+                SessionKind::Codex => {
+                    let codex_args =
+                        crate::codex_config::launch_override_args(&feature.workdir, &feature.mode);
+                    self.tmux.launch_codex(
+                        &feature.tmux_session,
+                        &session.tmux_window,
+                        &session.id,
+                        None,
+                        codex_args,
+                    )?;
+                }
+                SessionKind::Claude => {
+                    let use_rc = feature.remote_control && rc_allowed;
+                    let extra_args: Vec<String> = feature.mode.cli_flags(LaunchOpts {
+                        enable_chrome: feature.enable_chrome,
+                        remote_control: use_rc,
+                        session_name: if use_rc {
+                            Some(feature.name.clone())
+                        } else {
+                            None
+                        },
+                    });
+                    self.tmux.launch_claude(
+                        &feature.tmux_session,
+                        &session.tmux_window,
+                        &session.id,
+                        session.claude_session_id.clone(),
+                        extra_args,
+                    )?;
+                }
+                SessionKind::Opencode => {
+                    self.tmux.launch_opencode(
+                        &feature.tmux_session,
+                        &session.tmux_window,
+                        &session.id,
+                    )?;
+                }
+                SessionKind::Pi => {
+                    self.tmux.launch_pi(
+                        &feature.tmux_session,
+                        &session.tmux_window,
+                        &session.id,
+                    )?;
+                }
+                SessionKind::Nvim => {
+                    self.tmux
+                        .send_keys(&feature.tmux_session, &session.tmux_window, "nvim")?;
+                }
+                SessionKind::Terminal => {}
+                SessionKind::Vscode => {
+                    self.tmux.send_keys(
+                        &feature.tmux_session,
+                        &session.tmux_window,
+                        &format!("code {}", feature.workdir.display()),
+                    )?;
+                }
+                SessionKind::Custom => {
+                    if let Some(ref cmd) = session.command {
+                        self.tmux.run_shell_command(
+                            &feature.tmux_session,
+                            &session.tmux_window,
+                            cmd,
+                        )?;
+                    }
+                }
+                // Native overlay, no tmux window to (re)launch.
+                SessionKind::Todos => {}
+            }
+        }
+
+        self.tmux
+            .select_window(&feature.tmux_session, &first_window)?;
+
+        feature.status = ProjectStatus::Idle;
+        feature.touch();
+
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::antigravity_sessions::AntigravitySessionInfo;
+    use crate::project::{
+        Feature, Project, ProjectStatus, ProjectStore, TokenUsageSourceMatch, VibeMode,
+    };
+    use crate::token_tracking::TokenUsageProvider;
+    use crate::traits::{MockTmuxOps, MockWorktreeOps};
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    use tempfile::TempDir;
+
+    fn antigravity_app(workdir: PathBuf, status: ProjectStatus, tmux: MockTmuxOps) -> App {
+        let mut feature = Feature::new(
+            "feat".to_string(),
+            "feat".to_string(),
+            workdir.clone(),
+            false,
+            VibeMode::Vibe,
+            false,
+            false,
+            AgentKind::Antigravity,
+            false,
+            false,
+        );
+        feature.id = "feat-1".to_string();
+        feature.status = status;
+        feature.tmux_session = "amf-feat-1".to_string();
+        feature.add_session(SessionKind::Antigravity);
+
+        let mut project = Project::new("proj".to_string(), workdir, false, AgentKind::Antigravity);
+        project.id = "proj-1".to_string();
+        project.features.push(feature);
+
+        let mut store = ProjectStore::empty();
+        store.projects.push(project);
+
+        let mut app = App::new_for_test(store, Box::new(tmux), Box::new(MockWorktreeOps::new()));
+        app.selection = Selection::Session(0, 0, 0);
+        app
+    }
+
+    #[test]
+    fn harness_session_picker_kind_includes_antigravity() {
+        assert_eq!(
+            harness_session_picker_kind(&SessionKind::Antigravity),
+            Some(AgentKind::Antigravity)
+        );
+        assert_eq!(harness_session_picker_kind(&SessionKind::Pi), None);
+    }
+
+    #[test]
+    fn uppercase_s_on_antigravity_dispatches_to_antigravity_picker_not_unsupported_toast() {
+        let dir = TempDir::new().unwrap();
+        let mut app = antigravity_app(
+            dir.path().to_path_buf(),
+            ProjectStatus::Stopped,
+            MockTmuxOps::new(),
+        );
+
+        crate::handlers::handle_normal_key(
+            &mut app,
+            KeyEvent::new(KeyCode::Char('S'), KeyModifiers::NONE),
+        )
+        .unwrap();
+
+        assert!(
+            !app.toasts
+                .iter()
+                .any(|t| t.message.contains("S opens saved transcripts")),
+            "Antigravity should dispatch to pick_antigravity_session instead of warning toast"
+        );
+        assert!(
+            matches!(app.mode, AppMode::AntigravitySessionPicker(_))
+                || app.message.as_deref() == Some("No antigravity sessions for this worktree")
+        );
+    }
+
+    #[test]
+    fn uppercase_s_on_non_picker_session_mentions_antigravity_in_warning() {
+        let dir = TempDir::new().unwrap();
+        let mut app = antigravity_app(
+            dir.path().to_path_buf(),
+            ProjectStatus::Stopped,
+            MockTmuxOps::new(),
+        );
+        app.store.projects[0].features[0].add_session(SessionKind::Terminal);
+        app.selection = Selection::Session(0, 0, 1);
+
+        crate::handlers::handle_normal_key(
+            &mut app,
+            KeyEvent::new(KeyCode::Char('S'), KeyModifiers::NONE),
+        )
+        .unwrap();
+
+        assert_eq!(
+            app.toasts.last().map(|t| t.message.as_str()),
+            Some(
+                "S opens saved transcripts: select a claude, codex, opencode or antigravity feature or session first"
+            )
+        );
+    }
+
+    #[test]
+    fn confirm_antigravity_session_on_stopped_feature_launches_with_resume_and_records_exact_source()
+     {
+        let dir = TempDir::new().unwrap();
+        let mut tmux = MockTmuxOps::new();
+        tmux.expect_session_exists().return_const(false);
+        tmux.expect_create_session_with_window()
+            .times(1)
+            .returning(|_, _, _| Ok(()));
+        tmux.expect_set_session_env()
+            .times(1)
+            .returning(|_, _, _| Ok(()));
+        tmux.expect_launch_antigravity()
+            .withf(|_, _, _, resume_id, _| resume_id.as_deref() == Some("agy-picked-2"))
+            .times(1)
+            .returning(|_, _, _, _, _| Ok(()));
+        tmux.expect_select_window()
+            .times(1)
+            .returning(|_, _| Ok(()));
+        tmux.expect_capture_pane()
+            .returning(|_, _| Ok(String::new()));
+
+        let mut app = antigravity_app(dir.path().to_path_buf(), ProjectStatus::Stopped, tmux);
+        let target_id = app.store.projects[0].features[0].sessions[0].id.clone();
+        app.mode = AppMode::AntigravitySessionPicker(AntigravitySessionPickerState {
+            sessions: vec![
+                AntigravitySessionInfo {
+                    id: "agy-picked-1".to_string(),
+                    title: "First".to_string(),
+                    updated: 100,
+                },
+                AntigravitySessionInfo {
+                    id: "agy-picked-2".to_string(),
+                    title: "Second".to_string(),
+                    updated: 200,
+                },
+            ],
+            selected: 0,
+            workdir: dir.path().to_path_buf(),
+            target_session_id: Some(target_id),
+        });
+
+        crate::handlers::handle_antigravity_session_picker_key(&mut app, KeyCode::Char('j'))
+            .unwrap();
+        crate::handlers::handle_antigravity_session_picker_key(&mut app, KeyCode::Enter).unwrap();
+
+        assert!(matches!(app.mode, AppMode::Viewing(_)));
+        assert_eq!(app.message.as_deref(), Some("Restored antigravity session"));
+        let session = &app.store.projects[0].features[0].sessions[0];
+        let source = session.token_usage_source.as_ref().unwrap();
+        assert_eq!(source.provider, TokenUsageProvider::Antigravity);
+        assert_eq!(source.id, "agy-picked-2");
+        assert_eq!(
+            session.token_usage_source_match,
+            Some(TokenUsageSourceMatch::Exact)
+        );
+    }
+
+    #[test]
+    fn confirm_antigravity_session_on_running_feature_prompts_then_restarts() {
+        let dir = TempDir::new().unwrap();
+        let mut tmux = MockTmuxOps::new();
+        let exists_calls = std::sync::atomic::AtomicUsize::new(0);
+        tmux.expect_session_exists().returning(move |_| {
+            let n = exists_calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            // 0: confirm_antigravity_session (feature running)
+            // 1: restart_feature_with_antigravity_session (kill existing)
+            // 2+: ensure_feature_running_with_antigravity_session (now stopped)
+            n < 2
+        });
+        tmux.expect_kill_session().times(1).returning(|_| Ok(()));
+        tmux.expect_create_session_with_window()
+            .times(1)
+            .returning(|_, _, _| Ok(()));
+        tmux.expect_set_session_env()
+            .times(1)
+            .returning(|_, _, _| Ok(()));
+        tmux.expect_launch_antigravity()
+            .withf(|_, _, _, resume_id, _| resume_id.as_deref() == Some("agy-picked-1"))
+            .times(1)
+            .returning(|_, _, _, _, _| Ok(()));
+        tmux.expect_select_window()
+            .times(1)
+            .returning(|_, _| Ok(()));
+        tmux.expect_capture_pane()
+            .returning(|_, _| Ok(String::new()));
+
+        let mut app = antigravity_app(dir.path().to_path_buf(), ProjectStatus::Active, tmux);
+        let target_id = app.store.projects[0].features[0].sessions[0].id.clone();
+        app.mode = AppMode::AntigravitySessionPicker(AntigravitySessionPickerState {
+            sessions: vec![AntigravitySessionInfo {
+                id: "agy-picked-1".to_string(),
+                title: "First".to_string(),
+                updated: 100,
+            }],
+            selected: 0,
+            workdir: dir.path().to_path_buf(),
+            target_session_id: Some(target_id),
+        });
+
+        crate::handlers::handle_antigravity_session_picker_key(&mut app, KeyCode::Enter).unwrap();
+        assert!(matches!(
+            app.mode,
+            AppMode::ConfirmingAntigravitySession { ref session_id, .. } if session_id == "agy-picked-1"
+        ));
+
+        crate::handlers::handle_antigravity_session_confirm_key(&mut app, KeyCode::Char('y'))
+            .unwrap();
+        assert!(matches!(app.mode, AppMode::Viewing(_)));
     }
 }

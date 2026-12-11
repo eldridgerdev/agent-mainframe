@@ -14,6 +14,7 @@ impl GuiHandle {
             SessionKind::Claude => "Claude",
             SessionKind::Codex => "Codex",
             SessionKind::Opencode => "OpenCode",
+            SessionKind::Antigravity => "Antigravity",
             _ => return Ok(None),
         };
         let Some(saved_id) = crate::app::session_ops::persisted_resume_id(session) else {
@@ -83,6 +84,10 @@ impl GuiHandle {
             SessionKind::Opencode => (
                 AgentKind::Opencode,
                 crate::token_tracking::TokenUsageProvider::Opencode,
+            ),
+            SessionKind::Antigravity => (
+                AgentKind::Antigravity,
+                crate::token_tracking::TokenUsageProvider::Antigravity,
             ),
             _ => return Err(GuiError::conflict("This session cannot be resumed")),
         };
@@ -391,5 +396,217 @@ impl GuiHandle {
                 outcome.message().unwrap_or_default(),
             )),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::project::{Feature, Project, ProjectStatus, ProjectStore, VibeMode};
+    use crate::token_tracking::{TokenUsageProvider, TokenUsageSource};
+    use crate::traits::{MockTmuxOps, MockWorktreeOps};
+    use std::path::PathBuf;
+    use tempfile::TempDir;
+
+    fn antigravity_test_handle(
+        workdir: PathBuf,
+        status: ProjectStatus,
+        saved_id: Option<&str>,
+        tmux: MockTmuxOps,
+    ) -> (GuiHandle, SessionTarget) {
+        let mut feature = Feature::new(
+            "feat".to_string(),
+            "feat".to_string(),
+            workdir.clone(),
+            false,
+            VibeMode::Vibe,
+            false,
+            false,
+            AgentKind::Antigravity,
+            false,
+            false,
+        );
+        feature.id = "feat-1".to_string();
+        feature.status = status;
+        feature.tmux_session = "amf-feat-1".to_string();
+        let session = feature.add_session(SessionKind::Antigravity);
+        if let Some(id) = saved_id {
+            session.set_token_usage_source_exact(TokenUsageSource {
+                provider: TokenUsageProvider::Antigravity,
+                id: id.to_string(),
+            });
+        }
+        let session_id = session.id.clone();
+        let target = SessionTarget {
+            project_id: "proj-1".to_string(),
+            feature_id: feature.id.clone(),
+            session_id,
+        };
+
+        let mut project = Project::new("proj".to_string(), workdir, false, AgentKind::Antigravity);
+        project.id = "proj-1".to_string();
+        project.features.push(feature);
+
+        let mut store = ProjectStore::empty();
+        store.projects.push(project);
+
+        let gui = GuiHandle {
+            app: crate::app::App::new_for_test(
+                store,
+                Box::new(tmux),
+                Box::new(MockWorktreeOps::new()),
+            ),
+            summary_outcome: None,
+            custom_session_adds: Default::default(),
+            learning_context: None,
+            review_context: None,
+            review_completion: None,
+            pr_triage_context: None,
+            pr_workspace_context: None,
+            pr_review_context: None,
+            fork: Default::default(),
+        };
+        (gui, target)
+    }
+
+    #[test]
+    fn session_recovery_option_offers_antigravity_when_saved_id_present() {
+        let dir = TempDir::new().unwrap();
+        let mut tmux = MockTmuxOps::new();
+        tmux.expect_session_exists().return_const(false);
+        let (mut gui, target) = antigravity_test_handle(
+            dir.path().to_path_buf(),
+            ProjectStatus::Active,
+            Some("agy-conv-123"),
+            tmux,
+        );
+
+        let option = gui.session_recovery_option(&target).unwrap().unwrap();
+        assert_eq!(option.harness, "Antigravity");
+        assert_eq!(option.saved_id, "agy-conv-123");
+    }
+
+    #[test]
+    fn session_recovery_option_returns_none_for_antigravity_without_saved_id() {
+        let dir = TempDir::new().unwrap();
+        let tmux = MockTmuxOps::new();
+        let (mut gui, target) =
+            antigravity_test_handle(dir.path().to_path_buf(), ProjectStatus::Active, None, tmux);
+
+        assert!(gui.session_recovery_option(&target).unwrap().is_none());
+    }
+
+    #[test]
+    fn recover_session_resumes_saved_antigravity_session() {
+        let dir = TempDir::new().unwrap();
+        let mut tmux = MockTmuxOps::new();
+        tmux.expect_session_exists().return_const(false);
+        tmux.expect_check_harness_available()
+            .times(1)
+            .returning(|agent| {
+                assert_eq!(*agent, AgentKind::Antigravity);
+                Ok(())
+            });
+        tmux.expect_create_session_with_window()
+            .times(1)
+            .returning(|_, _, _| Ok(()));
+        tmux.expect_set_session_env()
+            .times(1)
+            .returning(|_, _, _| Ok(()));
+        tmux.expect_launch_antigravity()
+            .withf(|_, _, _, resume_id, _| resume_id.as_deref() == Some("agy-conv-123"))
+            .times(1)
+            .returning(|_, _, _, _, _| Ok(()));
+        tmux.expect_select_window()
+            .times(1)
+            .returning(|_, _| Ok(()));
+
+        let (mut gui, target) = antigravity_test_handle(
+            dir.path().to_path_buf(),
+            ProjectStatus::Stopped,
+            Some("agy-conv-123"),
+            tmux,
+        );
+
+        let response = gui
+            .recover_session(target, SessionRecoveryChoice::Resume, None, true)
+            .unwrap();
+        assert!(!response.already_running);
+        let feature = &gui.app.store.projects[0].features[0];
+        assert_eq!(feature.status, ProjectStatus::Idle);
+        assert_eq!(
+            feature.sessions[0]
+                .token_usage_source
+                .as_ref()
+                .map(|s| (&s.provider, s.id.as_str())),
+            Some((&TokenUsageProvider::Antigravity, "agy-conv-123"))
+        );
+    }
+
+    #[test]
+    fn recover_session_clear_clears_antigravity_token_usage_source() {
+        let dir = TempDir::new().unwrap();
+        let mut tmux = MockTmuxOps::new();
+        tmux.expect_session_exists().return_const(false);
+        tmux.expect_check_harness_available()
+            .times(1)
+            .returning(|_| Ok(()));
+        tmux.expect_create_session_with_window()
+            .times(1)
+            .returning(|_, _, _| Ok(()));
+        tmux.expect_set_session_env()
+            .times(1)
+            .returning(|_, _, _| Ok(()));
+        tmux.expect_launch_antigravity()
+            .withf(|_, _, _, resume_id, _| resume_id.is_none())
+            .times(1)
+            .returning(|_, _, _, _, _| Ok(()));
+        tmux.expect_select_window()
+            .times(1)
+            .returning(|_, _| Ok(()));
+
+        let (mut gui, target) = antigravity_test_handle(
+            dir.path().to_path_buf(),
+            ProjectStatus::Stopped,
+            Some("agy-conv-123"),
+            tmux,
+        );
+
+        gui.recover_session(target, SessionRecoveryChoice::Clear, None, true)
+            .unwrap();
+        assert_eq!(
+            gui.app.store.projects[0].features[0].sessions[0].token_usage_source,
+            None
+        );
+    }
+
+    #[test]
+    fn recover_session_window_resumes_missing_antigravity_window() {
+        let dir = TempDir::new().unwrap();
+        let mut tmux = MockTmuxOps::new();
+        tmux.expect_session_exists().return_const(true);
+        tmux.expect_window_exists().return_const(false);
+        tmux.expect_check_harness_available()
+            .times(1)
+            .returning(|_| Ok(()));
+        tmux.expect_create_window()
+            .times(1)
+            .returning(|_, _, _| Ok(()));
+        tmux.expect_launch_antigravity()
+            .withf(|_, _, _, resume_id, _| resume_id.as_deref() == Some("agy-conv-123"))
+            .times(1)
+            .returning(|_, _, _, _, _| Ok(()));
+
+        let (mut gui, target) = antigravity_test_handle(
+            dir.path().to_path_buf(),
+            ProjectStatus::Active,
+            Some("agy-conv-123"),
+            tmux,
+        );
+
+        let response = gui
+            .recover_session(target, SessionRecoveryChoice::Resume, None, true)
+            .unwrap();
+        assert!(!response.already_running);
     }
 }

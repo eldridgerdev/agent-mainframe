@@ -246,6 +246,7 @@ fn project_tokens(theme: &Theme) -> BTreeMap<String, String> {
             on_chrome(rgb(&theme.session_icon_opencode)),
         ),
         ("sb-harness-pi", accent),
+        ("sb-harness-antigravity", on_chrome(rgb(&theme.secondary))),
         // `--kind-claude/codex/opencode/pi` alias the `sb-harness-*` tokens in
         // CSS; only the session kinds the sidebar has no token for are new.
         ("kind-nvim", on_chrome(rgb(&theme.session_icon_nvim))),
@@ -455,6 +456,7 @@ const CUSTOM_TOKENS: &[&str] = &[
     "sb-harness-codex",
     "sb-harness-opencode",
     "sb-harness-pi",
+    "sb-harness-antigravity",
     "sb-accent-status",
     "sb-accent-usage",
     "sb-accent-plan",

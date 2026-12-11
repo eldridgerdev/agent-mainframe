@@ -569,6 +569,7 @@ fn draw_startup_loading(
         SessionKind::Codex => "Codex",
         SessionKind::Opencode => "opencode",
         SessionKind::Pi => "Pi",
+        SessionKind::Antigravity => "Antigravity",
         _ => "agent",
     };
     let throbber = throbber_widgets_tui::Throbber::default()
@@ -839,6 +840,7 @@ fn sidebar_title_and_color(agent_kind: &SessionKind, theme: &Theme) -> (&'static
         SessionKind::Codex => theme.session_icon_codex.to_color(),
         SessionKind::Opencode => theme.session_icon_opencode.to_color(),
         SessionKind::Pi => theme.primary.to_color(),
+        SessionKind::Antigravity => theme.secondary.to_color(),
         _ => theme.border.to_color(),
     };
     (sidebar_title(agent_kind), color)

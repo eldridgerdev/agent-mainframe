@@ -402,6 +402,7 @@ pub fn draw(frame: &mut Frame, app: &mut App, area: Rect) {
                         p.project_name.as_deref() == Some(&project.name)
                             && p.feature_name.as_deref() == Some(&feature.name)
                             && p.notification_type != "diff-review"
+                            && p.notification_type != "antigravity-diff-review"
                     });
 
                     let display_name = feature.nickname.as_ref().unwrap_or(&feature.name);

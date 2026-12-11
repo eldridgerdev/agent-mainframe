@@ -55,6 +55,7 @@ pub mod project;
 
 mod amf_managed;
 mod antigravity;
+mod antigravity_sessions;
 mod app;
 mod claude;
 mod codex;

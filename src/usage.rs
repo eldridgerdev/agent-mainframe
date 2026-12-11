@@ -460,6 +460,7 @@ pub struct UsageManager {
     zai_five_hour_limit: Option<u64>,
     stats_state: Arc<Mutex<StatsRefreshState>>,
     stats_refresh_inflight: Arc<AtomicBool>,
+    oauth_refresh_inflight: Arc<AtomicBool>,
     /// Set when the filesystem watcher reported transcript changes that
     /// have not been folded into a stats refresh yet.
     stats_dirty_pending: bool,
@@ -516,6 +517,7 @@ impl UsageManager {
             zai_five_hour_limit,
             stats_state: Arc::new(Mutex::new(StatsRefreshState::default())),
             stats_refresh_inflight: Arc::new(AtomicBool::new(false)),
+            oauth_refresh_inflight: Arc::new(AtomicBool::new(false)),
             stats_dirty_pending: false,
             skip_external_refresh: false,
         }
@@ -556,6 +558,9 @@ impl UsageManager {
 
     pub fn should_cycle(&self) -> bool {
         let data = self.data.lock().unwrap();
+        if !self.model_enabled(data.visible_model, &data) {
+            return true;
+        }
         let enabled_models = Model::all()
             .iter()
             .filter(|&&m| self.model_enabled(m, &data))
@@ -636,9 +641,10 @@ impl UsageManager {
                 .map(|t| now.duration_since(t).as_secs() >= 60)
                 .unwrap_or(true);
 
-        if should_refresh_oauth {
+        if should_refresh_oauth && !self.oauth_refresh_inflight.swap(true, Ordering::SeqCst) {
             self.last_oauth_refresh = Some(now);
             let data = Arc::clone(&self.data);
+            let inflight = Arc::clone(&self.oauth_refresh_inflight);
             let zai_enabled = self.zai_enabled;
             let monthly = self.zai_monthly_limit;
             let weekly = self.zai_weekly_limit;
@@ -653,6 +659,7 @@ impl UsageManager {
                             fetch_zai_usage(&data, monthly, weekly, five_hour);
                         }
                     }));
+                    inflight.store(false, Ordering::SeqCst);
 
                     if result.is_err() {
                         let mut d = data.lock().unwrap();
@@ -672,6 +679,7 @@ impl UsageManager {
                 });
 
             if let Err(err) = spawn {
+                self.oauth_refresh_inflight.store(false, Ordering::SeqCst);
                 log_to_file(
                     LogLevel::Error,
                     "usage",
@@ -902,6 +910,68 @@ pub fn parse_antigravity_usage_json(raw: &str) -> Option<AntigravityQuotaSnapsho
     Some(snapshot)
 }
 
+#[cfg(not(test))]
+const ANTIGRAVITY_USAGE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
+
+fn run_command_with_timeout(
+    mut command: std::process::Command,
+    timeout: std::time::Duration,
+) -> std::io::Result<std::process::Output> {
+    use std::io::Read;
+    use std::process::Stdio;
+
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = command.spawn()?;
+    let read_all = |pipe: Option<Box<dyn Read + Send>>| {
+        std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            if let Some(mut pipe) = pipe {
+                let _ = pipe.read_to_end(&mut buf);
+            }
+            buf
+        })
+    };
+    let stdout = read_all(
+        child
+            .stdout
+            .take()
+            .map(|p| Box::new(p) as Box<dyn Read + Send>),
+    );
+    let stderr = read_all(
+        child
+            .stderr
+            .take()
+            .map(|p| Box::new(p) as Box<dyn Read + Send>),
+    );
+
+    let deadline = Instant::now() + timeout;
+    let status = loop {
+        if let Some(status) = child.try_wait()? {
+            break status;
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            let _ = stdout.join();
+            let _ = stderr.join();
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::TimedOut,
+                format!("command timed out after {}s", timeout.as_secs()),
+            ));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    };
+
+    Ok(std::process::Output {
+        status,
+        stdout: stdout.join().unwrap_or_default(),
+        stderr: stderr.join().unwrap_or_default(),
+    })
+}
+
 fn fetch_antigravity_rate_limits(data: &Arc<Mutex<UsageData>>) {
     #[cfg(test)]
     {
@@ -909,10 +979,9 @@ fn fetch_antigravity_rate_limits(data: &Arc<Mutex<UsageData>>) {
     }
     #[cfg(not(test))]
     fetch_antigravity_rate_limits_with(data, || {
-        std::process::Command::new(crate::antigravity::BINARY)
-            .args(["usage", "--json"])
-            .stdin(std::process::Stdio::null())
-            .output()
+        let mut cmd = std::process::Command::new(crate::antigravity::BINARY);
+        cmd.args(["usage", "--json"]);
+        run_command_with_timeout(cmd, ANTIGRAVITY_USAGE_TIMEOUT)
     });
 }
 
@@ -2091,6 +2160,24 @@ mod usage_window_tests {
         assert!(mgr.should_cycle());
         mgr.cycle_visible_model();
         assert_eq!(mgr.get_data().visible_model, Model::Antigravity);
+
+        // If Antigravity loses data (e.g., midnight rollover with no quota),
+        // should_cycle() immediately forces a switch back to an enabled model.
+        let mut cleared = mgr.get_data();
+        cleared.antigravity.today_messages = 0;
+        mgr.set_data_for_test(cleared);
+        assert!(mgr.should_cycle());
+        mgr.cycle_visible_model();
+        assert_eq!(mgr.get_data().visible_model, Model::Claude);
+    }
+
+    #[test]
+    fn run_command_with_timeout_kills_stalled_process() {
+        let mut cmd = std::process::Command::new("sleep");
+        cmd.arg("10");
+        let err = run_command_with_timeout(cmd, std::time::Duration::from_millis(80))
+            .expect_err("stalled command should time out");
+        assert_eq!(err.kind(), std::io::ErrorKind::TimedOut);
     }
 
     #[test]

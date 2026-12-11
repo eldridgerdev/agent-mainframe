@@ -738,7 +738,7 @@ fn update_sidebar_from_line(
                 .steps
                 .into_iter()
                 .filter_map(|step| {
-                    let title = step.title.trim().to_string();
+                    let title = step.title.split_whitespace().collect::<Vec<_>>().join(" ");
                     if title.is_empty() {
                         return None;
                     }
@@ -942,11 +942,7 @@ fn clean_user_prompt(raw: &str) -> Option<String> {
         return None;
     }
 
-    let body = if let Some(after_open) = trimmed.strip_prefix("<USER_REQUEST>") {
-        after_open
-            .strip_suffix("</USER_REQUEST>")
-            .unwrap_or(after_open)
-    } else if let Some(start) = trimmed.find("<USER_REQUEST>") {
+    let body = if let Some(start) = trimmed.find("<USER_REQUEST>") {
         let after_open = &trimmed[start + "<USER_REQUEST>".len()..];
         if let Some(end) = after_open.rfind("</USER_REQUEST>") {
             &after_open[..end]
@@ -1007,12 +1003,14 @@ struct AntigravityTodayFileTally {
     parsed_through: u64,
     messages: u64,
     tokens: u64,
+    seen_steps: HashSet<u64>,
 }
 
 #[derive(Debug, Deserialize)]
 struct TodayUsageLine {
     #[serde(rename = "type")]
     entry_type: Option<String>,
+    step_index: Option<u64>,
     created_at: Option<String>,
     input_tokens: Option<u64>,
     cache_read_tokens: Option<u64>,
@@ -1128,6 +1126,12 @@ fn accumulate_today_line(
         return;
     };
     if dt_utc.with_timezone(&Local).date_naive() != today_local_date {
+        return;
+    }
+
+    if let Some(step_index) = entry.step_index
+        && !tally.seen_steps.insert(step_index)
+    {
         return;
     }
 

@@ -372,7 +372,7 @@ impl App {
             active_todos_sidebar_cache: HashMap::new(),
             learning_runs: learning::runtime::LearningRuns::default(),
             design_review_packet: design_review::packet::PacketRuntime::default(),
-            usage: UsageManager::new(false, None, None, None),
+            usage: UsageManager::new_for_test(),
             token_tracker: SessionTokenTracker::default(),
             context_states: HashMap::new(),
             context_hint_states: context_hints::ContextHintStates::default(),

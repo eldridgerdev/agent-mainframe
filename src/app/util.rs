@@ -195,16 +195,11 @@ pub(crate) fn read_latest_prompt_for_session(
     // `full: false` — this runs on every status-sync tick for every
     // feature, so it keeps the cheap newest-file/tail-only scan rather
     // than the thorough one the "all prompts" menu needs.
+    // `read_prompts_for_session` already sorts newest-first with `None`
+    // timestamps last, preserving newest-first tie order from transcript
+    // readers.
     let entries = read_prompts_for_session(workdir, session_kind, preferred_session_id, false);
-    entries
-        .into_iter()
-        .max_by(|a, b| match (a.timestamp, b.timestamp) {
-            (Some(at), Some(bt)) => at.cmp(&bt),
-            (Some(_), None) => std::cmp::Ordering::Greater,
-            (None, Some(_)) => std::cmp::Ordering::Less,
-            (None, None) => std::cmp::Ordering::Equal,
-        })
-        .map(|entry| entry.text)
+    entries.into_iter().next().map(|entry| entry.text)
 }
 
 /// Every prompt sent in the session, for the "all prompts" menu. Unlike

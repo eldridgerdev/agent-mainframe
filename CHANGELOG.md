@@ -10,14 +10,32 @@ are tagged.
 
 ## [Unreleased]
 
+_No unreleased changes yet._
+
+## [v0.55.0] - 2026-12-11
+
 ### Added
 
-- **Antigravity (Gemini) sessions.** Use Google's `agy` CLI as an AMF
-  harness, with model and reasoning controls and conversation resume.
-  AMF reports questions, completed turns, and pending tool approvals.
-  In Vibeless mode, review proposed writes and edits before they run.
-  Features with a tracked or unparseable `.agents/hooks.json` run without
-  AMF's hook-based status and edit review.
+- **Antigravity (Gemini) sessions.** Choose Google's `agy` CLI as an
+  interactive AMF harness, with model and reasoning controls. Restart a
+  stopped feature to resume its saved conversation, or choose a fresh start.
+- AMF shows when Antigravity asks a question, finishes a turn, or needs
+  approval for a tool call. Approval alerts also work when Antigravity runs
+  in a feature whose primary harness is Claude, Codex, OpenCode, or Pi.
+- In Vibeless mode, review proposed Antigravity writes and edits before
+  they run. When several edits are queued, picking and answering one leaves
+  the others available.
+
+### Migration
+
+- No migration is required. To use the new harness, install and sign in to
+  the Antigravity CLI on the AMF host, then choose it for an interactive
+  session. Learning answers, other background tasks, and containerized
+  projects still require a supported harness.
+- AMF leaves tracked or unreadable `.agents/hooks.json` files and
+  user-authored `amf` entries alone. When AMF cannot install its hooks,
+  Antigravity can still run, but AMF's status alerts and Vibeless edit
+  review are unavailable for that workspace.
 
 ## [v0.54.0] - 2026-12-09
 

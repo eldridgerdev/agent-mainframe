@@ -37,6 +37,7 @@ pub(crate) fn reconcile(
                     crate::project::AgentKind::Opencode => SessionKind::Opencode,
                     crate::project::AgentKind::Codex => SessionKind::Codex,
                     crate::project::AgentKind::Pi => SessionKind::Pi,
+                    crate::project::AgentKind::Antigravity => SessionKind::Antigravity,
                 };
                 session.status_text = None;
                 changed = true;

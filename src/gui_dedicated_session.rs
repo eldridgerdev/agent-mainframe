@@ -314,6 +314,7 @@ fn labelled_session<'a>(
                     AgentKind::Opencode => "Opencode",
                     AgentKind::Codex => "Codex",
                     AgentKind::Pi => "Pi",
+                    AgentKind::Antigravity => "Antigravity",
                 });
                 return Err(conflict(format!(
                     "Session '{}' already runs {existing}; choose {existing} or another session name",

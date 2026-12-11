@@ -101,7 +101,9 @@ fn reason_label(kind: &str) -> String {
     match kind {
         "input-request" => "Waiting for input".into(),
         "stop" => "Turn ended".into(),
-        "diff-review" | "change-reason" => "Edit waiting for review".into(),
+        "diff-review" | "change-reason" | "antigravity-diff-review" => {
+            "Edit waiting for review".into()
+        }
         "review-ready" => "Review fixes ready".into(),
         "" => "Pending request".into(),
         other => format!("Request: {other}"),

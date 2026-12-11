@@ -1227,7 +1227,10 @@ impl DormantViewState {
 #[derive(Debug, Clone, PartialEq)]
 pub enum PendingStart {
     /// Starting a stopped feature (`c` on the dashboard).
-    Feature { pi: usize, fi: usize },
+    Feature {
+        pi: usize,
+        fi: usize,
+    },
     /// Adding a session to a feature (session picker) that will spawn a
     /// harness — either the session itself, or the stopped feature's saved
     /// agents coming up underneath it.
@@ -1240,12 +1243,22 @@ pub enum PendingStart {
     /// Recreating one session's tmux window (`c` on a session whose window
     /// was stopped individually with `x`) while the rest of its feature
     /// stays up.
-    RestartSessionWindow { pi: usize, fi: usize, si: usize },
+    RestartSessionWindow {
+        pi: usize,
+        fi: usize,
+        si: usize,
+    },
     /// Opening a stopped feature or session from the dashboard (`Enter`).
     /// Replayed against the current selection, which the dialog leaves alone.
-    EnterView { auto_compose: bool },
+    EnterView {
+        auto_compose: bool,
+    },
+    OpenEditReview(Box<PendingInput>),
     /// Jumping to a stopped feature from inside a session view (leader n/p).
-    SwitchViewToFeature { pi: usize, fi: usize },
+    SwitchViewToFeature {
+        pi: usize,
+        fi: usize,
+    },
     /// Creating and starting a newly accepted plan-mode feature. Unlike the
     /// ordinary creation autostart, this operation can be parked because the
     /// resource dialog retains the completed interview below.

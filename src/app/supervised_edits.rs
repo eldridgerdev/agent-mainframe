@@ -1,5 +1,5 @@
 //! Supervised edits: Vibeless mode's per-edit approval. A harness hook
-//! (Claude's `custom-diff-review.sh`, OpenCode's `change-tracker.js`) holds
+//! (Claude and Antigravity's `custom-diff-review.sh`, OpenCode's `change-tracker.js`) holds
 //! each file write until AMF answers `proceed`, `reject` or `cancel`. The
 //! TUI answers from `AppMode::DiffReviewPrompt`; the desktop GUI answers the
 //! same file-fallback requests through `gui_supervised_edits`. Both use the
@@ -270,8 +270,10 @@ impl App {
     /// Whether a notification is a per-edit approval request AMF answers
     /// with its own diff viewer (rather than a plain attention ping).
     pub(crate) fn is_structured_edit_review(&self, notification_type: &str) -> bool {
-        notification_type == "change-reason"
-            || (notification_type == "diff-review" && self.use_custom_diff_review_viewer())
+        matches!(
+            notification_type,
+            "change-reason" | "antigravity-diff-review"
+        ) || (notification_type == "diff-review" && self.use_custom_diff_review_viewer())
     }
 }
 

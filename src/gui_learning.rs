@@ -372,7 +372,10 @@ pub fn snapshot(gui: &mut GuiHandle) -> GuiResult<Option<LearningView>> {
         starters,
         can_keep_todo: app.db.is_some(),
         harness: s.harness.clone(),
-        harnesses: AgentKind::ALL.to_vec(),
+        harnesses: AgentKind::ALL
+            .into_iter()
+            .filter(AgentKind::supports_headless)
+            .collect(),
         level: s.level.as_str().into(),
         history_saved: !s.session_id.is_empty(),
         qa: s
@@ -503,6 +506,12 @@ pub fn act(
             app.learning_cursor_move(0);
         }
         LearningAction::Settings { harness, level } => {
+            if !harness.supports_headless() {
+                return Err(GuiError::conflict(format!(
+                    "{} does not support Learning answers",
+                    harness.display_name()
+                )));
+            }
             let level = match level.as_str() {
                 "newcomer" => LearningLevel::Newcomer,
                 "familiar" => LearningLevel::Familiar,
@@ -757,6 +766,7 @@ pub fn launch_agent(
         AgentKind::Codex => SessionKind::Codex,
         AgentKind::Opencode => SessionKind::Opencode,
         AgentKind::Pi => SessionKind::Pi,
+        AgentKind::Antigravity => SessionKind::Antigravity,
     };
     let response = gui.add_session(
         target,
@@ -1097,6 +1107,40 @@ mod tests {
             )
             .unwrap()
             .is_none()
+        );
+    }
+
+    #[test]
+    fn learning_filters_and_rejects_interactive_only_harnesses() {
+        let (dir, mut gui, target) = fixture(MockTmuxOps::new());
+        let db = AmfDb::open(&dir.path().join("learning.db")).unwrap();
+        db.create_learning_session(
+            &target.project_id,
+            &target.feature_id,
+            "Demo",
+            &AgentKind::Antigravity,
+            LearningLevel::Familiar,
+        )
+        .unwrap();
+
+        let view = begin(&mut gui, target).unwrap();
+        assert_eq!(view.harness, AgentKind::Claude);
+        assert_eq!(view.level, "familiar");
+        assert!(!view.harnesses.contains(&AgentKind::Antigravity));
+        let error = act(
+            &mut gui,
+            &view.workflow_id,
+            view.revision,
+            LearningAction::Settings {
+                harness: AgentKind::Antigravity,
+                level: "newcomer".into(),
+            },
+        )
+        .unwrap_err();
+        assert_eq!(error.kind, GuiErrorKind::Conflict);
+        assert_eq!(
+            snapshot(&mut gui).unwrap().unwrap().harness,
+            AgentKind::Claude
         );
     }
 

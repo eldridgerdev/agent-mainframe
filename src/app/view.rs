@@ -60,6 +60,7 @@ impl App {
         // the same question.
         self.enter_view_gated(
             auto_compose,
+            None,
             StartIntent::Ask(PendingStart::EnterView { auto_compose }),
         )
     }
@@ -67,10 +68,28 @@ impl App {
     /// Replay of [`Self::enter_view_with_options`] after the user answered the
     /// resource confirmation.
     pub(crate) fn enter_view_approved(&mut self, auto_compose: bool) -> Result<()> {
-        self.enter_view_gated(auto_compose, StartIntent::Approved)
+        self.enter_view_gated(auto_compose, None, StartIntent::Approved)
     }
 
-    fn enter_view_gated(&mut self, auto_compose: bool, intent: StartIntent) -> Result<()> {
+    pub(super) fn enter_view_for_edit_review(
+        &mut self,
+        input: PendingInput,
+        approved: bool,
+    ) -> Result<()> {
+        let intent = if approved {
+            StartIntent::Approved
+        } else {
+            StartIntent::Ask(PendingStart::OpenEditReview(Box::new(input.clone())))
+        };
+        self.enter_view_gated(false, Some(&input), intent)
+    }
+
+    fn enter_view_gated(
+        &mut self,
+        auto_compose: bool,
+        edit_review: Option<&PendingInput>,
+        intent: StartIntent,
+    ) -> Result<()> {
         let (pi, fi, target_si) = match &self.selection {
             Selection::Session(pi, fi, si) => (*pi, *fi, Some(*si)),
             Selection::Feature(pi, fi) => (*pi, *fi, None),
@@ -190,7 +209,10 @@ impl App {
         self.pending_inputs.retain(|input| {
             if input.project_name.as_deref() == Some(&project_name)
                 && input.feature_name.as_deref() == Some(&feature_name)
-                && input.notification_type != "diff-review"
+                && !matches!(
+                    input.notification_type.as_str(),
+                    "diff-review" | "antigravity-diff-review" | "change-reason"
+                )
             {
                 let _ = std::fs::remove_file(&input.file_path);
                 false
@@ -236,15 +258,28 @@ impl App {
         self.mode = AppMode::Viewing(view);
         self.refresh_sidebar_for_current_view();
 
-        if self.use_custom_diff_review_viewer()
-            && let Some(idx) = self.pending_inputs.iter().position(|input| {
-                let is_structured_diff_review = input.notification_type == "change-reason"
-                    || input.notification_type == "diff-review";
-                is_structured_diff_review
-                    && input.project_name.as_deref() == Some(&pending_project_name)
-                    && input.feature_name.as_deref() == Some(&pending_feature_name)
-            })
-        {
+        if let Some(target) = edit_review {
+            if let Some(input) = self
+                .pending_inputs
+                .iter()
+                .find(|input| {
+                    input.project_name.as_deref() == Some(&pending_project_name)
+                        && input.feature_name.as_deref() == Some(&pending_feature_name)
+                        && input.session_id == target.session_id
+                        && input.notification_type == target.notification_type
+                        && input.request_id == target.request_id
+                        && (target.request_id.is_some() || input.file_path == target.file_path)
+                })
+                .cloned()
+            {
+                self.open_diff_review_prompt(&input);
+                let _ = std::fs::remove_file(&input.file_path);
+            }
+        } else if let Some(idx) = self.pending_inputs.iter().position(|input| {
+            self.is_structured_edit_review(&input.notification_type)
+                && input.project_name.as_deref() == Some(&pending_project_name)
+                && input.feature_name.as_deref() == Some(&pending_feature_name)
+        }) {
             let input = self.pending_inputs.remove(idx);
             self.open_diff_review_prompt(&input);
             let _ = std::fs::remove_file(&input.file_path);

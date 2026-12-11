@@ -47,7 +47,7 @@ it("welcome says how to get an agent when none can start, and checks again", asy
     (command) => command === "allowed_harnesses" ? agents : null);
   expect(await screen.findByText("No agent is available yet.")).toBeTruthy();
   expect(within(screen.getByRole("list", { name: "Install an agent" })).getAllByRole("link").map((link) => link.textContent))
-    .toEqual(["Claude Code", "Codex", "OpenCode", "Pi"]);
+    .toEqual(["Claude Code", "Codex", "OpenCode", "Pi", "Antigravity CLI"]);
   fireEvent.click(screen.getByRole("button", { name: "Agent availability…" }));
   expect(onOpenAvailability).toHaveBeenCalled();
   agents = supported;

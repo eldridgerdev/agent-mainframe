@@ -619,7 +619,7 @@ pub fn draw(frame: &mut Frame, app: &mut App, area: Rect) {
                             "* ",
                             Style::default().fg(theme.session_icon_codex.to_color()),
                         ),
-                        SessionKind::Pi => Span::styled(
+                        SessionKind::Pi | SessionKind::Antigravity => Span::styled(
                             "* ",
                             Style::default().fg(theme.session_icon_codex.to_color()),
                         ),

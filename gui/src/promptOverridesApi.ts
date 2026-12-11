@@ -88,7 +88,7 @@ export function promptOverridesPrecallTarget(): Promise<PrecallOverrideTarget> {
 }
 
 export const HARNESS_LABELS: Record<AgentSlug, string> = {
-  claude: "Claude", codex: "Codex", opencode: "OpenCode", pi: "Pi",
+  claude: "Claude", codex: "Codex", opencode: "OpenCode", pi: "Pi", antigravity: "Antigravity",
 };
 
 export const SCOPE_LABELS: Record<OverrideLayer, string> = {

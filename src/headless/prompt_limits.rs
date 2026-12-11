@@ -45,6 +45,9 @@ pub const fn default_prompt_budget_tokens(harness: &AgentKind) -> usize {
         // Model-dependent and frequently smaller — stay further back.
         AgentKind::Opencode => 96_000,
         AgentKind::Pi => 96_000,
+        // Gemini models have large contexts, but agy's rule and tool
+        // overhead is unmeasured; stay with the conservative default.
+        AgentKind::Antigravity => 96_000,
     }
 }
 

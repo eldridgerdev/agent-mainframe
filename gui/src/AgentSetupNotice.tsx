@@ -9,6 +9,7 @@ export const AGENT_INSTALL_LINKS: [string, string][] = [
   ["Codex", "https://github.com/openai/codex"],
   ["OpenCode", "https://opencode.ai"],
   ["Pi", "https://github.com/badlogic/pi-mono"],
+  ["Antigravity CLI", "https://antigravity.google/docs"],
 ];
 
 /** What a new user sees when AMF has no agent it can start: what an agent is,
@@ -23,7 +24,7 @@ export default function AgentSetupNotice({ checking, onCheckAgain, onOpenAvailab
   return <div role="alert" className="callout callout-warning agent-setup-notice">
     <p><strong>No agent is available yet.</strong></p>
     <p>
-      AMF runs AI coding agents such as Claude Code, Codex, OpenCode or Pi. None is installed and allowed on
+      AMF runs AI coding agents such as Claude Code, Codex, OpenCode, Pi or Antigravity. None is installed and allowed on
       this computer. Install one, or allow an installed one in Agent availability, then press Check again.
     </p>
     <ul className="agent-setup-links" aria-label="Install an agent">

@@ -858,8 +858,7 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
 
     match &app.mode {
         AppMode::CreatingProject(state) => {
-            let allowed_agents =
-                app.allowed_agents_for_project_path(&std::path::PathBuf::from(&state.path));
+            let allowed_agents = app.create_project_agent_choices(state);
             super::dialogs::draw_create_project_dialog(
                 frame,
                 state,

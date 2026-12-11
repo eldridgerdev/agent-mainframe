@@ -155,7 +155,14 @@ fn edit_revision(input: &PendingInput) -> String {
 }
 
 fn effects(kind: &str) -> DecisionEffects {
-    if kind == "change-reason" {
+    if kind == "antigravity-diff-review" {
+        DecisionEffects {
+            approve: "The agent writes this change.".into(),
+            reject: "The agent receives a denial for this change.".into(),
+            cancel: "The agent receives a denial for this change.".into(),
+            feedback_reaches_agent: false,
+        }
+    } else if kind == "change-reason" {
         DecisionEffects {
             approve: "The agent writes this change and records its stated reason.".into(),
             reject: "The agent does not write this change. OpenCode is told the change was \

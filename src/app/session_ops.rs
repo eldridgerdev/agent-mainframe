@@ -61,6 +61,7 @@ pub(crate) fn session_kind_for_agent(agent: &AgentKind) -> SessionKind {
         AgentKind::Opencode => SessionKind::Opencode,
         AgentKind::Codex => SessionKind::Codex,
         AgentKind::Pi => SessionKind::Pi,
+        AgentKind::Antigravity => SessionKind::Antigravity,
     }
 }
 
@@ -70,6 +71,7 @@ fn label_for_agent(agent: &AgentKind) -> String {
         AgentKind::Opencode => "Opencode".to_string(),
         AgentKind::Codex => "Codex".to_string(),
         AgentKind::Pi => "Pi".to_string(),
+        AgentKind::Antigravity => "Antigravity".to_string(),
     }
 }
 
@@ -79,6 +81,7 @@ fn kind_label(kind: &SessionKind) -> &'static str {
         SessionKind::Opencode => "Opencode",
         SessionKind::Codex => "Codex",
         SessionKind::Pi => "Pi",
+        SessionKind::Antigravity => "Antigravity",
         SessionKind::Terminal => "terminal",
         SessionKind::Nvim => "Neovim",
         SessionKind::Vscode => "VSCode",
@@ -129,6 +132,7 @@ pub(crate) fn agent_for_session_kind(kind: &SessionKind) -> Option<AgentKind> {
         SessionKind::Opencode => Some(AgentKind::Opencode),
         SessionKind::Codex => Some(AgentKind::Codex),
         SessionKind::Pi => Some(AgentKind::Pi),
+        SessionKind::Antigravity => Some(AgentKind::Antigravity),
         _ => None,
     }
 }
@@ -164,6 +168,13 @@ pub(crate) fn persisted_resume_id(session: &FeatureSession) -> Option<String> {
             .token_usage_source
             .as_ref()
             .filter(|source| source.provider == crate::token_tracking::TokenUsageProvider::Codex)
+            .map(|source| source.id.clone()),
+        SessionKind::Antigravity => session
+            .token_usage_source
+            .as_ref()
+            .filter(|source| {
+                source.provider == crate::token_tracking::TokenUsageProvider::Antigravity
+            })
             .map(|source| source.id.clone()),
         _ => None,
     };
@@ -1115,6 +1126,9 @@ impl App {
             return self.add_todos_session_for_picker(pi, fi, label);
         }
 
+        if let Some(agent) = agent_for_session_kind(&kind) {
+            agent.ensure_container_support(self.store.projects[pi].containerized)?;
+        }
         self.ensure_feature_running_for_new_session(pi, fi, StartIntent::Approved)?;
 
         match kind {
@@ -1122,9 +1136,11 @@ impl App {
                 .add_terminal_session_for_picker(pi, fi, label)
                 .map(|_| ()),
             SessionKind::Nvim => self.add_nvim_session_for_picker(pi, fi, label).map(|_| ()),
-            SessionKind::Claude | SessionKind::Opencode | SessionKind::Codex | SessionKind::Pi => {
-                self.add_agent_session_for_picker(pi, fi, kind, label)
-            }
+            SessionKind::Claude
+            | SessionKind::Opencode
+            | SessionKind::Codex
+            | SessionKind::Pi
+            | SessionKind::Antigravity => self.add_agent_session_for_picker(pi, fi, kind, label),
             SessionKind::Vscode => self.add_vscode_session_for_picker(pi, fi),
             _ => anyhow::bail!("unsupported session type"),
         }
@@ -1638,6 +1654,15 @@ impl App {
             AgentKind::Pi => {
                 self.tmux.launch_pi(&tmux_session, &window, &session_id)?;
             }
+            AgentKind::Antigravity => {
+                self.tmux.launch_antigravity(
+                    &tmux_session,
+                    &window,
+                    &session_id,
+                    None,
+                    crate::antigravity::launch_args(&workdir, &mode),
+                )?;
+            }
         }
 
         self.selection = Selection::Session(pi, fi, si);
@@ -1711,6 +1736,10 @@ impl App {
         harness: Option<AgentKind>,
         intent: StartIntent,
     ) -> Result<(usize, String, String)> {
+        // The caller may pin a harness (e.g. the final review prompts for one);
+        // otherwise fall back to the project's preferred agent.
+        let agent = harness.unwrap_or_else(|| self.store.projects[pi].preferred_agent.clone());
+        agent.ensure_container_support(self.store.projects[pi].containerized)?;
         // This always launches a harness, so the gate runs unconditionally --
         // once, here, covering both the new session and any of the feature's
         // own agents that come up with it.
@@ -1724,9 +1753,6 @@ impl App {
 
         let repo = self.store.projects[pi].repo.clone();
         let containerized = self.store.projects[pi].containerized;
-        // The caller may pin a harness (e.g. the final review prompts for one);
-        // otherwise fall back to the project's preferred agent.
-        let agent = harness.unwrap_or_else(|| self.store.projects[pi].preferred_agent.clone());
         let kind = session_kind_for_agent(&agent);
 
         // Resolve before the mutable borrow of `feature` below.
@@ -1901,6 +1927,15 @@ impl App {
             AgentKind::Pi => {
                 self.tmux.launch_pi(tmux_session, window, session_id)?;
             }
+            AgentKind::Antigravity => {
+                self.tmux.launch_antigravity(
+                    tmux_session,
+                    window,
+                    session_id,
+                    resume_id,
+                    crate::antigravity::launch_args(workdir, mode),
+                )?;
+            }
         }
         Ok(())
     }
@@ -2015,6 +2050,10 @@ impl App {
             )
         };
 
+        self.antigravity_tool_calls.remove(&session_id);
+        self.ipc_thinking_feature_sessions.remove(&session_id);
+        self.ipc_tool_feature_sessions.remove(&session_id);
+
         // Reference notes an agent left for this terminal go with it.
         let _ = super::terminal_notes::clear_notes(&workdir, &session_id);
 
@@ -2088,6 +2127,11 @@ impl App {
             .and_then(|f| f.sessions.get_mut(si))
         {
             session.stopped = stopped;
+            if stopped {
+                self.antigravity_tool_calls.remove(&session.id);
+                self.ipc_thinking_feature_sessions.remove(&session.id);
+                self.ipc_tool_feature_sessions.remove(&session.id);
+            }
         }
     }
 
@@ -2361,6 +2405,10 @@ impl App {
             return Ok(false);
         }
 
+        if let Some(agent) = agent_for_session_kind(&session.kind) {
+            agent.ensure_container_support(self.store.projects[pi].containerized)?;
+        }
+
         if session.kind.is_agent_harness()
             && session.command.is_some()
             && resume_override
@@ -2453,7 +2501,8 @@ impl App {
                 SessionKind::Claude
                 | SessionKind::Opencode
                 | SessionKind::Codex
-                | SessionKind::Pi => {
+                | SessionKind::Pi
+                | SessionKind::Antigravity => {
                     unreachable!(
                         "agent-harness kinds are handled by launch_agent_session_window above"
                     )

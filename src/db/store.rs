@@ -18,6 +18,7 @@ pub(super) fn agent_to_str(a: &AgentKind) -> &'static str {
         AgentKind::Opencode => "opencode",
         AgentKind::Codex => "codex",
         AgentKind::Pi => "pi",
+        AgentKind::Antigravity => "antigravity",
     }
 }
 
@@ -26,6 +27,7 @@ pub(super) fn agent_from_str(s: &str) -> AgentKind {
         "opencode" => AgentKind::Opencode,
         "codex" => AgentKind::Codex,
         "pi" => AgentKind::Pi,
+        "antigravity" => AgentKind::Antigravity,
         _ => AgentKind::Claude,
     }
 }
@@ -68,6 +70,7 @@ fn kind_to_str(k: &SessionKind) -> &'static str {
         SessionKind::Opencode => "opencode",
         SessionKind::Codex => "codex",
         SessionKind::Pi => "pi",
+        SessionKind::Antigravity => "antigravity",
         SessionKind::Terminal => "terminal",
         SessionKind::Nvim => "nvim",
         SessionKind::Vscode => "vscode",
@@ -81,6 +84,7 @@ fn kind_from_str(s: &str) -> SessionKind {
         "opencode" => SessionKind::Opencode,
         "codex" => SessionKind::Codex,
         "pi" => SessionKind::Pi,
+        "antigravity" => SessionKind::Antigravity,
         "terminal" => SessionKind::Terminal,
         "nvim" => SessionKind::Nvim,
         "vscode" => SessionKind::Vscode,

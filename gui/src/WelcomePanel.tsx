@@ -14,7 +14,7 @@ export default function WelcomePanel({ onAddProject, onOpenAvailability }: {
   return <section className="welcome" aria-labelledby="welcome-title">
     <h2 id="welcome-title">Welcome to AMF</h2>
     <p className="welcome-lead">
-      AMF runs AI coding agents (Claude Code, Codex, OpenCode or Pi) on your repositories, each piece of work on its own branch.
+      AMF runs AI coding agents (Claude Code, Codex, OpenCode, Pi or Antigravity) on your repositories, each piece of work on its own branch.
     </p>
     {agents.isSuccess && agents.data.length === 0 && <AgentSetupNotice checking={agents.isFetching}
       onCheckAgain={() => void agents.refetch()} onOpenAvailability={onOpenAvailability} />}

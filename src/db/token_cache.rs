@@ -11,6 +11,7 @@ fn provider_to_str(p: &TokenUsageProvider) -> &'static str {
         TokenUsageProvider::Claude => "claude",
         TokenUsageProvider::Opencode => "opencode",
         TokenUsageProvider::Codex => "codex",
+        TokenUsageProvider::Antigravity => "antigravity",
     }
 }
 
@@ -18,6 +19,7 @@ fn provider_from_str(s: &str) -> TokenUsageProvider {
     match s {
         "opencode" => TokenUsageProvider::Opencode,
         "codex" => TokenUsageProvider::Codex,
+        "antigravity" => TokenUsageProvider::Antigravity,
         _ => TokenUsageProvider::Claude,
     }
 }

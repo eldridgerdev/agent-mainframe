@@ -654,3 +654,66 @@ fn a_waiting_session_still_counts_toward_dormancy_and_the_agent_gate() {
     );
     assert_eq!(dormant.len(), 1, "a waiting feature can still be dormant");
 }
+
+#[test]
+fn antigravity_approval_tracks_unmatched_tool_calls_and_the_current_pane() {
+    let mut app = app_with_agents(&[AgentKind::Claude]);
+    let sid = "amf-feat-0";
+    let feature = &mut app.store.projects[0].features[0];
+    let first_id = feature.add_session(SessionKind::Antigravity).id.clone();
+    let second = feature.add_session(SessionKind::Antigravity);
+    let second_id = second.id.clone();
+    let window = second.tmux_window.clone();
+    let pane = std::sync::Arc::new(std::sync::Mutex::new(
+        "Requesting permission for: run command\n  esc to cancel",
+    ));
+    let mut tmux = MockTmuxOps::new();
+    let output = pane.clone();
+    tmux.expect_capture_pane()
+        .withf(move |session, target| session == sid && target == window)
+        .times(3)
+        .returning(move |_, _| Ok(output.lock().unwrap().to_string()));
+    app.tmux = Box::new(tmux);
+    let socket = tempfile::tempdir().unwrap();
+    app.ipc = Some(crate::ipc::start(&socket.path().join("test.sock")).unwrap());
+    let tool = |app: &mut App, event: &str, session_id: &str, id: &str| {
+        app.handle_ipc_message_value(serde_json::json!({
+            "type": event,
+            "session_id": sid,
+            "amf_feature_session_id": session_id,
+            "toolCall": {"id": id},
+        }));
+    };
+
+    app.sync_thinking_status();
+    assert!(app.attention_for(sid).is_none());
+    tool(&mut app, "tool-start", &second_id, "approval");
+    tool(&mut app, "tool-start", &second_id, "parallel");
+    tool(&mut app, "tool-stop", &second_id, "parallel");
+    tool(&mut app, "tool-start", &first_id, "approval");
+    app.handle_ipc_message_value(serde_json::json!({
+        "type": "thinking-stop",
+        "session_id": sid,
+        "amf_feature_session_id": first_id,
+        "hookEventName": "Stop",
+        "fullyIdle": true,
+    }));
+    assert!(app.sync_thinking_status());
+    assert_eq!(
+        app.attention_for(sid).unwrap().state,
+        AttentionState::Question
+    );
+
+    *pane.lock().unwrap() = "Requesting permission for: old prompt\n? for shortcuts";
+    assert!(app.sync_thinking_status());
+    assert!(app.attention_for(sid).is_none());
+
+    *pane.lock().unwrap() = "Requesting permission for: run command\n  esc to cancel";
+    assert!(app.sync_thinking_status());
+    tool(&mut app, "tool-stop", &second_id, "approval");
+    app.sync_thinking_status();
+    assert_ne!(
+        app.attention_for(sid).map(|r| r.state),
+        Some(AttentionState::Question)
+    );
+}

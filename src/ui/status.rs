@@ -1184,6 +1184,7 @@ pub fn draw(frame: &mut Frame, app: &App, area: Rect) {
                     SessionKind::Opencode => "opencode",
                     SessionKind::Codex => "codex",
                     SessionKind::Pi => "pi",
+                    SessionKind::Antigravity => "antigravity",
                     SessionKind::Terminal => "terminal",
                     SessionKind::Nvim => "nvim",
                     SessionKind::Vscode => "vscode",

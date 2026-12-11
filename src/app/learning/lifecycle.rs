@@ -144,9 +144,16 @@ impl App {
         let default_harness = self
             .store
             .available_harnesses
-            .first()
+            .iter()
+            .find(|harness| harness.supports_headless())
             .cloned()
-            .unwrap_or(preferred);
+            .unwrap_or_else(|| {
+                if preferred.supports_headless() {
+                    preferred
+                } else {
+                    AgentKind::default()
+                }
+            });
 
         let session = self.load_or_create_learning_session(
             &project_id,
@@ -155,7 +162,15 @@ impl App {
             &default_harness,
         );
         let (session_id, harness, level) = match &session {
-            Some(s) => (s.id.clone(), s.harness.clone(), s.level),
+            Some(s) => (
+                s.id.clone(),
+                if s.harness.supports_headless() {
+                    s.harness.clone()
+                } else {
+                    default_harness
+                },
+                s.level,
+            ),
             None => (String::new(), default_harness, LearningLevel::Newcomer),
         };
         let qa = self.load_learning_qa(&session_id);
@@ -547,15 +562,17 @@ impl App {
 impl App {
     /// Open the harness picker, pre-selected on the harness in use.
     pub fn learning_open_harness_picker(&mut self) {
-        let harnesses = if self.store.available_harnesses.is_empty() {
-            let AppMode::Learning(state) = &self.mode else {
-                return;
-            };
-            vec![state.harness.clone()]
-        } else {
-            self.store.available_harnesses.clone()
-        };
+        let mut harnesses: Vec<_> = self
+            .store
+            .available_harnesses
+            .iter()
+            .filter(|harness| harness.supports_headless())
+            .cloned()
+            .collect();
         if let AppMode::Learning(state) = &mut self.mode {
+            if harnesses.is_empty() {
+                harnesses.push(state.harness.clone());
+            }
             let selected = harnesses
                 .iter()
                 .position(|h| *h == state.harness)

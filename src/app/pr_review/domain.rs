@@ -567,6 +567,7 @@ pub(super) fn pr_triage_session_index_named_for_harness(
             SessionKind::Opencode => "Opencode",
             SessionKind::Codex => "Codex",
             SessionKind::Pi => "Pi",
+            SessionKind::Antigravity => "Antigravity",
             _ => "another harness",
         };
         anyhow::bail!(

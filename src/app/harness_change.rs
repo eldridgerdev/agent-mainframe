@@ -41,6 +41,7 @@ impl App {
         ensure_workdir_present(feature)?;
         let repo = project.repo.clone();
         let containerized = project.containerized;
+        next.ensure_container_support(containerized)?;
         anyhow::ensure!(
             self.extension_for_repo(&repo)
                 .allowed_agents()
@@ -190,6 +191,7 @@ fn session_kind_for_agent(agent: &AgentKind) -> SessionKind {
         AgentKind::Opencode => SessionKind::Opencode,
         AgentKind::Codex => SessionKind::Codex,
         AgentKind::Pi => SessionKind::Pi,
+        AgentKind::Antigravity => SessionKind::Antigravity,
     }
 }
 
@@ -199,6 +201,7 @@ fn session_label_base(agent: &AgentKind) -> &'static str {
         AgentKind::Opencode => "Opencode",
         AgentKind::Codex => "Codex",
         AgentKind::Pi => "Pi",
+        AgentKind::Antigravity => "Antigravity",
     }
 }
 
@@ -208,6 +211,7 @@ fn session_window_prefix(agent: &AgentKind) -> &'static str {
         AgentKind::Opencode => "opencode",
         AgentKind::Codex => "codex",
         AgentKind::Pi => "pi",
+        AgentKind::Antigravity => "antigravity",
     }
 }
 

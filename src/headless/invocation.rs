@@ -25,7 +25,8 @@ impl ReasoningLevel {
     /// The levels a harness's headless CLI accepts, weakest first. Verified
     /// against `claude --help` (`--effort`: low, medium, high, xhigh, max),
     /// the Codex config key `model_reasoning_effort`, and `opencode run
-    /// --help` (`--variant`: "e.g., high, max, minimal"). Pi has no verified
+    /// --help` (`--variant`: "e.g., high, max, minimal"), and `agy --help`
+    /// (`--effort`: none, low, medium, high, xhigh, max). Pi has no verified
     /// flag, so it offers none.
     pub fn supported_for(harness: &AgentKind) -> &'static [ReasoningLevel] {
         use ReasoningLevel::*;
@@ -34,6 +35,7 @@ impl ReasoningLevel {
             AgentKind::Codex => &[Low, Medium, High, XHigh],
             AgentKind::Opencode => &[Minimal, High, Max],
             AgentKind::Pi => &[],
+            AgentKind::Antigravity => &[Low, Medium, High, XHigh, Max],
         }
     }
 
@@ -81,7 +83,9 @@ pub fn reasoning_args(harness: &AgentKind, level: ReasoningLevel) -> Vec<String>
     }
     let slug = level.slug();
     match harness {
-        AgentKind::Claude => vec!["--effort".to_string(), slug.to_string()],
+        AgentKind::Claude | AgentKind::Antigravity => {
+            vec!["--effort".to_string(), slug.to_string()]
+        }
         AgentKind::Codex => vec![
             "-c".to_string(),
             format!("model_reasoning_effort=\"{slug}\""),
@@ -94,7 +98,11 @@ pub fn reasoning_args(harness: &AgentKind, level: ReasoningLevel) -> Vec<String>
 /// Harnesses whose headless CLI accepts `--model <name>`.
 pub(super) fn supports_model_flag(harness: &AgentKind) -> bool {
     match harness {
-        AgentKind::Claude | AgentKind::Codex | AgentKind::Opencode | AgentKind::Pi => true,
+        AgentKind::Claude
+        | AgentKind::Codex
+        | AgentKind::Opencode
+        | AgentKind::Pi
+        | AgentKind::Antigravity => true,
     }
 }
 

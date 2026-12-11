@@ -80,6 +80,8 @@ pub enum SessionKind {
     Opencode,
     Codex,
     Pi,
+    /// Google's Antigravity CLI (`agy`), which serves the Gemini models.
+    Antigravity,
     Terminal,
     Nvim,
     Vscode,
@@ -92,7 +94,10 @@ pub enum SessionKind {
 impl SessionKind {
     /// Whether this window hosts one of AMF's built-in agent harnesses.
     pub fn is_agent_harness(&self) -> bool {
-        matches!(self, Self::Claude | Self::Opencode | Self::Codex | Self::Pi)
+        matches!(
+            self,
+            Self::Claude | Self::Opencode | Self::Codex | Self::Pi | Self::Antigravity
+        )
     }
 
     /// Whether opening this session attaches to a tmux pane. `Todos` is a
@@ -110,6 +115,8 @@ pub enum AgentKind {
     Opencode,
     Codex,
     Pi,
+    /// Google's Antigravity CLI (`agy`), which serves the Gemini models.
+    Antigravity,
 }
 
 impl AgentKind {
@@ -119,6 +126,7 @@ impl AgentKind {
             AgentKind::Opencode => "Opencode",
             AgentKind::Codex => "Codex",
             AgentKind::Pi => "Pi",
+            AgentKind::Antigravity => "Antigravity",
         }
     }
 
@@ -131,6 +139,7 @@ impl AgentKind {
             AgentKind::Opencode => "opencode",
             AgentKind::Codex => "codex",
             AgentKind::Pi => "pi",
+            AgentKind::Antigravity => "antigravity",
         }
     }
 
@@ -142,16 +151,38 @@ impl AgentKind {
             "opencode" => Some(AgentKind::Opencode),
             "codex" => Some(AgentKind::Codex),
             "pi" => Some(AgentKind::Pi),
+            "antigravity" => Some(AgentKind::Antigravity),
             _ => None,
         }
     }
 
-    pub const ALL: [AgentKind; 4] = [
+    pub const ALL: [AgentKind; 5] = [
         AgentKind::Claude,
         AgentKind::Opencode,
         AgentKind::Codex,
         AgentKind::Pi,
+        AgentKind::Antigravity,
     ];
+
+    pub fn supports_headless(&self) -> bool {
+        match self {
+            Self::Claude | Self::Codex | Self::Opencode | Self::Pi => true,
+            Self::Antigravity => false,
+        }
+    }
+
+    pub(crate) fn supports_containerized(&self) -> bool {
+        !matches!(self, Self::Antigravity)
+    }
+
+    pub(crate) fn ensure_container_support(&self, containerized: bool) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            !containerized || self.supports_containerized(),
+            "{} is unavailable in containerized projects",
+            self.display_name()
+        );
+        Ok(())
+    }
 
     pub fn allowed_list(configured: Option<&[AgentKind]>) -> Vec<AgentKind> {
         Self::ALL
@@ -821,6 +852,9 @@ impl Feature {
             SessionKind::Pi => {
                 format!("Pi {}", count + 1)
             }
+            SessionKind::Antigravity => {
+                format!("Antigravity {}", count + 1)
+            }
             SessionKind::Terminal => {
                 format!("Terminal {}", count + 1)
             }
@@ -845,6 +879,7 @@ impl Feature {
             SessionKind::Opencode => "opencode",
             SessionKind::Codex => "codex",
             SessionKind::Pi => "pi",
+            SessionKind::Antigravity => "antigravity",
             SessionKind::Terminal => "terminal",
             SessionKind::Nvim => "nvim",
             SessionKind::Vscode => "vscode",

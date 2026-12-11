@@ -77,6 +77,7 @@ impl GuiHandle {
             AgentKind::Codex => SessionKind::Codex,
             AgentKind::Opencode => SessionKind::Opencode,
             AgentKind::Pi => SessionKind::Pi,
+            AgentKind::Antigravity => SessionKind::Antigravity,
         };
         let added = self.add_session(
             FeatureTarget {

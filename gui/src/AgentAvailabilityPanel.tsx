@@ -16,7 +16,7 @@ interface View extends RevisionedView<Settings> {
   source_path?: string | null;
 }
 
-const agents: [AgentSlug, string][] = [["claude", "Claude Code"], ["codex", "Codex"], ["opencode", "OpenCode"], ["pi", "Pi"]];
+const agents: [AgentSlug, string][] = [["claude", "Claude Code"], ["codex", "Codex"], ["opencode", "OpenCode"], ["pi", "Pi"], ["antigravity", "Antigravity"]];
 
 export default function AgentAvailabilityPanel({ projectId, onClose, onSaved }: {
   projectId?: string; onClose: () => void; onSaved: () => void;

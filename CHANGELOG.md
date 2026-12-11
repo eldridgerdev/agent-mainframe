@@ -10,7 +10,14 @@ are tagged.
 
 ## [Unreleased]
 
-_No unreleased changes yet._
+### Added
+
+- **Antigravity (Gemini) sessions.** Use Google's `agy` CLI as an AMF
+  harness, with model and reasoning controls and conversation resume.
+  AMF reports questions, completed turns, and pending tool approvals.
+  In Vibeless mode, review proposed writes and edits before they run.
+  Features with a tracked or unparseable `.agents/hooks.json` run without
+  AMF's hook-based status and edit review.
 
 ## [v0.54.0] - 2026-12-09
 

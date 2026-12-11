@@ -5,6 +5,7 @@ use crate::project::{AgentKind, Feature, ProjectStore, SessionKind, VibeMode};
 use crate::theme::ThemeManager;
 
 use super::AppConfig;
+mod antigravity;
 mod checked_io;
 use checked_io::SetupIo;
 
@@ -1239,7 +1240,8 @@ fn agent_skills_dir(workdir: &Path, agent: &AgentKind) -> PathBuf {
     match agent {
         AgentKind::Claude => workdir.join(".claude").join("skills"),
         AgentKind::Opencode => workdir.join(".opencode").join("skills"),
-        AgentKind::Codex => workdir.join(".agents").join("skills"),
+        // Antigravity reads the same workspace `.agents/skills` as Codex.
+        AgentKind::Codex | AgentKind::Antigravity => workdir.join(".agents").join("skills"),
         AgentKind::Pi => workdir.join(".pi").join("skills"),
     }
 }
@@ -1256,6 +1258,7 @@ pub(super) fn refresh_feature_skills(feature: &Feature) {
             SessionKind::Codex => AgentKind::Codex,
             SessionKind::Opencode => AgentKind::Opencode,
             SessionKind::Pi => AgentKind::Pi,
+            SessionKind::Antigravity => AgentKind::Antigravity,
             _ => continue,
         };
         if !agents.contains(&agent) {
@@ -1426,6 +1429,14 @@ fn cleanup_agent_injected_files_with_io(io: &mut SetupIo, workdir: &Path, agent:
         AgentKind::Opencode => cleanup_opencode_plugins_with_io(io, workdir),
         AgentKind::Codex => cleanup_codex_notify_hook_with_io(io, workdir),
         AgentKind::Pi => cleanup_amf_skills_with_io(io, workdir, agent),
+        AgentKind::Antigravity => {
+            antigravity::cleanup_hooks_with_io(
+                io,
+                workdir,
+                &crate::project::amf_claude_hooks_dir(),
+            );
+            cleanup_amf_skills_with_io(io, workdir, agent);
+        }
     }
 }
 
@@ -1486,6 +1497,28 @@ fn ensure_notification_hooks_with_io(
         remove_old_diff_review_plugin(repo);
     }
 
+    if matches!(agent, AgentKind::Antigravity) {
+        let outcome = antigravity::ensure_hooks_with_io(
+            io,
+            workdir,
+            &crate::project::amf_claude_hooks_dir(),
+            mode,
+        );
+        if outcome != antigravity::HooksOutcome::Written {
+            crate::debug::log_to_file(
+                crate::debug::LogLevel::Warn,
+                "hooks",
+                &format!(
+                    "Antigravity hooks not written for {} ({outcome:?}); this feature reports no hook status",
+                    workdir.display()
+                ),
+            );
+        }
+        // AMF's own review and notification files still live under `.claude/`.
+        ensure_claude_runtime_ignores_with_io(io, workdir);
+        ensure_amf_skills_with_io(io, workdir, agent);
+        return;
+    }
     if matches!(agent, AgentKind::Pi) {
         // Pi reads no Claude settings, so it gets no hooks. AMF still writes
         // its own review feedback and notification files under `.claude/`

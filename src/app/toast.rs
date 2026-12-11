@@ -154,7 +154,7 @@ pub(crate) fn input_request_toast_message(input: &PendingInput) -> String {
         });
 
     let label = match input.notification_type.as_str() {
-        "diff-review" | "change-reason" => "diff review",
+        "diff-review" | "change-reason" | "antigravity-diff-review" => "diff review",
         "review-ready" => "fixes ready",
         _ => "input request",
     };

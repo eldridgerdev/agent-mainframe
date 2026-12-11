@@ -6,11 +6,11 @@ import type { FeatureEditor, NewSessionOptions } from "./sessionsApi";
 // src/automation.rs). Kept in one place so the rest of the frontend imports
 // types instead of re-declaring them per component.
 
-export type AgentSlug = "claude" | "opencode" | "codex" | "pi";
+export type AgentSlug = "claude" | "opencode" | "codex" | "pi" | "antigravity";
 
 /** The product name to show for an agent slug (selects, buttons, metadata).
  * Unknown values are shown as they came. */
-export const AGENT_NAMES: Record<AgentSlug, string> = { claude: "Claude Code", codex: "Codex", opencode: "OpenCode", pi: "Pi" };
+export const AGENT_NAMES: Record<AgentSlug, string> = { claude: "Claude Code", codex: "Codex", opencode: "OpenCode", pi: "Pi", antigravity: "Antigravity" };
 export const agentName = (slug: string): string => AGENT_NAMES[slug as AgentSlug] ?? slug;
 export type ModeSlug = "vibeless" | "vibe" | "supervibe";
 export type FeatureStatus = "active" | "idle" | "stopped";

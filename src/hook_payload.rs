@@ -91,6 +91,14 @@ pub fn build_payload(stdin: &str, env: &HookEnv, options: &NotifyOptions) -> Opt
         // session identity, which is enough for the dashboard to act on.
         _ => Map::new(),
     };
+    // agy can emit Stop between continuations. Suppress every Stop
+    // notification, including file fallbacks, until the turn is fully idle.
+    if payload.get("hookEventName").and_then(Value::as_str) == Some("Stop")
+        && payload.get("fullyIdle").and_then(Value::as_bool) != Some(true)
+    {
+        return None;
+    }
+    normalize_antigravity_fields(&mut payload);
 
     // The harness's own session id, kept under a distinct key so it survives
     // `session_id` being replaced by the tmux session below.
@@ -246,6 +254,45 @@ pub fn reply_is_reject(reply: &Value) -> bool {
 /// A field's value when it is a non-empty string, else `None`. Numbers and
 /// nulls count as absent: every field consulted here is a string in the hook
 /// contract, and a stray non-string is not a usable identity.
+/// Antigravity CLI (`agy`) sends camelCase hook fields (agy 1.5.27:
+/// `conversationId`, `toolCall.name`, `transcriptPath`, `hookEventName`,
+/// `lastUserInput`). Copy them onto the snake_case names the dashboard and
+/// the shared scripts read, never overwriting a field that is already there,
+/// so a Claude-shaped payload passes through untouched.
+///
+/// `lastUserInput` rides on every agy event, but it is only a newly submitted
+/// prompt on a turn's first model call: `PreInvocation` with `invocationNum`
+/// 0 (the counter resets each turn). Only that event gets `prompt`, so
+/// `save-prompt.sh --require prompt` reports once per turn.
+fn normalize_antigravity_fields(payload: &mut Map<String, Value>) {
+    let copy = |payload: &mut Map<String, Value>, to: &str, value: Option<String>| {
+        if string_field(payload, to).is_none()
+            && let Some(value) = value
+        {
+            payload.insert(to.to_string(), Value::String(value));
+        }
+    };
+    let conversation = string_field(payload, "conversationId");
+    copy(payload, "session_id", conversation);
+    let tool = payload
+        .get("toolCall")
+        .and_then(|call| call.get("name"))
+        .and_then(Value::as_str)
+        .filter(|name| !name.is_empty())
+        .map(str::to_string);
+    copy(payload, "tool_name", tool);
+    let transcript = string_field(payload, "transcriptPath");
+    copy(payload, "transcript_path", transcript);
+    let event = string_field(payload, "hookEventName");
+    let first_call = event.as_deref() == Some("PreInvocation")
+        && payload.get("invocationNum").and_then(Value::as_u64) == Some(0);
+    copy(payload, "hook_event_name", event);
+    if first_call {
+        let prompt = string_field(payload, "lastUserInput");
+        copy(payload, "prompt", prompt);
+    }
+}
+
 fn string_field(payload: &Map<String, Value>, key: &str) -> Option<String> {
     payload
         .get(key)
@@ -375,6 +422,66 @@ mod tests {
             event_type: Some(event_type.to_string()),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn antigravity_stop_notifications_require_a_fully_idle_turn() {
+        let env = HookEnv {
+            amf_session: Some("amf-feature".into()),
+            ..Default::default()
+        };
+        for event_type in [None, Some("thinking-stop"), Some("attention")] {
+            let options = NotifyOptions {
+                event_type: event_type.map(str::to_string),
+                ..Default::default()
+            };
+            for (idle, expected) in [
+                ("", false),
+                (",\"fullyIdle\":false", false),
+                (",\"fullyIdle\":true", true),
+            ] {
+                let stdin = format!(r#"{{"hookEventName":"Stop"{idle}}}"#);
+                assert_eq!(build_payload(&stdin, &env, &options).is_some(), expected);
+            }
+        }
+    }
+
+    /// Field shapes captured from agy 1.5.27 hook stdin.
+    #[test]
+    fn antigravity_fields_map_onto_the_shared_names() {
+        let payload = build(
+            r#"{"conversationId":"conv-1","cwd":"/repo","hookEventName":"PreToolUse","toolCall":{"id":"c1","name":"run_command","args":{"CommandLine":"ls"}},"transcriptPath":"/t.jsonl","lastUserInput":"do it"}"#,
+            &opts("tool-start"),
+        )
+        .unwrap();
+        assert_eq!(payload["provider_session_id"], "conv-1");
+        assert_eq!(payload["session_id"], "amf-my-feat");
+        assert_eq!(payload["tool_name"], "run_command");
+        assert_eq!(payload["transcript_path"], "/t.jsonl");
+        assert_eq!(payload["hook_event_name"], "PreToolUse");
+        // Not a turn's first model call, so not a submitted prompt.
+        assert!(payload.get("prompt").is_none());
+    }
+
+    #[test]
+    fn antigravity_prompt_comes_only_from_a_turns_first_model_call() {
+        let first = r#"{"conversationId":"c","cwd":"/r","hookEventName":"PreInvocation","invocationNum":0,"lastUserInput":"fix the bug"}"#;
+        let later = r#"{"conversationId":"c","cwd":"/r","hookEventName":"PreInvocation","invocationNum":1,"lastUserInput":"fix the bug"}"#;
+        let mut options = opts("prompt-submit");
+        options.require = vec!["prompt".to_string()];
+        assert_eq!(build(first, &options).unwrap()["prompt"], "fix the bug");
+        assert!(build(later, &options).is_none());
+    }
+
+    #[test]
+    fn claude_fields_are_never_overwritten_by_antigravity_names() {
+        let payload = build(
+            r#"{"session_id":"claude-id","conversationId":"other","tool_name":"Bash","cwd":"/repo"}"#,
+            &opts("tool-start"),
+        )
+        .unwrap();
+        assert_eq!(payload["provider_session_id"], "claude-id");
+        assert_eq!(payload["tool_name"], "Bash");
     }
 
     #[test]

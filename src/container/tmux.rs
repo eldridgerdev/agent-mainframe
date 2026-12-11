@@ -248,6 +248,19 @@ impl TmuxOps for SandboxTmux {
         self.sandbox_launch(session, window, feature_session_id, "pi".into())
     }
 
+    fn launch_antigravity(
+        &self,
+        session: &str,
+        window: &str,
+        feature_session_id: &str,
+        resume_id: Option<String>,
+        extra_args: Vec<String>,
+    ) -> Result<()> {
+        AgentKind::Antigravity.ensure_container_support(self.registry.get(session).is_some())?;
+        self.inner
+            .launch_antigravity(session, window, feature_session_id, resume_id, extra_args)
+    }
+
     fn run_shell_command(&self, session: &str, window: &str, command: &str) -> Result<()> {
         if self.registry.get(session).is_none() {
             return self.inner.run_shell_command(session, window, command);

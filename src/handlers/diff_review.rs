@@ -215,11 +215,13 @@ fn submit_diff_review(app: &mut App, reject: bool, skip: bool) -> Result<()> {
         None => AppMode::Normal,
     };
     app.pending_inputs.retain(|input| {
-        !(input.session_id == session_id
-            && matches!(
-                input.notification_type.as_str(),
-                "diff-review" | "change-reason"
-            ))
+        let answered_review = matches!(
+            input.notification_type.as_str(),
+            "diff-review" | "change-reason" | "antigravity-diff-review"
+        ) && input.session_id == session_id
+            && input.response_file.as_deref().map(std::path::Path::new)
+                == Some(response_file.as_path());
+        !answered_review
     });
     Ok(())
 }

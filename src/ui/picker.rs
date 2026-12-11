@@ -1007,7 +1007,7 @@ pub fn draw_session_switcher(
                     "  * ",
                     Style::default().fg(theme.session_icon_codex.to_color()),
                 ),
-                SessionKind::Pi => Span::styled(
+                SessionKind::Pi | SessionKind::Antigravity => Span::styled(
                     "  * ",
                     Style::default().fg(theme.session_icon_codex.to_color()),
                 ),
@@ -1606,9 +1606,11 @@ pub fn draw_opencode_session_confirm(frame: &mut Frame, theme: &Theme) {
 pub(crate) fn session_kind_word(kind: &crate::project::SessionKind) -> &'static str {
     use crate::project::SessionKind;
     match kind {
-        SessionKind::Claude | SessionKind::Opencode | SessionKind::Codex | SessionKind::Pi => {
-            "AI agent"
-        }
+        SessionKind::Claude
+        | SessionKind::Opencode
+        | SessionKind::Codex
+        | SessionKind::Pi
+        | SessionKind::Antigravity => "AI agent",
         SessionKind::Terminal => "shell",
         SessionKind::Nvim => "editor in AMF",
         SessionKind::Vscode => "opens VS Code",

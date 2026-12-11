@@ -437,6 +437,15 @@ impl App {
                         &session.id,
                     )?;
                 }
+                SessionKind::Antigravity => {
+                    self.tmux.launch_antigravity(
+                        &feature.tmux_session,
+                        &session.tmux_window,
+                        &session.id,
+                        None,
+                        crate::antigravity::launch_args(&feature.workdir, &feature.mode),
+                    )?;
+                }
                 SessionKind::Nvim => {
                     self.tmux
                         .send_keys(&feature.tmux_session, &session.tmux_window, "nvim")?;

@@ -726,6 +726,7 @@ impl GuiHandle {
             SessionKind::Codex => Some(AgentKind::Codex),
             SessionKind::Opencode => Some(AgentKind::Opencode),
             SessionKind::Pi => Some(AgentKind::Pi),
+            SessionKind::Antigravity => Some(AgentKind::Antigravity),
             SessionKind::Terminal | SessionKind::Nvim => None,
             _ => {
                 return Err(GuiError::conflict(

@@ -383,7 +383,11 @@ impl App {
                 let mut note = String::new();
                 if let Some(pi) = self.store.projects.iter().position(|p| p.name == name) {
                     self.selection = Selection::Project(pi);
-                    if let Some(agent) = agent {
+                    if let Some(agent) = agent
+                        && agent
+                            .ensure_container_support(self.store.projects[pi].containerized)
+                            .is_ok()
+                    {
                         let (agent, _) = self.normalize_agent_for_project_path(&dest, &agent);
                         self.store.projects[pi].preferred_agent = agent;
                         if let Err(e) = self.save() {

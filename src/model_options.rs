@@ -57,7 +57,10 @@ impl LaunchPath {
     /// not make a choice applicable when the AMF launcher drops its settings.
     fn supports_model(self, harness: &AgentKind) -> bool {
         match self {
-            Self::Interactive => matches!(harness, AgentKind::Claude | AgentKind::Codex),
+            Self::Interactive => matches!(
+                harness,
+                AgentKind::Claude | AgentKind::Codex | AgentKind::Antigravity
+            ),
             Self::ExistingSession => matches!(harness, AgentKind::Codex),
             Self::Headless => true,
         }
@@ -65,7 +68,10 @@ impl LaunchPath {
 
     fn supports_reasoning(self, harness: &AgentKind, level: &str) -> bool {
         match self {
-            Self::Interactive => matches!(harness, AgentKind::Claude | AgentKind::Codex),
+            Self::Interactive => matches!(
+                harness,
+                AgentKind::Claude | AgentKind::Codex | AgentKind::Antigravity
+            ),
             Self::ExistingSession => matches!(harness, AgentKind::Codex),
             Self::Headless => crate::headless::ReasoningLevel::supported_for(harness)
                 .iter()
@@ -213,7 +219,9 @@ impl EligibleOptions {
         let mut args = vec!["--model".into(), current.model.clone()];
         if let Some(level) = current.reasoning() {
             match current.harness {
-                AgentKind::Claude => args.extend(["--effort".into(), level.into()]),
+                AgentKind::Claude | AgentKind::Antigravity => {
+                    args.extend(["--effort".into(), level.into()])
+                }
                 AgentKind::Codex => args.extend([
                     "-c".into(),
                     format!(
@@ -242,6 +250,10 @@ fn valid_model_identifier(harness: &AgentKind, value: &str) -> bool {
     }
     match harness {
         AgentKind::Claude | AgentKind::Codex => true,
+        // `agy models` lists effort-suffixed slugs, and `agy` rejects one
+        // combined with `--effort`. Admit the base model only; the level
+        // travels in `--effort`.
+        AgentKind::Antigravity => !crate::antigravity::has_effort_suffix(value),
         AgentKind::Opencode | AgentKind::Pi => {
             let qualified = value
                 .split_once('/')
@@ -316,7 +328,7 @@ mod tests {
 
     fn capability(harness: AgentKind) -> HarnessCapability {
         let model = match harness {
-            AgentKind::Claude | AgentKind::Codex => "exact-model",
+            AgentKind::Claude | AgentKind::Codex | AgentKind::Antigravity => "exact-model",
             AgentKind::Opencode | AgentKind::Pi => "provider/exact-model",
         };
         HarnessCapability {
@@ -380,7 +392,7 @@ mod tests {
             let cap = capability(harness.clone());
             let eligible = options(&[cap], LaunchPath::Interactive);
             let expected = match harness {
-                AgentKind::Claude | AgentKind::Codex => 3,
+                AgentKind::Claude | AgentKind::Codex | AgentKind::Antigravity => 3,
                 AgentKind::Opencode | AgentKind::Pi => 0,
             };
             assert_eq!(eligible.choices().len(), expected, "{harness:?}");
@@ -410,7 +422,9 @@ mod tests {
                 .map(|c| c.reasoning())
                 .collect::<Vec<_>>();
             let expected = match harness {
-                AgentKind::Claude | AgentKind::Codex => vec![None, Some("high"), Some("low")],
+                AgentKind::Claude | AgentKind::Codex | AgentKind::Antigravity => {
+                    vec![None, Some("high"), Some("low")]
+                }
                 AgentKind::Opencode => vec![None, Some("high")],
                 AgentKind::Pi => vec![None],
             };

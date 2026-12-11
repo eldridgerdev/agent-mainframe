@@ -875,6 +875,7 @@ fn notification_picker_opens_only_the_selected_edit_review() {
     let mut tmux = MockTmuxOps::new();
     tmux.expect_session_exists().return_const(true);
     let mut app = App::new_for_test(store, Box::new(tmux), Box::new(MockWorktreeOps::new()));
+    app.config.diff_review_popup_hold_secs = 0.0;
     for request in ["first", "second"] {
         let file_path = workdir.path().join(format!("{request}.json"));
         std::fs::write(&file_path, "{}").unwrap();

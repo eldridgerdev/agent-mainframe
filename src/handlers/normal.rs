@@ -164,7 +164,7 @@ pub fn handle_normal_key(app: &mut App, key: KeyEvent) -> Result<()> {
             // `S` stays on the saved-transcript picker even for a stopped
             // feature: the pickers start the feature themselves, and they are
             // the only way to reach transcripts older than the ID AMF recorded.
-            let (is_opencode, is_claude, is_codex) = match &app.selection {
+            let (is_opencode, is_claude, is_codex, is_antigravity) = match &app.selection {
                 Selection::Feature(pi, fi) => {
                     let agent = app
                         .store
@@ -176,6 +176,7 @@ pub fn handle_normal_key(app: &mut App, key: KeyEvent) -> Result<()> {
                         agent.as_ref().map(|a| *a == AgentKind::Opencode),
                         agent.as_ref().map(|a| *a == AgentKind::Claude),
                         agent.as_ref().map(|a| *a == AgentKind::Codex),
+                        agent.as_ref().map(|a| *a == AgentKind::Antigravity),
                     )
                 }
                 Selection::Session(pi, fi, si) => {
@@ -190,9 +191,10 @@ pub fn handle_normal_key(app: &mut App, key: KeyEvent) -> Result<()> {
                         kind.as_ref().map(|k| *k == SessionKind::Opencode),
                         kind.as_ref().map(|k| *k == SessionKind::Claude),
                         kind.as_ref().map(|k| *k == SessionKind::Codex),
+                        kind.as_ref().map(|k| *k == SessionKind::Antigravity),
                     )
                 }
-                _ => (Some(false), Some(false), Some(false)),
+                _ => (Some(false), Some(false), Some(false), Some(false)),
             };
 
             if is_opencode.unwrap_or(false) {
@@ -201,8 +203,10 @@ pub fn handle_normal_key(app: &mut App, key: KeyEvent) -> Result<()> {
                 app.pick_claude_session();
             } else if is_codex.unwrap_or(false) {
                 app.pick_codex_session();
+            } else if is_antigravity.unwrap_or(false) {
+                app.pick_antigravity_session();
             } else {
-                app.push_toast_warning("S opens saved transcripts: select a claude, codex or opencode feature or session first");
+                app.push_toast_warning("S opens saved transcripts: select a claude, codex, opencode or antigravity feature or session first");
             }
         }
         KeyCode::Char('u') => match &app.selection {

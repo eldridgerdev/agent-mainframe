@@ -62,6 +62,7 @@ fn poll_sidebar_load_results_updates_feature_caches() {
             changed: true,
             latest_prompt: Some("lazy prompt".to_string()),
             model_text: Some("Model: openai/gpt-5.5".to_string()),
+            antigravity_todos_text: None,
             opencode_sidebar: Some(crate::app::opencode_storage::OpencodeSidebarData {
                 session_id: "ses-1".to_string(),
                 title: Some("Loaded later".to_string()),
@@ -893,6 +894,7 @@ fn sync_thinking_status_drains_sidebar_results_for_opencode_features() {
             changed: true,
             latest_prompt: Some("warm prompt".to_string()),
             model_text: None,
+            antigravity_todos_text: None,
             opencode_sidebar: Some(crate::app::opencode_storage::OpencodeSidebarData {
                 session_id: "ses-1".to_string(),
                 title: Some("Warm cache".to_string()),
@@ -3252,5 +3254,97 @@ fn ipc_change_reason_adds_default_request_when_message_is_missing() {
         Some(
             "State: waiting for change reason\nFile: src/main.rs\nTool: Edit\nRequest: Explain why this change is needed."
         )
+    );
+}
+
+#[test]
+fn sidebar_load_request_and_poll_handle_antigravity_sessions() {
+    let repo = TempDir::new().unwrap();
+    let mut store = store_with_repo(repo.path().to_path_buf(), ProjectStatus::Active);
+    let ag = {
+        let feature = &mut store.projects[0].features[0];
+        let ag = feature.add_session(SessionKind::Antigravity);
+        ag.token_usage_source = Some(crate::token_tracking::TokenUsageSource {
+            provider: crate::token_tracking::TokenUsageProvider::Antigravity,
+            id: "ag-conv-1".to_string(),
+        });
+        ag.clone()
+    };
+
+    let mut app = App::new_for_test(
+        store,
+        Box::new(MockTmuxOps::new()),
+        Box::new(MockWorktreeOps::new()),
+    );
+
+    // Feature's primary agent is Claude, so viewing the attached Antigravity
+    // session must resolve Antigravity's kind and session id.
+    let session_req =
+        crate::app::SidebarLoadRequest::from_session(&app.store.projects[0].features[0], &ag);
+    assert_eq!(
+        session_req.preferred_session_kind,
+        Some(SessionKind::Antigravity)
+    );
+    assert_eq!(
+        session_req.preferred_session_id.as_deref(),
+        Some("ag-conv-1")
+    );
+
+    app.store.projects[0].features[0].agent = AgentKind::Antigravity;
+    let feature_req =
+        crate::app::SidebarLoadRequest::from_feature(&app.store.projects[0].features[0]);
+    assert_eq!(
+        feature_req.preferred_session_kind,
+        Some(SessionKind::Antigravity)
+    );
+    assert_eq!(
+        feature_req.preferred_session_id.as_deref(),
+        Some("ag-conv-1")
+    );
+
+    app.sidebar_runtime
+        .pending_sidebar_loads
+        .insert("amf-my-feat".to_string());
+    app.sidebar_runtime
+        .sidebar_load_tx
+        .send(crate::app::SidebarLoadResult {
+            tmux_session: "amf-my-feat".to_string(),
+            signature: 11,
+            changed: true,
+            latest_prompt: Some("Check Antigravity".to_string()),
+            model_text: Some("Model: gemini-3.1-pro".to_string()),
+            antigravity_todos_text: Some("████░░░░ 1/2\n✓ Step 1\n● Step 2".to_string()),
+            opencode_sidebar: None,
+            plan_text: None,
+        })
+        .unwrap();
+    assert!(app.poll_sidebar_load_results());
+    assert_eq!(
+        app.sidebar_antigravity_todos_cache
+            .get("amf-my-feat")
+            .map(String::as_str),
+        Some("████░░░░ 1/2\n✓ Step 1\n● Step 2")
+    );
+
+    app.sidebar_runtime
+        .pending_sidebar_loads
+        .insert("amf-my-feat".to_string());
+    app.sidebar_runtime
+        .sidebar_load_tx
+        .send(crate::app::SidebarLoadResult {
+            tmux_session: "amf-my-feat".to_string(),
+            signature: 12,
+            changed: true,
+            latest_prompt: None,
+            model_text: None,
+            antigravity_todos_text: None,
+            opencode_sidebar: None,
+            plan_text: None,
+        })
+        .unwrap();
+    assert!(app.poll_sidebar_load_results());
+    assert!(
+        !app.sidebar_antigravity_todos_cache
+            .contains_key("amf-my-feat")
     );
 }

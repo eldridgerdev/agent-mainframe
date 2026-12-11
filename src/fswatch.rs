@@ -7,6 +7,7 @@
 //! - `/tmp/amf-thinking` — thinking marker files
 //! - `~/.codex/sessions` — codex transcripts (usage stats)
 //! - `~/.claude/projects` — claude transcripts (usage stats)
+//! - `~/.gemini/antigravity-cli/brain` — antigravity transcripts (usage stats)
 //! - per-feature `.claude` / `.codex` dirs — `latest-prompt.txt`
 //! - per-feature `.claude/notifications` dirs and the global
 //!   notifications dir — fallback files written by hook scripts when
@@ -41,6 +42,18 @@ fn is_notification_path(path: &Path, global_root: &Path) -> bool {
         || path
             .parent()
             .is_some_and(|dir| dir.ends_with(".claude/notifications"))
+}
+
+fn is_usage_transcript_path(
+    path: &Path,
+    codex_root: Option<&Path>,
+    claude_root: Option<&Path>,
+    antigravity_root: Option<&Path>,
+) -> bool {
+    [codex_root, claude_root, antigravity_root]
+        .into_iter()
+        .flatten()
+        .any(|root| path.starts_with(root))
 }
 
 /// Dirty state shared between the notify callback thread and the main
@@ -91,12 +104,14 @@ impl FsWatcher {
         let thinking_root = PathBuf::from("/tmp/amf-thinking");
         let codex_root = dirs::home_dir().map(|home| home.join(".codex").join("sessions"));
         let claude_root = dirs::home_dir().map(|home| home.join(".claude").join("projects"));
+        let antigravity_root = crate::antigravity_sessions::default_brain_dir();
         let notification_root = crate::project::amf_config_dir().join("notifications");
 
         let handler_flags = flags.clone();
         let handler_thinking_root = thinking_root.clone();
         let handler_codex_root = codex_root.clone();
         let handler_claude_root = claude_root.clone();
+        let handler_antigravity_root = antigravity_root.clone();
         let handler_notification_root = notification_root.clone();
 
         let mut watcher = notify::recommended_watcher(move |result: notify::Result<Event>| {
@@ -129,13 +144,12 @@ impl FsWatcher {
                         .unwrap()
                         .insert(path.clone());
                     wake = true;
-                } else if handler_codex_root
-                    .as_ref()
-                    .is_some_and(|root| path.starts_with(root))
-                    || handler_claude_root
-                        .as_ref()
-                        .is_some_and(|root| path.starts_with(root))
-                {
+                } else if is_usage_transcript_path(
+                    path,
+                    handler_codex_root.as_deref(),
+                    handler_claude_root.as_deref(),
+                    handler_antigravity_root.as_deref(),
+                ) {
                     // No wakeup: transcripts append continuously while
                     // agents stream; the next tick picks this up.
                     handler_flags.usage_dirty.store(true, Ordering::Relaxed);
@@ -163,7 +177,10 @@ impl FsWatcher {
                 );
             }
         }
-        for root in [&codex_root, &claude_root].into_iter().flatten() {
+        for root in [&codex_root, &claude_root, &antigravity_root]
+            .into_iter()
+            .flatten()
+        {
             if root.is_dir()
                 && let Err(e) = watcher.watch(root, RecursiveMode::Recursive)
             {
@@ -274,5 +291,39 @@ mod tests {
         flags.notifications_dirty.store(true, Ordering::Relaxed);
         assert!(flags.take_notifications_dirty());
         assert!(!flags.take_notifications_dirty());
+    }
+
+    #[test]
+    fn usage_transcript_paths_match_codex_claude_and_antigravity_roots() {
+        let codex = Path::new("/home/u/.codex/sessions");
+        let claude = Path::new("/home/u/.claude/projects");
+        let antigravity = Path::new("/home/u/.gemini/antigravity-cli/brain");
+
+        assert!(is_usage_transcript_path(
+            Path::new("/home/u/.codex/sessions/2026/12/11/rollout.jsonl"),
+            Some(codex),
+            Some(claude),
+            Some(antigravity),
+        ));
+        assert!(is_usage_transcript_path(
+            Path::new("/home/u/.claude/projects/repo/sess.jsonl"),
+            Some(codex),
+            Some(claude),
+            Some(antigravity),
+        ));
+        assert!(is_usage_transcript_path(
+            Path::new(
+                "/home/u/.gemini/antigravity-cli/brain/conv-1/.system_generated/logs/transcript_full.jsonl"
+            ),
+            Some(codex),
+            Some(claude),
+            Some(antigravity),
+        ));
+        assert!(!is_usage_transcript_path(
+            Path::new("/home/u/.gemini/antigravity-cli/conversation_summaries.db"),
+            Some(codex),
+            Some(claude),
+            Some(antigravity),
+        ));
     }
 }

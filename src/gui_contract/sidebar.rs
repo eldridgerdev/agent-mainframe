@@ -260,7 +260,10 @@ pub(crate) fn project_sidebar(app: &App, projects: &[Project]) -> SidebarSnapsho
                         && app.thinking_from_shared_sources(&feature.tmux_session, &feature.agent),
                     waiting_for_input: requests.is_some(),
                     pending_input: requests.is_some_and(|requests| {
-                        requests.iter().any(|request| request.kind != "diff-review")
+                        requests.iter().any(|request| {
+                            request.kind != "diff-review"
+                                && request.kind != "antigravity-diff-review"
+                        })
                     }),
                     editors: launched_editors
                         .get(&feature.id)

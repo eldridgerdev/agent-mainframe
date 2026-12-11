@@ -515,6 +515,7 @@ pub fn draw(frame: &mut Frame, app: &App, area: Rect) {
         | AppMode::OpencodeSessionPicker(_)
         | AppMode::ClaudeSessionPicker(_)
         | AppMode::CodexSessionPicker(_)
+        | AppMode::AntigravitySessionPicker(_)
         | AppMode::StoppedSessionDialog(_)
         | AppMode::SessionPicker(_)
         | AppMode::BookmarkPicker(_) => Line::from(vec![
@@ -533,7 +534,8 @@ pub fn draw(frame: &mut Frame, app: &App, area: Rect) {
         ]),
         AppMode::ConfirmingOpencodeSession { .. }
         | AppMode::ConfirmingClaudeSession { .. }
-        | AppMode::ConfirmingCodexSession { .. } => Line::from(vec![
+        | AppMode::ConfirmingCodexSession { .. }
+        | AppMode::ConfirmingAntigravitySession { .. } => Line::from(vec![
             Span::styled("y", key_style()),
             Span::raw(" restart  "),
             Span::styled("n/Esc", key_style()),
@@ -1313,6 +1315,29 @@ pub fn draw(frame: &mut Frame, app: &App, area: Rect) {
                 hint_style(),
             ));
         }
+        Model::Antigravity => {
+            if let Some(pct5) = usage.antigravity.five_hour_pct {
+                right_spans.extend(usage_bar_spans("5h", pct5, 15, theme));
+                right_spans.push(Span::raw(" "));
+            }
+
+            if let Some(pct7) = usage.antigravity.seven_day_pct {
+                right_spans.extend(usage_bar_spans("7d", pct7, 15, theme));
+                right_spans.push(Span::raw(" "));
+            }
+
+            right_spans.push(Span::styled(
+                format!("{} msgs ", usage.antigravity.today_messages),
+                hint_style(),
+            ));
+
+            if usage.antigravity.today_tokens > 0 {
+                right_spans.push(Span::styled(
+                    format!("{} tok ", format_tokens(usage.antigravity.today_tokens)),
+                    Style::default().fg(theme.info.to_color()),
+                ));
+            }
+        }
         Model::Zai => {
             if let Some(pct) = usage.zai.five_hour_usage_pct {
                 right_spans.extend(usage_bar_spans("5h", pct, 15, theme));
@@ -1355,4 +1380,45 @@ pub fn draw(frame: &mut Frame, app: &App, area: Rect) {
     };
     let right = Paragraph::new(Line::from(right_spans));
     frame.render_widget(right, right_area);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::project::ProjectStore;
+    use crate::traits::{MockTmuxOps, MockWorktreeOps};
+    use crate::usage::UsageData;
+    use ratatui::{Terminal, backend::TestBackend};
+
+    #[test]
+    fn status_bar_renders_antigravity_usage_bars_and_today_totals() {
+        let app = App::new_for_test(
+            ProjectStore::empty(),
+            Box::new(MockTmuxOps::new()),
+            Box::new(MockWorktreeOps::new()),
+        );
+        let mut usage = UsageData {
+            visible_model: Model::Antigravity,
+            ..UsageData::default()
+        };
+        usage.antigravity.available = true;
+        usage.antigravity.five_hour_pct = Some(20.0);
+        usage.antigravity.seven_day_pct = Some(55.0);
+        usage.antigravity.today_messages = 14;
+        usage.antigravity.today_tokens = 25_400;
+        app.usage.set_data_for_test(usage);
+
+        let mut terminal = Terminal::new(TestBackend::new(140, 4)).unwrap();
+        terminal
+            .draw(|frame| draw(frame, &app, Rect::new(0, 0, 140, 4)))
+            .unwrap();
+        let buf = terminal.backend().buffer();
+        let row1: String = (0..140).map(|x| buf[(x, 1)].symbol()).collect();
+
+        assert!(row1.contains("[antigravity]"), "row1={row1:?}");
+        assert!(row1.contains("5h ┃┃┃░░░░░░░░░░░░ 20%"), "row1={row1:?}");
+        assert!(row1.contains("7d ┃┃┃┃┃┃┃┃░░░░░░░ 55%"), "row1={row1:?}");
+        assert!(row1.contains("14 msgs"), "row1={row1:?}");
+        assert!(row1.contains("25.4K tok"), "row1={row1:?}");
+    }
 }

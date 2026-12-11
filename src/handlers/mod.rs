@@ -79,6 +79,7 @@ pub(crate) use normal::{
     DASHBOARD_KEYBINDING_ACTIONS, EXTRA_KEYBINDING_ACTIONS, default_key_for_action,
 };
 pub use picker::{
+    handle_antigravity_session_confirm_key, handle_antigravity_session_picker_key,
     handle_bookmark_picker_key, handle_claude_session_confirm_key,
     handle_claude_session_picker_key, handle_codex_session_confirm_key,
     handle_codex_session_picker_key, handle_command_picker_key, handle_markdown_file_picker_key,
@@ -228,6 +229,12 @@ fn handle_key_inner(app: &mut App, key: KeyEvent, visible_rows: u16) -> Result<(
         AppMode::ConfirmingClaudeSession { .. } => handle_claude_session_confirm_key(app, key.code),
         AppMode::CodexSessionPicker(_) => handle_codex_session_picker_key(app, key.code),
         AppMode::ConfirmingCodexSession { .. } => handle_codex_session_confirm_key(app, key.code),
+        AppMode::AntigravitySessionPicker(_) => {
+            handle_antigravity_session_picker_key(app, key.code)
+        }
+        AppMode::ConfirmingAntigravitySession { .. } => {
+            handle_antigravity_session_confirm_key(app, key.code)
+        }
         AppMode::StoppedSessionDialog(_) => handle_stopped_session_dialog_key(app, key),
         AppMode::SessionPicker(_) => handle_session_picker_key(app, key.code),
         AppMode::BookmarkPicker(_) => handle_bookmark_picker_key(app, key.code),

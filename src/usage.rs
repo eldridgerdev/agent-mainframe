@@ -17,6 +17,7 @@ use std::time::Instant;
 pub enum Model {
     Claude,
     Codex,
+    Antigravity,
     Zai,
 }
 
@@ -25,18 +26,20 @@ impl Model {
         match self {
             Model::Claude => "claude",
             Model::Codex => "codex",
+            Model::Antigravity => "antigravity",
             Model::Zai => "zai",
         }
     }
 
     pub fn all() -> &'static [Model] {
-        &[Model::Claude, Model::Codex, Model::Zai]
+        &[Model::Claude, Model::Codex, Model::Antigravity, Model::Zai]
     }
 
     pub fn next(&self) -> Model {
         match self {
             Model::Claude => Model::Codex,
-            Model::Codex => Model::Zai,
+            Model::Codex => Model::Antigravity,
+            Model::Antigravity => Model::Zai,
             Model::Zai => Model::Claude,
         }
     }
@@ -88,11 +91,41 @@ pub struct CodexUsageData {
     pub plan_type: Option<String>,
 }
 
+#[derive(Debug, Clone, Default)]
+pub struct AntigravityUsageData {
+    pub five_hour_pct: Option<f64>,
+    pub seven_day_pct: Option<f64>,
+    pub five_hour_resets: Option<String>,
+    pub seven_day_resets: Option<String>,
+    pub today_messages: u64,
+    pub today_tokens: u64,
+    pub today_sessions: u64,
+    pub available: bool,
+}
+
+impl AntigravityUsageData {
+    pub fn has_data(&self) -> bool {
+        self.five_hour_pct.is_some()
+            || self.seven_day_pct.is_some()
+            || self.today_messages > 0
+            || self.today_tokens > 0
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct AntigravityQuotaSnapshot {
+    pub five_hour_pct: Option<f64>,
+    pub seven_day_pct: Option<f64>,
+    pub five_hour_resets: Option<String>,
+    pub seven_day_resets: Option<String>,
+}
+
 #[derive(Debug, Clone)]
 pub struct UsageData {
     pub visible_model: Model,
     pub claude: ClaudeUsageData,
     pub codex: CodexUsageData,
+    pub antigravity: AntigravityUsageData,
     pub zai: ZaiUsageData,
 }
 
@@ -102,6 +135,7 @@ impl Default for UsageData {
             visible_model: Model::Claude,
             claude: ClaudeUsageData::default(),
             codex: CodexUsageData::default(),
+            antigravity: AntigravityUsageData::default(),
             zai: ZaiUsageData::default(),
         }
     }
@@ -165,10 +199,33 @@ pub fn usage_windows_for(agent: &AgentKind, data: &UsageData) -> Vec<UsageWindow
                 });
             }
         }
+        AgentKind::Antigravity => {
+            if let Some(pct) = data.antigravity.five_hour_pct {
+                windows.push(UsageWindow {
+                    label: "5h",
+                    percent_remaining: 100.0 - pct,
+                    reset_at: data
+                        .antigravity
+                        .five_hour_resets
+                        .as_deref()
+                        .and_then(parse_reset),
+                });
+            }
+            if let Some(pct) = data.antigravity.seven_day_pct {
+                windows.push(UsageWindow {
+                    label: "7d",
+                    percent_remaining: 100.0 - pct,
+                    reset_at: data
+                        .antigravity
+                        .seven_day_resets
+                        .as_deref()
+                        .and_then(parse_reset),
+                });
+            }
+        }
         // No usage/quota API is known for these harnesses today; fail
         // silently rather than guessing at a shape.
-        // `agy usage` reports quota, but only as text; not parsed yet.
-        AgentKind::Opencode | AgentKind::Pi | AgentKind::Antigravity => {}
+        AgentKind::Opencode | AgentKind::Pi => {}
     }
     windows
 }
@@ -193,6 +250,7 @@ pub fn usage_windows_for_session_kind(
         SessionKind::Opencode => AgentKind::Opencode,
         SessionKind::Codex => AgentKind::Codex,
         SessionKind::Pi => AgentKind::Pi,
+        SessionKind::Antigravity => AgentKind::Antigravity,
         _ => return Vec::new(),
     };
     usage_windows_for(&agent, data)
@@ -402,9 +460,13 @@ pub struct UsageManager {
     zai_five_hour_limit: Option<u64>,
     stats_state: Arc<Mutex<StatsRefreshState>>,
     stats_refresh_inflight: Arc<AtomicBool>,
+    oauth_refresh_inflight: Arc<AtomicBool>,
     /// Set when the filesystem watcher reported transcript changes that
     /// have not been folded into a stats refresh yet.
     stats_dirty_pending: bool,
+    /// Disabled in `new_for_test` so tests never spawn external commands
+    /// (`agy`) or make network requests.
+    skip_external_refresh: bool,
 }
 
 /// Change-detection state owned by the background stats refresh so the
@@ -414,6 +476,7 @@ struct StatsRefreshState {
     last_claude_today_signature: Option<u64>,
     last_codex_usage_signature: Option<u64>,
     claude_today: ClaudeTodayCache,
+    antigravity_today: crate::antigravity_sessions::AntigravityTodayCache,
 }
 
 /// Per-file incremental tallies for today's Claude token count, so each
@@ -454,8 +517,17 @@ impl UsageManager {
             zai_five_hour_limit,
             stats_state: Arc::new(Mutex::new(StatsRefreshState::default())),
             stats_refresh_inflight: Arc::new(AtomicBool::new(false)),
+            oauth_refresh_inflight: Arc::new(AtomicBool::new(false)),
             stats_dirty_pending: false,
+            skip_external_refresh: false,
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn new_for_test() -> Self {
+        let mut manager = Self::new(false, None, None, None);
+        manager.skip_external_refresh = true;
+        manager
     }
 
     pub fn get_data(&self) -> UsageData {
@@ -477,7 +549,7 @@ impl UsageManager {
         let mut next = data.visible_model;
         for _ in 0..Model::all().len() {
             next = next.next();
-            if self.model_enabled(next) {
+            if self.model_enabled(next, &data) {
                 data.visible_model = next;
                 return;
             }
@@ -485,7 +557,14 @@ impl UsageManager {
     }
 
     pub fn should_cycle(&self) -> bool {
-        let enabled_models = 1 + usize::from(self.codex_enabled) + usize::from(self.zai_enabled);
+        let data = self.data.lock().unwrap();
+        if !self.model_enabled(data.visible_model, &data) {
+            return true;
+        }
+        let enabled_models = Model::all()
+            .iter()
+            .filter(|&&m| self.model_enabled(m, &data))
+            .count();
         enabled_models > 1 && self.last_cycle.elapsed().as_secs() >= self.cycle_interval_secs
     }
 
@@ -534,6 +613,7 @@ impl UsageManager {
                     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                         refresh_claude_stats(&data, &state);
                         refresh_codex_stats(&data, &state);
+                        refresh_antigravity_stats(&data, &state);
                     }));
                     inflight.store(false, Ordering::SeqCst);
                     if result.is_err() {
@@ -555,14 +635,16 @@ impl UsageManager {
             }
         }
 
-        let should_refresh_oauth = self
-            .last_oauth_refresh
-            .map(|t| now.duration_since(t).as_secs() >= 60)
-            .unwrap_or(true);
+        let should_refresh_oauth = !self.skip_external_refresh
+            && self
+                .last_oauth_refresh
+                .map(|t| now.duration_since(t).as_secs() >= 60)
+                .unwrap_or(true);
 
-        if should_refresh_oauth {
+        if should_refresh_oauth && !self.oauth_refresh_inflight.swap(true, Ordering::SeqCst) {
             self.last_oauth_refresh = Some(now);
             let data = Arc::clone(&self.data);
+            let inflight = Arc::clone(&self.oauth_refresh_inflight);
             let zai_enabled = self.zai_enabled;
             let monthly = self.zai_monthly_limit;
             let weekly = self.zai_weekly_limit;
@@ -572,10 +654,12 @@ impl UsageManager {
                 .spawn(move || {
                     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                         fetch_rate_limits(&data);
+                        fetch_antigravity_rate_limits(&data);
                         if zai_enabled {
                             fetch_zai_usage(&data, monthly, weekly, five_hour);
                         }
                     }));
+                    inflight.store(false, Ordering::SeqCst);
 
                     if result.is_err() {
                         let mut d = data.lock().unwrap();
@@ -595,6 +679,7 @@ impl UsageManager {
                 });
 
             if let Err(err) = spawn {
+                self.oauth_refresh_inflight.store(false, Ordering::SeqCst);
                 log_to_file(
                     LogLevel::Error,
                     "usage",
@@ -605,10 +690,11 @@ impl UsageManager {
         }
     }
 
-    fn model_enabled(&self, model: Model) -> bool {
+    fn model_enabled(&self, model: Model, data: &UsageData) -> bool {
         match model {
             Model::Claude => true,
             Model::Codex => self.codex_enabled,
+            Model::Antigravity => data.antigravity.has_data(),
             Model::Zai => self.zai_enabled,
         }
     }
@@ -718,6 +804,239 @@ fn refresh_codex_stats(data: &Arc<Mutex<UsageData>>, state: &Arc<Mutex<StatsRefr
     data.codex.five_hour_resets = stats.five_hour_resets.clone();
     data.codex.weekly_resets = stats.weekly_resets.clone();
     data.codex.plan_type = stats.plan_type.clone();
+}
+
+/// Runs on the `usage-stats` background thread only — scans today's
+/// Antigravity transcripts incrementally via `AntigravityTodayCache`.
+fn refresh_antigravity_stats(data: &Arc<Mutex<UsageData>>, state: &Arc<Mutex<StatsRefreshState>>) {
+    let mut cache = std::mem::take(&mut state.lock().unwrap().antigravity_today);
+    let stats = cache.calculate_today_stats();
+    state.lock().unwrap().antigravity_today = cache;
+
+    let mut data = data.lock().unwrap();
+    data.antigravity.today_messages = stats.today_messages;
+    data.antigravity.today_tokens = stats.today_tokens;
+    data.antigravity.today_sessions = stats.today_sessions;
+}
+
+#[derive(Debug, Deserialize)]
+struct AgyUsageResponse {
+    status: Option<String>,
+    command: Option<AgyUsageCommand>,
+}
+
+#[derive(Debug, Deserialize)]
+struct AgyUsageCommand {
+    name: Option<String>,
+    data: Option<AgyUsageCommandData>,
+}
+
+#[derive(Debug, Deserialize)]
+struct AgyUsageCommandData {
+    #[serde(default)]
+    groups: Vec<AgyUsageGroup>,
+}
+
+#[derive(Debug, Deserialize)]
+struct AgyUsageGroup {
+    name: Option<String>,
+    #[serde(default)]
+    buckets: Vec<AgyUsageBucket>,
+}
+
+#[derive(Debug, Deserialize)]
+struct AgyUsageBucket {
+    window: Option<String>,
+    remaining_fraction: Option<f64>,
+    reset_time: Option<String>,
+}
+
+/// Pure parser for `agy usage --json` output. Converts `remaining_fraction`
+/// (`0.0..=1.0` remaining) to AMF's used-percentage (`0.0..=100.0` used) and
+/// fails soft (`None`) on non-SUCCESS responses, malformed JSON, or empty
+/// bucket groups.
+pub fn parse_antigravity_usage_json(raw: &str) -> Option<AntigravityQuotaSnapshot> {
+    let parsed: AgyUsageResponse = serde_json::from_str(raw).ok()?;
+    if parsed.status.as_deref() != Some("SUCCESS") {
+        return None;
+    }
+    let command = parsed.command?;
+    if command.name.as_deref().is_some_and(|n| n != "usage") {
+        return None;
+    }
+    let groups = command.data?.groups;
+    let group = groups
+        .iter()
+        .find(|g| {
+            !g.buckets.is_empty()
+                && g.name
+                    .as_deref()
+                    .is_some_and(|n| n.to_ascii_lowercase().contains("gemini"))
+        })
+        .or_else(|| groups.iter().find(|g| !g.buckets.is_empty()))?;
+
+    let mut snapshot = AntigravityQuotaSnapshot::default();
+    for bucket in &group.buckets {
+        let Some(window) = bucket.window.as_deref() else {
+            continue;
+        };
+        let used_pct = bucket
+            .remaining_fraction
+            .filter(|f| f.is_finite())
+            .map(|frac| ((1.0 - frac).clamp(0.0, 1.0)) * 100.0);
+        let reset_time = bucket
+            .reset_time
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+
+        match window {
+            "5h" if used_pct.is_some() => {
+                snapshot.five_hour_pct = used_pct;
+                snapshot.five_hour_resets = reset_time;
+            }
+            "weekly" if used_pct.is_some() => {
+                snapshot.seven_day_pct = used_pct;
+                snapshot.seven_day_resets = reset_time;
+            }
+            _ => {}
+        }
+    }
+
+    if snapshot.five_hour_pct.is_none() && snapshot.seven_day_pct.is_none() {
+        return None;
+    }
+    Some(snapshot)
+}
+
+#[cfg(not(test))]
+const ANTIGRAVITY_USAGE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
+
+fn run_command_with_timeout(
+    mut command: std::process::Command,
+    timeout: std::time::Duration,
+) -> std::io::Result<std::process::Output> {
+    use std::io::Read;
+    use std::process::Stdio;
+
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = command.spawn()?;
+    let read_all = |pipe: Option<Box<dyn Read + Send>>| {
+        std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            if let Some(mut pipe) = pipe {
+                let _ = pipe.read_to_end(&mut buf);
+            }
+            buf
+        })
+    };
+    let stdout = read_all(
+        child
+            .stdout
+            .take()
+            .map(|p| Box::new(p) as Box<dyn Read + Send>),
+    );
+    let stderr = read_all(
+        child
+            .stderr
+            .take()
+            .map(|p| Box::new(p) as Box<dyn Read + Send>),
+    );
+
+    let deadline = Instant::now() + timeout;
+    let status = loop {
+        if let Some(status) = child.try_wait()? {
+            break status;
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            let _ = stdout.join();
+            let _ = stderr.join();
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::TimedOut,
+                format!("command timed out after {}s", timeout.as_secs()),
+            ));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    };
+
+    Ok(std::process::Output {
+        status,
+        stdout: stdout.join().unwrap_or_default(),
+        stderr: stderr.join().unwrap_or_default(),
+    })
+}
+
+fn fetch_antigravity_rate_limits(data: &Arc<Mutex<UsageData>>) {
+    #[cfg(test)]
+    {
+        let _ = data;
+    }
+    #[cfg(not(test))]
+    fetch_antigravity_rate_limits_with(data, || {
+        let mut cmd = std::process::Command::new(crate::antigravity::BINARY);
+        cmd.args(["usage", "--json"]);
+        run_command_with_timeout(cmd, ANTIGRAVITY_USAGE_TIMEOUT)
+    });
+}
+
+fn fetch_antigravity_rate_limits_with<F>(data: &Arc<Mutex<UsageData>>, run: F)
+where
+    F: FnOnce() -> std::io::Result<std::process::Output>,
+{
+    let output = match run() {
+        Ok(output) => output,
+        Err(err) => {
+            if err.kind() == std::io::ErrorKind::NotFound {
+                data.lock().unwrap().antigravity.available = false;
+            }
+            log_to_file(
+                LogLevel::Debug,
+                "usage",
+                &format!("antigravity usage: failed to execute agy: {err}"),
+            );
+            return;
+        }
+    };
+
+    if !output.status.success() {
+        log_to_file(
+            LogLevel::Debug,
+            "usage",
+            &format!("antigravity usage: agy exited with {}", output.status),
+        );
+        return;
+    }
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let Some(snapshot) = parse_antigravity_usage_json(&stdout) else {
+        log_to_file(
+            LogLevel::Debug,
+            "usage",
+            "antigravity usage: no quota snapshot parsed from agy output",
+        );
+        return;
+    };
+
+    let mut d = data.lock().unwrap();
+    d.antigravity.available = true;
+    d.antigravity.five_hour_pct = snapshot.five_hour_pct;
+    d.antigravity.seven_day_pct = snapshot.seven_day_pct;
+    d.antigravity.five_hour_resets = snapshot.five_hour_resets;
+    d.antigravity.seven_day_resets = snapshot.seven_day_resets;
+    log_to_file(
+        LogLevel::Debug,
+        "usage",
+        &format!(
+            "antigravity usage: parsed windows 5h={:?} 7d={:?}",
+            d.antigravity.five_hour_pct, d.antigravity.seven_day_pct
+        ),
+    );
 }
 
 fn fetch_rate_limits(data: &Arc<Mutex<UsageData>>) {
@@ -1490,6 +1809,7 @@ mod usage_window_tests {
             AgentKind::Opencode,
             AgentKind::Codex,
             AgentKind::Pi,
+            AgentKind::Antigravity,
         ] {
             assert!(usage_windows_for(&agent, &data).is_empty());
         }
@@ -1630,5 +1950,274 @@ mod usage_window_tests {
         }];
 
         assert_eq!(format_usage_summary(&windows).unwrap(), "5h 10% left");
+    }
+
+    #[test]
+    fn parse_antigravity_usage_json_parses_real_agy_payload() {
+        let raw = r#"{
+            "conversation_id": "",
+            "status": "SUCCESS",
+            "response": "...",
+            "duration_seconds": 0,
+            "num_turns": 0,
+            "usage": {"input_tokens":0,"output_tokens":0,"thinking_tokens":0,"cache_read_tokens":0,"total_tokens":0},
+            "command": {
+                "name": "usage",
+                "data": {
+                    "groups": [
+                        {
+                            "name": "Gemini Models",
+                            "description": "Models within this group: Gemini 4 Hydrogen",
+                            "buckets": [
+                                {
+                                    "id": "gemini-weekly",
+                                    "name": "Weekly Limit Remaining",
+                                    "window": "weekly",
+                                    "remaining_fraction": 0.9915158152580261,
+                                    "reset_time": "2026-12-18T17:13:45Z"
+                                },
+                                {
+                                    "id": "gemini-5h",
+                                    "name": "Five Hour Limit Remaining",
+                                    "window": "5h",
+                                    "remaining_fraction": 0.9660632014274597,
+                                    "reset_time": "2026-12-11T22:13:45Z"
+                                }
+                            ]
+                        }
+                    ]
+                }
+            }
+        }"#;
+
+        let snapshot = parse_antigravity_usage_json(raw).expect("expected valid snapshot");
+        let five_h = snapshot.five_hour_pct.expect("expected 5h pct");
+        let seven_d = snapshot.seven_day_pct.expect("expected 7d pct");
+        assert!((five_h - 3.39367985725403).abs() < 1e-6, "5h={five_h}");
+        assert!((seven_d - 0.84841847419739).abs() < 1e-6, "7d={seven_d}");
+        assert_eq!(
+            snapshot.five_hour_resets.as_deref(),
+            Some("2026-12-11T22:13:45Z")
+        );
+        assert_eq!(
+            snapshot.seven_day_resets.as_deref(),
+            Some("2026-12-18T17:13:45Z")
+        );
+    }
+
+    #[test]
+    fn parse_antigravity_usage_json_prefers_gemini_group_and_falls_back_to_first_non_empty() {
+        let multi_group = r#"{
+            "status": "SUCCESS",
+            "command": {
+                "name": "usage",
+                "data": {
+                    "groups": [
+                        {
+                            "name": "Other Models",
+                            "buckets": [
+                                { "window": "5h", "remaining_fraction": 0.1, "reset_time": "2026-12-11T20:00:00Z" }
+                            ]
+                        },
+                        {
+                            "name": "GEMINI Pro",
+                            "buckets": [
+                                { "window": "5h", "remaining_fraction": 0.75, "reset_time": "2026-12-11T22:00:00Z" }
+                            ]
+                        }
+                    ]
+                }
+            }
+        }"#;
+
+        let snapshot = parse_antigravity_usage_json(multi_group).unwrap();
+        assert!((snapshot.five_hour_pct.unwrap() - 25.0).abs() < 1e-9);
+        assert_eq!(
+            snapshot.five_hour_resets.as_deref(),
+            Some("2026-12-11T22:00:00Z")
+        );
+
+        let fallback_group = r#"{
+            "status": "SUCCESS",
+            "command": {
+                "name": "usage",
+                "data": {
+                    "groups": [
+                        { "name": "Gemini Empty", "buckets": [] },
+                        {
+                            "name": "Fallback Pool",
+                            "buckets": [
+                                { "window": "weekly", "remaining_fraction": 0.4 }
+                            ]
+                        }
+                    ]
+                }
+            }
+        }"#;
+
+        let fallback = parse_antigravity_usage_json(fallback_group).unwrap();
+        assert_eq!(fallback.five_hour_pct, None);
+        assert!((fallback.seven_day_pct.unwrap() - 60.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn parse_antigravity_usage_json_fails_soft_on_errors_or_empty_groups() {
+        assert_eq!(parse_antigravity_usage_json("not json"), None);
+        assert_eq!(
+            parse_antigravity_usage_json(
+                r#"{"status":"ERROR","command":{"name":"usage","data":{"groups":[]}}}"#
+            ),
+            None
+        );
+        assert_eq!(
+            parse_antigravity_usage_json(
+                r#"{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[]}}}"#
+            ),
+            None
+        );
+        assert_eq!(
+            parse_antigravity_usage_json(
+                r#"{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Gemini","buckets":[]}]}}}"#
+            ),
+            None
+        );
+        assert_eq!(
+            parse_antigravity_usage_json(
+                r#"{"status":"SUCCESS","command":{"name":"status","data":{"groups":[{"name":"Gemini","buckets":[{"window":"5h","remaining_fraction":0.5}]}]}}}"#
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn antigravity_usage_windows_match_agent_and_session_kind() {
+        use crate::project::SessionKind;
+
+        let mut data = UsageData::default();
+        data.antigravity.five_hour_pct = Some(3.39367985725403);
+        data.antigravity.five_hour_resets = Some("2026-12-11T22:13:45Z".to_string());
+        data.antigravity.seven_day_pct = Some(0.84841847419739);
+        data.antigravity.seven_day_resets = Some("2026-12-18T17:13:45Z".to_string());
+
+        let windows = usage_windows_for(&AgentKind::Antigravity, &data);
+        assert_eq!(windows.len(), 2);
+        assert_eq!(windows[0].label, "5h");
+        assert!((windows[0].percent_remaining - 96.60632014274597).abs() < 1e-6);
+        assert!(windows[0].reset_at.is_some());
+        assert_eq!(windows[1].label, "7d");
+        assert!((windows[1].percent_remaining - 99.15158152580261).abs() < 1e-6);
+        assert!(windows[1].reset_at.is_some());
+
+        assert_eq!(
+            usage_windows_for_session_kind(&SessionKind::Antigravity, &data),
+            windows
+        );
+    }
+
+    #[test]
+    fn visible_model_rotation_skips_antigravity_when_empty_and_includes_when_populated() {
+        let mut mgr = UsageManager::new_for_test();
+        assert_eq!(mgr.get_data().visible_model, Model::Claude);
+
+        // With no antigravity data (even if `available` is true), rotation
+        // cycles Claude -> Codex -> Claude and skips Antigravity.
+        {
+            let mut data = mgr.get_data();
+            data.antigravity.available = true;
+            mgr.set_data_for_test(data);
+        }
+        mgr.cycle_visible_model();
+        assert_eq!(mgr.get_data().visible_model, Model::Codex);
+        mgr.cycle_visible_model();
+        assert_eq!(mgr.get_data().visible_model, Model::Claude);
+
+        // Once Antigravity has quota or today stats, rotation visits it.
+        {
+            let mut data = mgr.get_data();
+            data.antigravity.five_hour_pct = Some(12.5);
+            mgr.set_data_for_test(data);
+        }
+        mgr.cycle_visible_model();
+        assert_eq!(mgr.get_data().visible_model, Model::Codex);
+        mgr.cycle_visible_model();
+        assert_eq!(mgr.get_data().visible_model, Model::Antigravity);
+        mgr.cycle_visible_model();
+        assert_eq!(mgr.get_data().visible_model, Model::Claude);
+    }
+
+    #[test]
+    fn should_cycle_counts_antigravity_when_only_claude_and_antigravity_have_data() {
+        let mut mgr = UsageManager::new_for_test();
+        mgr.codex_enabled = false;
+        mgr.cycle_interval_secs = 0;
+
+        assert!(!mgr.should_cycle());
+
+        let mut data = mgr.get_data();
+        data.antigravity.today_messages = 1;
+        mgr.set_data_for_test(data);
+
+        assert!(mgr.should_cycle());
+        mgr.cycle_visible_model();
+        assert_eq!(mgr.get_data().visible_model, Model::Antigravity);
+
+        // If Antigravity loses data (e.g., midnight rollover with no quota),
+        // should_cycle() immediately forces a switch back to an enabled model.
+        let mut cleared = mgr.get_data();
+        cleared.antigravity.today_messages = 0;
+        mgr.set_data_for_test(cleared);
+        assert!(mgr.should_cycle());
+        mgr.cycle_visible_model();
+        assert_eq!(mgr.get_data().visible_model, Model::Claude);
+    }
+
+    #[test]
+    fn run_command_with_timeout_kills_stalled_process() {
+        let mut cmd = std::process::Command::new("sleep");
+        cmd.arg("10");
+        let err = run_command_with_timeout(cmd, std::time::Duration::from_millis(80))
+            .expect_err("stalled command should time out");
+        assert_eq!(err.kind(), std::io::ErrorKind::TimedOut);
+    }
+
+    #[test]
+    fn fetch_antigravity_rate_limits_preserves_quota_on_transient_failure_and_marks_not_found() {
+        use std::os::unix::process::ExitStatusExt;
+
+        let data = Arc::new(Mutex::new(UsageData::default()));
+
+        let ok_output = std::process::Output {
+            status: std::process::ExitStatus::from_raw(0),
+            stdout: br#"{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Gemini Models","buckets":[{"window":"5h","remaining_fraction":0.8,"reset_time":"2026-12-11T22:13:45Z"}]}]}}}"#.to_vec(),
+            stderr: Vec::new(),
+        };
+        fetch_antigravity_rate_limits_with(&data, || Ok(ok_output));
+        {
+            let d = data.lock().unwrap();
+            assert!(d.antigravity.available);
+            assert!((d.antigravity.five_hour_pct.unwrap() - 20.0).abs() < 1e-9);
+        }
+
+        // Transient non-zero exit preserves cached quota.
+        let fail_output = std::process::Output {
+            status: std::process::ExitStatus::from_raw(1 << 8),
+            stdout: Vec::new(),
+            stderr: b"network error".to_vec(),
+        };
+        fetch_antigravity_rate_limits_with(&data, || Ok(fail_output));
+        {
+            let d = data.lock().unwrap();
+            assert!(d.antigravity.available);
+            assert!((d.antigravity.five_hour_pct.unwrap() - 20.0).abs() < 1e-9);
+        }
+
+        // Missing binary marks unavailable.
+        fetch_antigravity_rate_limits_with(&data, || {
+            Err(std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                "agy not found",
+            ))
+        });
+        assert!(!data.lock().unwrap().antigravity.available);
     }
 }

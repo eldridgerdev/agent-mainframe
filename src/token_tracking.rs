@@ -188,9 +188,20 @@ impl SessionTokenTracker {
             TokenUsageProvider::Codex => {
                 self.discover_codex_source(workdir, created_at, excluded_ids)
             }
-            // Antigravity sessions are bound exactly from hook payloads; no
-            // transcript discovery yet (Epic 5 of the Antigravity plan).
-            TokenUsageProvider::Antigravity => None,
+            TokenUsageProvider::Antigravity => self
+                .antigravity_cli_dir()
+                .and_then(|dir| {
+                    crate::antigravity_sessions::discover_conversation_for_workdir_in(
+                        &dir,
+                        workdir,
+                        created_at.timestamp(),
+                        excluded_ids,
+                    )
+                })
+                .map(|id| TokenUsageSource {
+                    provider: TokenUsageProvider::Antigravity,
+                    id,
+                }),
         }
     }
 
@@ -230,7 +241,9 @@ impl SessionTokenTracker {
             TokenUsageProvider::Codex => {
                 self.read_codex_usage(workdir, &source.id, &mut parse_state)
             }
-            TokenUsageProvider::Antigravity => None,
+            TokenUsageProvider::Antigravity => {
+                self.read_antigravity_usage(&source.id, &mut parse_state)
+            }
         };
         self.usage_cache.insert(
             source.clone(),
@@ -272,7 +285,15 @@ impl SessionTokenTracker {
                         .find(|record| record.id == source.id && record.cwd == workdir)
                         .map(|record| record.updated)
                 }),
-            TokenUsageProvider::Antigravity => None,
+            TokenUsageProvider::Antigravity => self
+                .antigravity_cli_dir()
+                .into_iter()
+                .flat_map(|dir| {
+                    crate::antigravity_sessions::transcript_paths_for_session_in(&dir, &source.id)
+                })
+                .filter_map(|path| file_modified_millis(&path))
+                .map(|millis| millis / 1000)
+                .max(),
         }
     }
 
@@ -285,7 +306,7 @@ impl SessionTokenTracker {
             TokenUsageProvider::Claude => self.claude_usage_signature(workdir, &source.id),
             TokenUsageProvider::Opencode => self.opencode_usage_signature(&source.id),
             TokenUsageProvider::Codex => self.codex_usage_signature(workdir, &source.id),
-            TokenUsageProvider::Antigravity => None,
+            TokenUsageProvider::Antigravity => self.antigravity_usage_signature(&source.id),
         }
     }
 
@@ -747,6 +768,31 @@ impl SessionTokenTracker {
         Some(paths)
     }
 
+    fn antigravity_cli_dir(&self) -> Option<PathBuf> {
+        self.home_dir
+            .as_ref()
+            .map(|home| home.join(".gemini").join("antigravity-cli"))
+    }
+
+    fn read_antigravity_usage(
+        &self,
+        session_id: &str,
+        state: &mut TranscriptParseState,
+    ) -> Option<SessionTokenUsage> {
+        let base_dir = self.antigravity_cli_dir()?;
+        read_antigravity_usage_in(&base_dir, session_id, state)
+    }
+
+    fn antigravity_usage_signature(&self, session_id: &str) -> Option<u64> {
+        let base_dir = self.antigravity_cli_dir()?;
+        let paths =
+            crate::antigravity_sessions::transcript_paths_for_session_in(&base_dir, session_id);
+        if paths.is_empty() {
+            return None;
+        }
+        metadata_signature_for_paths(paths)
+    }
+
     fn claude_projects_dir(&self, workdir: &Path) -> Option<PathBuf> {
         self.home_dir.as_ref().map(|home| {
             home.join(".claude")
@@ -1026,6 +1072,93 @@ pub fn format_token_count(tokens: u64) -> String {
         1_000_000..=999_999_999 => format!("{:.1}M", tokens as f64 / 1_000_000.0),
         _ => format!("{:.1}B", tokens as f64 / 1_000_000_000.0),
     }
+}
+
+/// Read Antigravity token usage incrementally from root + descendant subagent
+/// transcripts under `base_dir`.
+pub(crate) fn read_antigravity_usage_in(
+    base_dir: &Path,
+    session_id: &str,
+    state: &mut TranscriptParseState,
+) -> Option<SessionTokenUsage> {
+    let paths = crate::antigravity_sessions::transcript_paths_for_session_in(base_dir, session_id);
+    if paths.is_empty() {
+        return None;
+    }
+
+    let path_set: HashSet<&PathBuf> = paths.iter().collect();
+    let needs_reset = state.offsets.iter().any(|(path, &offset)| {
+        !path_set.contains(path)
+            || std::fs::metadata(path)
+                .map(|metadata| metadata.len() < offset)
+                .unwrap_or(true)
+    });
+    if needs_reset {
+        *state = TranscriptParseState::default();
+    }
+
+    let mut seen_steps: HashSet<String> = state.recent_dedupe.iter().cloned().collect();
+    let mut parsed_any = false;
+
+    for path in paths {
+        let offset = state.offsets.get(&path).copied().unwrap_or(0);
+        let Ok((new_offset, bytes)) = read_appended_lines(&path, offset) else {
+            continue;
+        };
+        parsed_any = true;
+
+        for line in bytes.split(|&byte| byte == b'\n') {
+            let Ok(line_str) = std::str::from_utf8(line) else {
+                continue;
+            };
+            let Some(delta) = crate::antigravity_sessions::parse_transcript_line_tokens(line_str)
+            else {
+                continue;
+            };
+
+            if let Some(step_index) = delta.step_index {
+                let dedupe_key = format!("{}:{step_index}", path.display());
+                if !seen_steps.insert(dedupe_key.clone()) {
+                    continue;
+                }
+                state.recent_dedupe.push_back(dedupe_key);
+                if state.recent_dedupe.len() > DEDUPE_TAIL_CAP {
+                    state.recent_dedupe.pop_front();
+                }
+            }
+
+            state.input_tokens = state.input_tokens.saturating_add(delta.input_tokens);
+            state.output_tokens = state.output_tokens.saturating_add(delta.output_tokens);
+            state.cache_read_tokens = state
+                .cache_read_tokens
+                .saturating_add(delta.cache_read_tokens);
+        }
+
+        state.offsets.insert(path, new_offset);
+    }
+
+    if !parsed_any {
+        return None;
+    }
+
+    let total_tokens = state
+        .input_tokens
+        .saturating_add(state.output_tokens)
+        .saturating_add(state.cache_read_tokens)
+        .saturating_add(state.cache_write_tokens);
+
+    Some(SessionTokenUsage {
+        source: TokenUsageSource {
+            provider: TokenUsageProvider::Antigravity,
+            id: session_id.to_string(),
+        },
+        input_tokens: state.input_tokens,
+        output_tokens: state.output_tokens,
+        cache_read_tokens: state.cache_read_tokens,
+        cache_write_tokens: state.cache_write_tokens,
+        reasoning_tokens: 0,
+        total_tokens,
+    })
 }
 
 /// Read complete lines appended past `offset`. Returns the new offset
@@ -1346,6 +1479,10 @@ mod tests {
         assert_eq!(
             provider_for_session_kind(&SessionKind::Codex),
             Some(TokenUsageProvider::Codex)
+        );
+        assert_eq!(
+            provider_for_session_kind(&SessionKind::Antigravity),
+            Some(TokenUsageProvider::Antigravity)
         );
         assert_eq!(provider_for_session_kind(&SessionKind::Terminal), None);
     }
@@ -1796,5 +1933,187 @@ mod tests {
         assert_eq!(format_dollar_cost(1.234), "$1.23");
         assert_eq!(format_dollar_cost(9.99), "$9.99");
         assert_eq!(format_dollar_cost(12.5), "$12.5");
+    }
+
+    #[test]
+    fn antigravity_discovery_incremental_subagent_dedupe_truncation_and_signatures() {
+        let home = TempDir::new().unwrap();
+        let data = TempDir::new().unwrap();
+        let workdir = home.path().join("repo");
+        std::fs::create_dir_all(&workdir).unwrap();
+
+        let cli_dir = home.path().join(".gemini").join("antigravity-cli");
+        std::fs::create_dir_all(&cli_dir).unwrap();
+
+        let conn = rusqlite::Connection::open(cli_dir.join("conversation_summaries.db")).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE conversation_summaries (
+                conversation_id TEXT PRIMARY KEY,
+                title TEXT,
+                preview TEXT,
+                step_count INTEGER,
+                last_modified_time TEXT,
+                workspace_uris TEXT,
+                status TEXT,
+                mode TEXT,
+                parent_conversation_id TEXT
+            );
+            CREATE TABLE conversation_parents (
+                conversation_id TEXT PRIMARY KEY,
+                parent_id TEXT
+            );",
+        )
+        .unwrap();
+
+        let uri = format!("file://{}", workdir.to_string_lossy());
+        let uris_json = serde_json::json!([uri]).to_string();
+        let created_at = Utc.with_ymd_and_hms(2026, 12, 11, 17, 0, 0).unwrap();
+
+        conn.execute(
+            "INSERT INTO conversation_summaries VALUES ('agy-root', 'Root', '', 2, ?1, ?2, 'DONE', '', '')",
+            rusqlite::params![created_at.to_rfc3339(), uris_json],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO conversation_summaries VALUES ('agy-child', 'Child', '', 1, ?1, ?2, 'DONE', '', 'agy-root')",
+            rusqlite::params![created_at.to_rfc3339(), uris_json],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO conversation_parents VALUES ('agy-grand', 'agy-child')",
+            [],
+        )
+        .unwrap();
+
+        let write_logs = |id: &str, file_name: &str, body: &str| {
+            let logs = cli_dir
+                .join("brain")
+                .join(id)
+                .join(".system_generated")
+                .join("logs");
+            std::fs::create_dir_all(&logs).unwrap();
+            let path = logs.join(file_name);
+            std::fs::write(&path, body).unwrap();
+            path
+        };
+
+        let root_path = write_logs(
+            "agy-root",
+            "transcript_full.jsonl",
+            concat!(
+                "{\"step_index\":0,\"type\":\"USER_INPUT\",\"content\":\"hi\"}\n",
+                "{\"step_index\":1,\"type\":\"PLANNER_RESPONSE\",\"input_tokens\":100,\"cache_read_tokens\":40,\"output_tokens\":10}\n",
+                "{\"step_index\":1,\"type\":\"PLANNER_RESPONSE\",\"input_tokens\":100,\"cache_read_tokens\":40,\"output_tokens\":10}\n",
+                "{\"step_index\":2,\"type\":\"PLANNER_RESPONSE\",\"input_tokens\":20,\"cache_read_tokens\":5,\"output_tokens\":3}\n",
+            ),
+        );
+        // Subagent uses transcript.jsonl and also has step_index 1 (must not collide with root's step_index 1).
+        write_logs(
+            "agy-child",
+            "transcript.jsonl",
+            "{\"step_index\":1,\"type\":\"PLANNER_RESPONSE\",\"input_tokens\":50,\"cache_read_tokens\":10,\"output_tokens\":4}\n",
+        );
+        // Grandchild has a line without step_index.
+        write_logs(
+            "agy-grand",
+            "transcript_full.jsonl",
+            "{\"type\":\"PLANNER_RESPONSE\",\"input_tokens\":15,\"output_tokens\":2}\n",
+        );
+
+        let mut tracker = tracker_with_roots(home.path(), data.path());
+        let source = tracker
+            .discover_source(&SessionKind::Antigravity, &workdir, created_at)
+            .unwrap();
+        assert_eq!(
+            source,
+            TokenUsageSource {
+                provider: TokenUsageProvider::Antigravity,
+                id: "agy-root".to_string(),
+            }
+        );
+
+        let excluded = HashSet::from(["agy-root".to_string()]);
+        assert_eq!(
+            tracker.discover_source_excluding(
+                &SessionKind::Antigravity,
+                &workdir,
+                created_at,
+                &excluded
+            ),
+            None
+        );
+
+        let sig1 = tracker.current_usage_signature(&source, &workdir).unwrap();
+        assert!(
+            tracker
+                .source_updated_at_seconds(&source, &workdir)
+                .is_some()
+        );
+
+        let usage = tracker.read_usage(&source, &workdir).unwrap();
+        assert_eq!(usage.input_tokens, 185);
+        assert_eq!(usage.cache_read_tokens, 55);
+        assert_eq!(usage.output_tokens, 19);
+        assert_eq!(usage.cache_write_tokens, 0);
+        assert_eq!(usage.reasoning_tokens, 0);
+        assert_eq!(usage.total_tokens, 259);
+
+        // Incremental read helper: duplicate step_index 2 ignored, step_index 3 added, partial trailing line held back.
+        let mut state = TranscriptParseState::default();
+        let initial = read_antigravity_usage_in(&cli_dir, "agy-root", &mut state).unwrap();
+        assert_eq!(initial.total_tokens, 259);
+        let offset_before_append = *state.offsets.get(&root_path).unwrap();
+
+        let mut appended = std::fs::read(&root_path).unwrap();
+        appended.extend_from_slice(
+            concat!(
+                "{\"step_index\":2,\"type\":\"PLANNER_RESPONSE\",\"input_tokens\":20,\"cache_read_tokens\":5,\"output_tokens\":3}\n",
+                "{\"step_index\":3,\"type\":\"PLANNER_RESPONSE\",\"input_tokens\":10,\"cache_read_tokens\":2,\"output_tokens\":1}\n",
+                "{\"step_index\":4,\"type\":\"PLANNER_RESPONSE\",\"input_tok",
+            )
+            .as_bytes(),
+        );
+        std::fs::write(&root_path, &appended).unwrap();
+
+        let sig2 = tracker.current_usage_signature(&source, &workdir).unwrap();
+        assert_ne!(sig1, sig2);
+
+        let after_append = read_antigravity_usage_in(&cli_dir, "agy-root", &mut state).unwrap();
+        assert_eq!(after_append.input_tokens, 195);
+        assert_eq!(after_append.cache_read_tokens, 57);
+        assert_eq!(after_append.output_tokens, 20);
+        assert_eq!(after_append.total_tokens, 272);
+        assert!(*state.offsets.get(&root_path).unwrap() > offset_before_append);
+
+        // Completing the partial line picks it up.
+        appended.extend_from_slice(b"ens\":5,\"output_tokens\":1}\n");
+        std::fs::write(&root_path, &appended).unwrap();
+        let after_complete = read_antigravity_usage_in(&cli_dir, "agy-root", &mut state).unwrap();
+        assert_eq!(after_complete.input_tokens, 200);
+        assert_eq!(after_complete.output_tokens, 21);
+
+        // Truncating root transcript resets parse state and recounts from scratch.
+        std::fs::write(
+            &root_path,
+            "{\"step_index\":9,\"type\":\"PLANNER_RESPONSE\",\"input_tokens\":7,\"cache_read_tokens\":3,\"output_tokens\":1}\n",
+        )
+        .unwrap();
+        let after_truncate = read_antigravity_usage_in(&cli_dir, "agy-root", &mut state).unwrap();
+        assert_eq!(after_truncate.input_tokens, 72); // 7 + 50 + 15
+        assert_eq!(after_truncate.cache_read_tokens, 13); // 3 + 10
+        assert_eq!(after_truncate.output_tokens, 7); // 1 + 4 + 2
+        assert_eq!(after_truncate.total_tokens, 92);
+
+        // Missing session returns None across usage, signature, and mtime.
+        let missing = TokenUsageSource {
+            provider: TokenUsageProvider::Antigravity,
+            id: "does-not-exist".to_string(),
+        };
+        assert_eq!(
+            read_antigravity_usage_in(&cli_dir, "does-not-exist", &mut state),
+            None
+        );
+        assert_eq!(tracker.source_updated_at_seconds(&missing, &workdir), None);
+        assert_eq!(tracker.current_usage_signature(&missing, &workdir), None);
     }
 }

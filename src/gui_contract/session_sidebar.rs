@@ -260,7 +260,7 @@ impl GuiHandle {
         let app = &mut self.app;
         app.poll_sidebar_load_results();
         app.poll_codex_sidebar_metadata();
-        app.schedule_sidebar_load_for_feature(pi, fi);
+        app.schedule_sidebar_load_for_session(pi, fi, si);
         let feature = &app.store.projects[pi].features[fi];
         let codex = feature.sessions[si]
             .token_usage_source
@@ -1263,5 +1263,75 @@ mod tests {
 
         assert_eq!(fields(&plan), vec![field("Current", "AMF_PLAN.md")]);
         assert_eq!(plan.actions, vec![SidebarAction::OpenPlan]);
+    }
+
+    #[test]
+    fn antigravity_session_sidebar_reports_expected_sections() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut agent = session("ag", SessionKind::Antigravity);
+        agent.status_text = Some("8.0k in · 1.5k out · 9.5k eff · $0.10".into());
+        let mut feat = feature(dir.path(), AgentKind::Antigravity, vec![agent]);
+        feat.summary = Some("Builds Antigravity GUI sidebar".into());
+        let tmux_session = feat.tmux_session.clone();
+        let mut gui = gui_with(feat, dir.path(), true);
+        let app = &mut gui.app;
+        let mut usage = crate::usage::UsageData::default();
+        usage.antigravity.five_hour_pct = Some(15.0);
+        usage.antigravity.seven_day_pct = Some(5.0);
+        app.usage.set_data_for_test(usage);
+        app.context_states
+            .insert("ag".into(), context(35, ContextBand::Normal));
+        app.sidebar_effective_plan_cache
+            .insert(tmux_session.clone(), "Current: AMF_PLAN.md".into());
+        app.sidebar_model_cache
+            .insert(tmux_session.clone(), "Model: gemini-3.1-pro".into());
+        app.latest_prompt_cache
+            .insert(tmux_session.clone(), "Check Antigravity sidebar".into());
+        app.sidebar_antigravity_todos_cache.insert(
+            tmux_session.clone(),
+            "████░░░░ 1/2\n✓ Inspect\n● Implement".into(),
+        );
+
+        let view = gui.session_sidebar(&target("ag")).unwrap();
+
+        assert_eq!(view.title, "Antigravity Sidebar");
+        assert_eq!(view.harness, SessionKind::Antigravity);
+        assert_eq!(
+            kinds(&view),
+            vec![
+                SidebarSectionKind::Status,
+                SidebarSectionKind::Usage,
+                SidebarSectionKind::Context,
+                SidebarSectionKind::Plan,
+                SidebarSectionKind::Summary,
+                SidebarSectionKind::Prompt,
+                SidebarSectionKind::Todos,
+            ]
+        );
+        assert_eq!(
+            fields(section(&view, SidebarSectionKind::Status)),
+            vec![
+                field("Activity", "Ready"),
+                field("Input", "8.0k tokens"),
+                field("Output", "1.5k tokens"),
+                field("Effective", "9.5k tokens"),
+                field("Cost", "$0.10"),
+                field("Model", "gemini-3.1-pro"),
+            ]
+        );
+        assert_eq!(
+            section(&view, SidebarSectionKind::Todos).lines,
+            vec![
+                SidebarLine::Progress { done: 1, total: 2 },
+                SidebarLine::Item {
+                    state: TodoItemState::Done,
+                    text: "Inspect".into(),
+                },
+                SidebarLine::Item {
+                    state: TodoItemState::Active,
+                    text: "Implement".into(),
+                },
+            ]
+        );
     }
 }

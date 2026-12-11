@@ -5,7 +5,7 @@ import type { SessionTarget } from "./api";
 // draws beside an embedded agent pane, built by the same shared assembly.
 
 export type SidebarSectionKind =
-  | "status" | "usage" | "context" | "plan" | "issue" | "pr_triage"
+  | "status" | "usage" | "context" | "plan" | "notes" | "issue" | "pr_triage"
   | "work" | "summary" | "prompt" | "todos" | "active_todo";
 
 export type SidebarTone =

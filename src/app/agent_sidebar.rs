@@ -430,6 +430,9 @@ impl App {
             SessionKind::Claude => Some(self.claude_sidebar(feature, session, runtime, common)),
             SessionKind::Codex => Some(self.codex_sidebar(feature, session, runtime, common)),
             SessionKind::Pi => Some(self.pi_sidebar(feature, session, runtime, common)),
+            SessionKind::Antigravity => {
+                Some(self.antigravity_sidebar(feature, session, runtime, common))
+            }
             _ => None,
         }
     }
@@ -511,6 +514,50 @@ impl App {
         runtime: &SidebarRuntime<'_>,
         common: SidebarCommon,
     ) -> AgentSidebarAssembly {
+        let claude_session_id = session.and_then(|s| s.claude_session_id.as_deref());
+        let todos_text = read_claude_task_state(&feature.workdir, claude_session_id)
+            .as_ref()
+            .and_then(claude_sidebar_todos_text);
+        self.standard_agent_sidebar(
+            SessionKind::Claude,
+            feature,
+            session,
+            runtime,
+            common,
+            todos_text,
+        )
+    }
+
+    fn antigravity_sidebar(
+        &self,
+        feature: &Feature,
+        session: Option<&FeatureSession>,
+        runtime: &SidebarRuntime<'_>,
+        common: SidebarCommon,
+    ) -> AgentSidebarAssembly {
+        let todos_text = self
+            .sidebar_antigravity_todos_cache
+            .get(&feature.tmux_session)
+            .cloned();
+        self.standard_agent_sidebar(
+            SessionKind::Antigravity,
+            feature,
+            session,
+            runtime,
+            common,
+            todos_text,
+        )
+    }
+
+    fn standard_agent_sidebar(
+        &self,
+        agent_kind: SessionKind,
+        feature: &Feature,
+        session: Option<&FeatureSession>,
+        runtime: &SidebarRuntime<'_>,
+        common: SidebarCommon,
+        todos_text: Option<String>,
+    ) -> AgentSidebarAssembly {
         let usage_line = session
             .and_then(|session| session.status_text.as_deref())
             .map(format_sidebar_usage);
@@ -531,16 +578,13 @@ impl App {
             compose_sidebar_status_text(activity_line, usage_line, None),
             model_text.as_deref(),
         );
-        let claude_session_id = session.and_then(|s| s.claude_session_id.as_deref());
-        let todos_text = read_claude_task_state(&feature.workdir, claude_session_id)
-            .as_ref()
-            .and_then(claude_sidebar_todos_text);
+        let usage_text = sidebar_usage_text(self, &agent_kind);
 
         AgentSidebarAssembly {
             data: AgentSidebarData {
-                agent_kind: SessionKind::Claude,
+                agent_kind,
                 status_text,
-                usage_text: sidebar_usage_text(self, &SessionKind::Claude),
+                usage_text,
                 model_text,
                 prompt_text,
                 work_text,
@@ -1280,5 +1324,174 @@ mod issue_opt_out_tests {
                 .unwrap()
                 .ends_with("Comment: Not posted (GUI)")
         );
+    }
+
+    #[test]
+    fn assemble_agent_sidebar_populates_all_sections_for_antigravity() {
+        use crate::context_tracking::{
+            ContextBand, ContextFreshness, ContextPercentage, ContextProvenance,
+            ContextResetMetadata, SessionContextState,
+        };
+        use crate::db::AmfDb;
+        use crate::db::todos::{TodoPriority, TodoScope};
+        use crate::project::{Project, ProjectStore, TodoSessionReference};
+        use crate::traits::{MockTmuxOps, MockWorktreeOps};
+        use std::num::NonZeroU64;
+
+        let dir = tempfile::tempdir().unwrap();
+        let tmp_db = tempfile::NamedTempFile::new().unwrap();
+        let db = AmfDb::open(tmp_db.path()).unwrap();
+        let list = db
+            .create_todo_list(
+                &TodoScope::Project {
+                    project_id: "proj-1".into(),
+                },
+                None,
+            )
+            .unwrap();
+        let todo = db
+            .add_todo(
+                &list.id,
+                "Wire Antigravity sidebar",
+                None,
+                TodoPriority::Med,
+            )
+            .unwrap();
+
+        let mut feature = Feature::new_for_project(
+            "demo",
+            "ag-feat".into(),
+            "ag-feat".into(),
+            dir.path().to_path_buf(),
+            false,
+            VibeMode::default(),
+            false,
+            false,
+            AgentKind::Antigravity,
+            false,
+            false,
+        );
+        feature.summary = Some("Adds Antigravity sidebar".into());
+        let session_id = {
+            let session = feature.add_session(SessionKind::Antigravity);
+            session.status_text = Some("10.0k in · 2.0k out · 12.0k eff · $0.15".into());
+            session.todo_reference = Some(TodoSessionReference {
+                todo_id: todo.id.clone(),
+                launched_from_todo_menu: true,
+            });
+            session.id.clone()
+        };
+
+        let mut project = Project::new(
+            "demo".into(),
+            dir.path().to_path_buf(),
+            true,
+            AgentKind::Antigravity,
+        );
+        project.id = "proj-1".into();
+        project.features.push(feature);
+
+        let mut store = ProjectStore::empty();
+        store.projects.push(project);
+        db.save_store(&store).unwrap();
+
+        let mut app = App::new_for_test(
+            store,
+            Box::new(MockTmuxOps::new()),
+            Box::new(MockWorktreeOps::new()),
+        );
+        app.db = Some(db);
+
+        let tmux_session = app.store.projects[0].features[0].tmux_session.clone();
+        let mut usage = crate::usage::UsageData::default();
+        usage.antigravity.five_hour_pct = Some(24.0);
+        usage.antigravity.seven_day_pct = Some(12.0);
+        app.usage.set_data_for_test(usage);
+
+        let now = chrono::Utc::now();
+        app.context_states.insert(
+            session_id,
+            SessionContextState {
+                snapshot: Some(SessionContextSnapshot {
+                    percentage: ContextPercentage::clamped(42),
+                    used_tokens: 420_000,
+                    context_limit: NonZeroU64::new(1_000_000).unwrap(),
+                    band: ContextBand::Normal,
+                    provenance: ContextProvenance::Direct,
+                    freshness: ContextFreshness::Fresh,
+                    sampled_at: now,
+                    checked_at: now,
+                    reset: ContextResetMetadata::default(),
+                }),
+                reset: ContextResetMetadata::default(),
+                awaiting_post_reset: false,
+            },
+        );
+        app.sidebar_effective_plan_cache
+            .insert(tmux_session.clone(), "Current: AMF_PLAN.md".into());
+        app.sidebar_model_cache
+            .insert(tmux_session.clone(), "Model: gemini-3.1-pro".into());
+        app.latest_prompt_cache
+            .insert(tmux_session.clone(), "Implement Antigravity sidebar".into());
+        app.sidebar_antigravity_todos_cache.insert(
+            tmux_session.clone(),
+            "████░░░░ 1/2\n✓ Read code\n● Wire sidebar".into(),
+        );
+        app.refresh_active_todos_sidebar_cache();
+
+        let feature_ref = &app.store.projects[0].features[0];
+        let session_ref = &feature_ref.sessions[0];
+        let runtime = SidebarRuntime {
+            pending_inputs: vec![SidebarPendingInput {
+                notification_type: "antigravity-diff-review".into(),
+                message: "Edit src/lib.rs".into(),
+            }],
+            ..Default::default()
+        };
+
+        let assembly = app
+            .assemble_agent_sidebar(
+                feature_ref,
+                Some(session_ref),
+                &SessionKind::Antigravity,
+                &runtime,
+            )
+            .expect("expected Antigravity sidebar");
+
+        assert!(assembly.pending_diff_review);
+        let sections = sidebar_section_bodies(&assembly.data);
+        let by_kind = |kind: SidebarSectionKind| {
+            sections
+                .iter()
+                .find(|(k, _)| *k == kind)
+                .map(|(_, body)| body.as_str())
+                .unwrap_or_else(|| panic!("missing section {kind:?}"))
+        };
+
+        let status = by_kind(SidebarSectionKind::Status);
+        assert!(status.contains("Input: 10.0k tokens"));
+        assert!(status.contains("Model: gemini-3.1-pro"));
+
+        let usage_body = by_kind(SidebarSectionKind::Usage);
+        assert!(usage_body.contains("5h"));
+        assert!(usage_body.contains("7d"));
+
+        assert!(by_kind(SidebarSectionKind::Context).contains("42%"));
+        assert_eq!(by_kind(SidebarSectionKind::Plan), "Current: AMF_PLAN.md");
+
+        let work = by_kind(SidebarSectionKind::Work);
+        assert!(work.contains("waiting for diff review"));
+        assert!(work.contains("Edit src/lib.rs"));
+
+        assert_eq!(
+            by_kind(SidebarSectionKind::Summary),
+            "Adds Antigravity sidebar"
+        );
+        assert_eq!(
+            by_kind(SidebarSectionKind::Prompt),
+            "Implement Antigravity sidebar"
+        );
+        assert!(by_kind(SidebarSectionKind::Todos).contains("✓ Read code"));
+        assert!(by_kind(SidebarSectionKind::ActiveTodo).contains("Wire Antigravity sidebar"));
     }
 }

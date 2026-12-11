@@ -413,6 +413,20 @@ pub struct CodexSessionPickerState {
     pub target_session_id: Option<String>,
 }
 
+#[derive(Debug, Clone)]
+pub struct AntigravitySessionPickerState {
+    pub sessions: Vec<crate::antigravity_sessions::AntigravitySessionInfo>,
+    pub selected: usize,
+    pub workdir: PathBuf,
+    /// The `FeatureSession::id` this picker was opened from (or, when opened
+    /// from the feature row rather than a specific session, the feature's
+    /// first antigravity-kind session) — the *only* session a restore may
+    /// overwrite. Every other antigravity session in the feature keeps its own
+    /// saved id. `None` when the feature had no sessions at all yet (they
+    /// are created fresh on restore, so the lone one created is the target).
+    pub target_session_id: Option<String>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StoppedSessionChoice {
     Resume,
@@ -639,6 +653,12 @@ pub enum AppMode {
     },
     CodexSessionPicker(CodexSessionPickerState),
     ConfirmingCodexSession {
+        session_id: String,
+        workdir: PathBuf,
+        target_session_id: Option<String>,
+    },
+    AntigravitySessionPicker(AntigravitySessionPickerState),
+    ConfirmingAntigravitySession {
         session_id: String,
         workdir: PathBuf,
         target_session_id: Option<String>,

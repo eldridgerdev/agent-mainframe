@@ -195,16 +195,11 @@ pub(crate) fn read_latest_prompt_for_session(
     // `full: false` — this runs on every status-sync tick for every
     // feature, so it keeps the cheap newest-file/tail-only scan rather
     // than the thorough one the "all prompts" menu needs.
+    // `read_prompts_for_session` already sorts newest-first with `None`
+    // timestamps last, preserving newest-first tie order from transcript
+    // readers.
     let entries = read_prompts_for_session(workdir, session_kind, preferred_session_id, false);
-    entries
-        .into_iter()
-        .max_by(|a, b| match (a.timestamp, b.timestamp) {
-            (Some(at), Some(bt)) => at.cmp(&bt),
-            (Some(_), None) => std::cmp::Ordering::Greater,
-            (None, Some(_)) => std::cmp::Ordering::Less,
-            (None, None) => std::cmp::Ordering::Equal,
-        })
-        .map(|entry| entry.text)
+    entries.into_iter().next().map(|entry| entry.text)
 }
 
 /// Every prompt sent in the session, for the "all prompts" menu. Unlike
@@ -229,6 +224,9 @@ fn read_prompts_for_session(
             read_prompts_from_opencode_storage(workdir, preferred_session_id)
         }
         Some(SessionKind::Codex) => read_prompts_from_codex_history(workdir, preferred_session_id),
+        Some(SessionKind::Antigravity) => {
+            read_prompts_from_antigravity_sessions(workdir, preferred_session_id, full)
+        }
         _ => read_prompts_from_claude_sessions(workdir, preferred_session_id, full),
     };
 
@@ -259,6 +257,20 @@ fn read_prompts_for_session(
     });
 
     entries
+}
+
+fn read_prompts_from_antigravity_sessions(
+    workdir: &Path,
+    preferred_session_id: Option<&str>,
+    full: bool,
+) -> Vec<PromptEntry> {
+    crate::antigravity_sessions::read_prompts(workdir, preferred_session_id, full)
+        .into_iter()
+        .map(|entry| PromptEntry {
+            text: entry.text,
+            timestamp: entry.timestamp,
+        })
+        .collect()
 }
 
 fn read_prompts_from_codex_history(workdir: &Path, session_id: Option<&str>) -> Vec<PromptEntry> {

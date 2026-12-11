@@ -1421,12 +1421,7 @@ impl App {
         let si = feature
             .sessions
             .iter()
-            .position(|s| {
-                matches!(
-                    s.kind,
-                    SessionKind::Claude | SessionKind::Opencode | SessionKind::Codex
-                )
-            })
+            .position(|s| s.kind.is_agent_harness())
             .unwrap_or(0);
         let (session_window, session_label, session_kind) =
             if let Some(s) = feature.sessions.get(si) {

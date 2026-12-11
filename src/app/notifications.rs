@@ -30,6 +30,11 @@ type FeatureMatch = (
 );
 
 #[derive(Deserialize)]
+struct AntigravityToolCall {
+    id: Option<String>,
+}
+
+#[derive(Deserialize)]
 struct IpcMsg {
     #[serde(rename = "type")]
     msg_type: Option<String>,
@@ -51,6 +56,10 @@ struct IpcMsg {
     relative_path: Option<String>,
     tool: Option<String>,
     tool_name: Option<String>,
+    #[serde(rename = "toolCall")]
+    antigravity_tool_call: Option<AntigravityToolCall>,
+    #[serde(rename = "hookEventName")]
+    antigravity_hook_event: Option<String>,
     change_id: Option<String>,
     old_snippet: Option<String>,
     new_snippet: Option<String>,
@@ -609,8 +618,10 @@ impl App {
 
     fn pending_diff_review_index(&self, preferred_feature: Option<&str>) -> Option<usize> {
         let matches_feature = |input: &PendingInput, feature: Option<&str>| {
-            input.notification_type == "diff-review"
-                && feature.is_none_or(|name| input.feature_name.as_deref() == Some(name))
+            matches!(
+                input.notification_type.as_str(),
+                "diff-review" | "antigravity-diff-review"
+            ) && feature.is_none_or(|name| input.feature_name.as_deref() == Some(name))
         };
 
         if let Some(feature_name) = preferred_feature
@@ -622,9 +633,12 @@ impl App {
             return Some(idx);
         }
 
-        self.pending_inputs
-            .iter()
-            .position(|input| input.notification_type == "diff-review")
+        self.pending_inputs.iter().position(|input| {
+            matches!(
+                input.notification_type.as_str(),
+                "diff-review" | "antigravity-diff-review"
+            )
+        })
     }
 
     fn pending_diff_review_feature_indices(&self, input: &PendingInput) -> Option<(usize, usize)> {
@@ -1173,6 +1187,10 @@ impl App {
             }
             if let Some(sid) = msg.session_id {
                 self.ipc_thinking_sessions.remove(&sid);
+                if msg.antigravity_hook_event.as_deref() == Some("Stop") {
+                    self.antigravity_tool_calls.remove(&sid);
+                    self.ipc_tool_sessions.remove(&sid);
+                }
             }
             return;
         }
@@ -1265,6 +1283,12 @@ impl App {
                     .insert(feature_session_id.clone());
             }
             if let Some(sid) = msg.session_id {
+                if let Some(id) = msg.antigravity_tool_call.and_then(|call| call.id) {
+                    self.antigravity_tool_calls
+                        .entry(sid.clone())
+                        .or_default()
+                        .insert(id);
+                }
                 self.ipc_tool_sessions.insert(sid.clone());
                 self.touch_feature_for_session(&sid);
                 let label = msg
@@ -1306,7 +1330,17 @@ impl App {
                 .or(msg.tool.clone())
                 .unwrap_or_default();
             if let Some(sid) = msg.session_id {
-                self.ipc_tool_sessions.remove(&sid);
+                if let Some(id) = msg.antigravity_tool_call.and_then(|call| call.id)
+                    && let Some(calls) = self.antigravity_tool_calls.get_mut(&sid)
+                {
+                    calls.remove(&id);
+                    if calls.is_empty() {
+                        self.antigravity_tool_calls.remove(&sid);
+                    }
+                }
+                if !self.antigravity_tool_calls.contains_key(&sid) {
+                    self.ipc_tool_sessions.remove(&sid);
+                }
                 if let Some((codex_session, _)) =
                     self.codex_feature_for_message(Some(&sid), &cwd_path)
                 {
@@ -1384,8 +1418,7 @@ impl App {
 
         let cwd_path = PathBuf::from(&cwd);
 
-        let is_structured_diff_review = notification_type == "change-reason"
-            || (notification_type == "diff-review" && self.use_custom_diff_review_viewer());
+        let is_structured_diff_review = self.is_structured_edit_review(&notification_type);
 
         // change-reason/diff-review while viewing the requesting feature
         // -> enter diff review mode immediately. From the dashboard or a
@@ -1790,6 +1823,7 @@ impl App {
                         input.project_name.as_deref(),
                         input.feature_name.as_deref(),
                     ),
+                    "antigravity-diff-review" => true,
                     "diff-review" => {
                         self.use_custom_diff_review_viewer()
                             && !self.feature_agent_is_codex(
@@ -1913,12 +1947,11 @@ impl App {
             }
         };
 
-        let is_structured_diff_review = input.notification_type == "change-reason"
-            || (input.notification_type == "diff-review" && self.use_custom_diff_review_viewer());
+        let is_structured_diff_review = self.is_structured_edit_review(&input.notification_type);
 
         if input.notification_type != "diff-review"
             && input.notification_type != "input-request"
-            && input.notification_type != "change-reason"
+            && !is_structured_diff_review
             && input.notification_type != "review-ready"
         {
             let _ = std::fs::remove_file(&input.file_path);

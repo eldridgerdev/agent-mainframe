@@ -190,7 +190,10 @@ impl App {
         self.pending_inputs.retain(|input| {
             if input.project_name.as_deref() == Some(&project_name)
                 && input.feature_name.as_deref() == Some(&feature_name)
-                && input.notification_type != "diff-review"
+                && !matches!(
+                    input.notification_type.as_str(),
+                    "diff-review" | "antigravity-diff-review"
+                )
             {
                 let _ = std::fs::remove_file(&input.file_path);
                 false
@@ -236,15 +239,11 @@ impl App {
         self.mode = AppMode::Viewing(view);
         self.refresh_sidebar_for_current_view();
 
-        if self.use_custom_diff_review_viewer()
-            && let Some(idx) = self.pending_inputs.iter().position(|input| {
-                let is_structured_diff_review = input.notification_type == "change-reason"
-                    || input.notification_type == "diff-review";
-                is_structured_diff_review
-                    && input.project_name.as_deref() == Some(&pending_project_name)
-                    && input.feature_name.as_deref() == Some(&pending_feature_name)
-            })
-        {
+        if let Some(idx) = self.pending_inputs.iter().position(|input| {
+            self.is_structured_edit_review(&input.notification_type)
+                && input.project_name.as_deref() == Some(&pending_project_name)
+                && input.feature_name.as_deref() == Some(&pending_feature_name)
+        }) {
             let input = self.pending_inputs.remove(idx);
             self.open_diff_review_prompt(&input);
             let _ = std::fs::remove_file(&input.file_path);

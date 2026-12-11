@@ -39,7 +39,9 @@ fn attention_phrase(state: AttentionState) -> &'static str {
 fn pending_reason(notification_type: &str) -> (&'static str, &'static str) {
     match notification_type {
         "stop" | "input-request" => ("Waiting", "is waiting for you"),
-        "diff-review" | "change-reason" => ("Diff review", "wants a change reviewed"),
+        "diff-review" | "change-reason" | "antigravity-diff-review" => {
+            ("Diff review", "wants a change reviewed")
+        }
         "review-ready" => ("Fixes ready", "has review fixes ready"),
         _ => ("Input request", "needs your input"),
     }

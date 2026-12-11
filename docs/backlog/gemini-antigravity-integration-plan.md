@@ -1,6 +1,6 @@
 # Gemini / Antigravity harness integration
 
-- **Status:** In progress (Phase 0 spike and Epic 1 done)
+- **Status:** In progress (Phase 0 spike and Epics 1–2 done)
 - **Owner:** unassigned
 - **Relates to:** `AgentKind` (`src/project.rs:107`), hook setup
   (`src/app/setup.rs:1472`), `HeadlessRunner` (`src/headless.rs`),
@@ -203,8 +203,8 @@ Not tested: the Orchestrator model and Neon (account tier), MCP keys in
    - add it to `.git/info/exclude` when AMF created it
    - remove its key when the feature is deleted
 
-   If the repo already tracks the file, AMF's key shows up in the diff.
-   Recommend: skip hooks, warn, and fall back to inferred status.
+   AMF skips tracked or unparseable hook files and logs a warning. That
+   feature has no AMF hook status or hook-based diff review.
 3. **System-prompt injection** (screenshot guidance) only works through
    an always-on rule file. Rule files have a 24 KB per-file and 20K-token
    total budget, which they share with the project's own `AGENTS.md`.
@@ -245,10 +245,9 @@ Not tested: the Orchestrator model and Neon (account tier), MCP keys in
 
   | Event | Command(s) |
   | --- | --- |
-  | `PreInvocation` | `thinking-start.sh` |
-  | `SessionStart` | `save-prompt.sh` (prompt from `lastUserInput`) |
-  | `PreToolUse` (`*`) | `thinking-start.sh`, `tool-start.sh`, `clear-notify.sh` |
-  | `PreToolUse` (`ask_question`) | `attention.sh question` |
+  | `PreInvocation` | `thinking-start.sh`, `save-prompt.sh` (prompt from `lastUserInput` on invocation 0) |
+  | `PreToolUse` (tools without the `ask_` prefix) | `thinking-start.sh`, `tool-start.sh`, `clear-notify.sh` |
+  | `PreToolUse` (`ask_.*`) | `thinking-stop.sh`, `attention.sh question` |
   | `PreToolUse` (`write_file\|edit_file`, Vibeless only) | the diff gate |
   | `PostToolUse` (`*`) | `tool-stop.sh` |
   | `Stop` | `thinking-stop.sh`, `notify.sh`, `attention.sh completed` |
@@ -303,14 +302,19 @@ implementer agents at once (see the WSL memory limits).
     this.
   - Known risk: older AMF builds read an `antigravity` row in the shared
     `amf.db` as Claude (the same precedent as Pi).
-- [ ] **Epic 2: Hooks and attention** (P0, after Epic 1, can run in
-  parallel with Epic 3). Files: `setup.rs`, `hook_payload.rs`, `scripts/`.
-  - [ ] Merge, exclude and clean up `.agents/hooks.json`.
-  - [ ] `conversationId` and `lastUserInput` payload aliases.
-  - [ ] Event mapping above, including `ask_question` → question.
-  - [ ] Diff-review gate port with explicit decision JSON.
-  - [ ] Infer approval waits from the pane text.
-  - [ ] Tests mirroring the Codex and OpenCode setup tests.
+- [x] **Epic 2: Hooks and attention** (P0).
+  - [x] Merge and clean up AMF's named hook. Git-exclude files AMF creates.
+    Skip tracked or unparseable files and log that hook status is unavailable.
+  - [x] Normalize camelCase payloads, including `conversationId` for resume
+    and the first invocation's `lastUserInput` for the latest prompt.
+  - [x] Map lifecycle events, including `ask_*` tools to question attention.
+  - [x] Gate `write_file` and `edit_file` in Vibeless mode with explicit
+    decision JSON and AMF's supervised edit viewer. The tool payload probe
+    measured `Path` and `Content` for writes, and `Path`, `Target`, and
+    `Replacement` for edits. Edits replace every exact match.
+  - [x] Infer approval waits from an outstanding tool call and the busy pane's
+    `Requesting permission for:` prompt.
+  - [x] Cover hook setup, payload normalization, and inferred approval lifecycle.
 - [ ] **Epic 3: Headless runner** (P1, parallel with Epic 2). Files:
   `headless.rs`, `headless/invocation.rs`.
   - [ ] Isolate runs from repository configuration (`.agents/hooks.json`,
@@ -347,8 +351,6 @@ Parallelization: Epic 1, then {Epic 2 + Epic 4} alongside Epic 3, then
 
 ## Open questions
 
-- If the repo already tracks `.agents/hooks.json`, should AMF skip the
-  hooks and warn (recommended), or add its key anyway?
 - Is Gemini CLI worth a second harness for API-key and enterprise users?
   It would be cheap after `agy`. Deferred: it can't run Neon and is being
   phased out.

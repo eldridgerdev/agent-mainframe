@@ -9,7 +9,23 @@
 
 set -euo pipefail
 
+ANTIGRAVITY=false
+VERDICT=deny
+emit_verdict() {
+    printf '{"decision":"%s"}\n' "$VERDICT"
+    exit 0
+}
+if [[ "${1:-}" == "--antigravity" ]]; then
+    ANTIGRAVITY=true
+    shift
+    # agy treats nonzero exits as allow. Send an explicit decision even
+    # when the payload or preview fails.
+    trap emit_verdict EXIT
+    trap 'exit 1' HUP INT TERM
+fi
+
 if [[ "${AMF_ACTIVE:-}" != "1" ]]; then
+    VERDICT=allow
     exit 0
 fi
 
@@ -17,7 +33,15 @@ fi
 # worktrees. AMF passes the Git root that owns this hook as the first argument;
 # an inherited hook must not review changes for a different feature.
 EXPECTED_WORKDIR="${1:-}"
-if [[ -n "$EXPECTED_WORKDIR" ]]; then
+if $ANTIGRAVITY && [[ -n "$EXPECTED_WORKDIR" ]]; then
+    # The workspace hook is installed locally and also works in a non-Git directory.
+    EXPECTED_ROOT=$(cd "$EXPECTED_WORKDIR" && pwd -P)
+    ACTIVE_ROOT=$(pwd -P)
+    if [[ "$EXPECTED_ROOT" != "$ACTIVE_ROOT" ]]; then
+        VERDICT=allow
+        exit 0
+    fi
+elif [[ -n "$EXPECTED_WORKDIR" ]]; then
     EXPECTED_GIT_ROOT=$(git -C "$EXPECTED_WORKDIR" rev-parse --show-toplevel 2>/dev/null || true)
     ACTIVE_GIT_ROOT=$(git rev-parse --show-toplevel 2>/dev/null || true)
     if [[ -n "$EXPECTED_GIT_ROOT" ]]; then
@@ -27,6 +51,7 @@ if [[ -n "$EXPECTED_WORKDIR" ]]; then
         ACTIVE_GIT_ROOT=$(cd "$ACTIVE_GIT_ROOT" && pwd -P)
     fi
     if [[ -z "$EXPECTED_GIT_ROOT" || -z "$ACTIVE_GIT_ROOT" || "$ACTIVE_GIT_ROOT" != "$EXPECTED_GIT_ROOT" ]]; then
+        VERDICT=allow
         exit 0
     fi
 fi
@@ -45,21 +70,37 @@ hook_field() {
     printf '%s' "$HOOK_INPUT" | "$AMF_CMD" hook-field "$@" 2>/dev/null || true
 }
 
-TOOL_NAME=$(hook_field tool_name)
-SESSION_ID=$(hook_field session_id)
-SESSION_ID="${SESSION_ID:-unknown}"
-AMF_SESSION_ID="${AMF_SESSION:-}"
-
-if [[ "$TOOL_NAME" != "Edit" && "$TOOL_NAME" != "Write" ]]; then
-    exit 0
-fi
-
 CWD=$(hook_field cwd)
-FILE_PATH=$(hook_field tool_input.file_path)
-
-if [[ -z "$FILE_PATH" ]]; then
-    exit 0
+AMF_SESSION_ID="${AMF_SESSION:-}"
+REVIEW_TYPE=diff-review
+if $ANTIGRAVITY; then
+    SESSION_ID=$(hook_field conversationId)
+    FILE_PATH=$(hook_field toolCall.args.Path)
+    case "$(hook_field toolCall.name)" in
+        write_file) TOOL_NAME=Write ;;
+        edit_file) TOOL_NAME=Edit ;;
+        *) exit 1 ;;
+    esac
+    OLD_FIELD=toolCall.args.Target
+    EDIT_FIELD=toolCall.args.Replacement
+    WRITE_FIELD=toolCall.args.Content
+    REVIEW_TYPE=antigravity-diff-review
+    [[ -n "$FILE_PATH" && -n "$CWD" ]] || exit 1
+    if [[ "$FILE_PATH" != /* ]]; then
+        FILE_PATH="$CWD/$FILE_PATH"
+    fi
+else
+    TOOL_NAME=$(hook_field tool_name)
+    SESSION_ID=$(hook_field session_id)
+    FILE_PATH=$(hook_field tool_input.file_path)
+    OLD_FIELD=tool_input.old_string
+    EDIT_FIELD=tool_input.new_string
+    WRITE_FIELD=tool_input.content
+    if [[ "$TOOL_NAME" != "Edit" && "$TOOL_NAME" != "Write" ]] || [[ -z "$FILE_PATH" ]]; then
+        exit 0
+    fi
 fi
+SESSION_ID="${SESSION_ID:-unknown}"
 
 if [[ -n "$CWD" && "$FILE_PATH" == "$CWD"/* ]]; then
     DISPLAY_PATH="${FILE_PATH#"$CWD"/}"
@@ -69,7 +110,12 @@ fi
 
 FILE_EXT="${FILE_PATH##*.}"
 INVOCATION_ID="$$"
-TEMP_DIR="/tmp/claude-review/custom/$SESSION_ID/$INVOCATION_ID"
+if $ANTIGRAVITY; then
+    TEMP_DIR=$(mktemp -d)
+    FILE_EXT=txt
+else
+    TEMP_DIR="/tmp/claude-review/custom/$SESSION_ID/$INVOCATION_ID"
+fi
 ORIGINAL_FILE="$TEMP_DIR/original.$FILE_EXT"
 PROPOSED_FILE="$TEMP_DIR/proposed.$FILE_EXT"
 RESPONSE_FILE="$TEMP_DIR/response.json"
@@ -77,6 +123,9 @@ PROCEED_SIGNAL="$TEMP_DIR/proceed"
 GIT_ROOT=$(git -C "${CWD}" rev-parse --show-toplevel 2>/dev/null || echo "${CWD}")
 NOTIFY_DIR="${GIT_ROOT}/.claude/notifications"
 NOTIFICATION_FILE="$NOTIFY_DIR/${SESSION_ID}-diff-${INVOCATION_ID}.json"
+if $ANTIGRAVITY; then
+    NOTIFICATION_FILE="$NOTIFY_DIR/${TEMP_DIR##*/}-diff.json"
+fi
 IS_NEW_FILE=false
 if [[ ! -f "$FILE_PATH" ]]; then
     IS_NEW_FILE=true
@@ -97,7 +146,11 @@ cleanup() {
     rm -f "$NOTIFICATION_FILE" 2>/dev/null || true
     rm -rf "$TEMP_DIR"
 }
-trap cleanup EXIT
+if $ANTIGRAVITY; then
+    trap 'cleanup; emit_verdict' EXIT
+else
+    trap cleanup EXIT
+fi
 
 capture_original_file() {
     mkdir -p "$TEMP_DIR"
@@ -111,12 +164,27 @@ capture_original_file() {
 
 create_proposed_file() {
     if [[ "$TOOL_NAME" == "Write" ]]; then
-        hook_field tool_input.content > "$PROPOSED_FILE"
+        hook_field "$WRITE_FIELD" > "$PROPOSED_FILE"
     else
         local old_string_file="$TEMP_DIR/old_string"
         local new_string_file="$TEMP_DIR/new_string"
-        hook_field tool_input.old_string > "$old_string_file"
-        hook_field tool_input.new_string > "$new_string_file"
+        hook_field "$OLD_FIELD" > "$old_string_file"
+        hook_field "$EDIT_FIELD" > "$new_string_file"
+        if $ANTIGRAVITY; then
+            # agy replaces every occurrence and preserves literal newlines.
+            OLD_FILE="$old_string_file" NEW_FILE="$new_string_file" perl -0777 -pe '
+                BEGIN {
+                    open my $target, "<", $ENV{OLD_FILE} or die $!;
+                    open my $replacement, "<", $ENV{NEW_FILE} or die $!;
+                    local $/;
+                    $old = <$target>;
+                    die "Missing edit target" unless defined $old && length $old;
+                    $new = <$replacement> // "";
+                }
+                s/\Q$old\E/$new/gs or die "Edit target does not match";
+            ' "$ORIGINAL_FILE" > "$PROPOSED_FILE"
+            return
+        fi
         OLD_FILE="$old_string_file" NEW_FILE="$new_string_file" perl -0777 -pe '
             BEGIN {
                 open(F, "<", $ENV{OLD_FILE}) or die; local $/; $old = <F>; close F;
@@ -137,15 +205,15 @@ old_snippet() {
     if [[ "$TOOL_NAME" == "Write" ]]; then
         printf ""
     else
-        hook_field tool_input.old_string
+        hook_field "$OLD_FIELD"
     fi
 }
 
 new_snippet() {
     if [[ "$TOOL_NAME" == "Write" ]]; then
-        hook_field tool_input.content
+        hook_field "$WRITE_FIELD"
     else
-        hook_field tool_input.new_string
+        hook_field "$EDIT_FIELD"
     fi
 }
 
@@ -166,7 +234,7 @@ build_payload() {
     # notification on both. An explicit --field outranks the environment, so
     # `amf hook-payload` will not substitute the tmux session here.
     "$AMF_CMD" hook-payload \
-        --type diff-review \
+        --type "$REVIEW_TYPE" \
         --field "session_id=$SESSION_ID" \
         --field "amf_session=$AMF_SESSION_ID" \
         --field "cwd=$CWD" \
@@ -213,7 +281,11 @@ write_notification() {
 }
 
 wait_for_response_file() {
+    local deadline=$((SECONDS + 450))
     while [[ ! -f "$PROCEED_SIGNAL" ]]; do
+        if $ANTIGRAVITY && (( SECONDS >= deadline )); then
+            return 1
+        fi
         sleep 0.3
     done
     if [[ -f "$RESPONSE_FILE" ]]; then
@@ -237,13 +309,14 @@ handle_response() {
             decision="reject"
         elif [[ "$skip" == "true" ]]; then
             decision="cancel"
-        else
+        elif ! $ANTIGRAVITY; then
             decision="proceed"
         fi
     fi
 
     case "$decision" in
         proceed)
+            VERDICT=allow
             exit 0
             ;;
         reject)
@@ -267,6 +340,7 @@ main() {
     create_proposed_file
 
     if ! has_changes; then
+        VERDICT=allow
         exit 0
     fi
 

@@ -163,9 +163,11 @@ impl HarnessCapabilities {
     ///   `input-request`, plus sidebar/pane thinking detection for new output.
     /// - **Pi** has no hook mechanism at all (`src/pi.rs` is a version probe),
     ///   so it reports nothing and clears on open.
-    /// - **Antigravity** gets no AMF hooks yet (Epic 2 of
-    ///   `docs/backlog/gemini-antigravity-integration-plan.md`), so for now it
-    ///   reports nothing, like Pi.
+    /// - **Antigravity** runs AMF's hook in `.agents/hooks.json`: its `ask_*`
+    ///   tools (`ask_question`, …) report a question, `Stop` a completion, and
+    ///   `PreInvocation`/`PreToolUse` mark new output. A pending tool approval
+    ///   has no hook of its own. A project that commits its own hooks file gets
+    ///   no AMF hook, and then simply reports nothing.
     pub fn for_agent(agent: &AgentKind) -> Self {
         match agent {
             AgentKind::Claude => Self {
@@ -183,7 +185,12 @@ impl HarnessCapabilities {
                 reports_completed: true,
                 reports_new_output: true,
             },
-            AgentKind::Pi | AgentKind::Antigravity => Self::NONE,
+            AgentKind::Antigravity => Self {
+                reports_question: true,
+                reports_completed: true,
+                reports_new_output: true,
+            },
+            AgentKind::Pi => Self::NONE,
         }
     }
 
@@ -223,6 +230,8 @@ pub enum AttentionSource {
     Hook,
     /// Inferred by `sync.rs` from the thinking transition.
     Inferred,
+    /// An outstanding Antigravity tool call and a permission prompt in the pane.
+    AntigravityPermission,
 }
 
 /// A session's current attention state plus the provenance needed to age it
@@ -230,6 +239,7 @@ pub enum AttentionSource {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AttentionRecord {
     pub state: AttentionState,
+    source: AttentionSource,
     /// When the state was raised, used for stale ageing and for ordering the
     /// needs-attention list oldest-first within a state.
     pub since: DateTime<Utc>,
@@ -249,6 +259,7 @@ impl AttentionRecord {
         let capabilities = HarnessCapabilities::for_agent(&agent);
         Self {
             state: capabilities.resolve(state),
+            source: AttentionSource::Hook,
             since,
             agent,
             capabilities,
@@ -328,10 +339,15 @@ impl App {
         state: AttentionState,
         source: AttentionSource,
     ) {
-        let incoming = AttentionRecord::new(agent.clone(), state, Utc::now());
+        let mut incoming = AttentionRecord::new(agent.clone(), state, Utc::now());
+        incoming.source = source;
 
         if let Some(existing) = self.attention.get(tmux_session) {
             if existing.state == incoming.state {
+                if source == AttentionSource::Hook && existing.source != source {
+                    incoming.since = existing.since;
+                    self.attention.insert(tmux_session.to_string(), incoming);
+                }
                 return;
             }
             if source == AttentionSource::Inferred
@@ -343,6 +359,24 @@ impl App {
         }
 
         self.attention.insert(tmux_session.to_string(), incoming);
+    }
+
+    pub(super) fn sync_antigravity_permission(&mut self, sid: &str, pending: bool) -> bool {
+        if pending {
+            let changed = self.attention_for(sid).map(|record| record.state)
+                != Some(AttentionState::Question);
+            self.record_attention(
+                sid,
+                &AgentKind::Antigravity,
+                AttentionState::Question,
+                AttentionSource::AntigravityPermission,
+            );
+            changed
+        } else {
+            self.attention_for(sid)
+                .is_some_and(|record| record.source == AttentionSource::AntigravityPermission)
+                && self.clear_attention(sid)
+        }
     }
 
     /// Drop the attention record for `tmux_session`, if any. Returns whether

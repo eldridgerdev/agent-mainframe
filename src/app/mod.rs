@@ -1245,6 +1245,8 @@ pub struct App {
     /// review viewer and drained by the main loop, which suspends the TUI,
     /// runs the editor, and restores the screen.
     pub pending_editor: Option<PendingEditorOpen>,
+    /// Outstanding agy tool calls, keyed by tmux session and tool call ID.
+    pub(crate) antigravity_tool_calls: HashMap<String, std::collections::HashSet<String>>,
     pub ipc_tool_sessions: std::collections::HashSet<String>,
     /// Feature-session IDs currently reported as thinking by hook/plugin IPC.
     /// Unlike `ipc_thinking_sessions`, this distinguishes agent windows that

@@ -596,6 +596,25 @@ fn apply_context_result(
     }
 }
 
+/// agy redraws the permission picker within the current busy pane. The idle
+/// footer can follow a permission prompt left in the visible transcript.
+pub(super) fn antigravity_pane_requests_permission(content: &str) -> bool {
+    let mut requesting = false;
+    let mut busy = false;
+    for line in content.lines().map(str::trim) {
+        if line.starts_with("Requesting permission for:") {
+            requesting = true;
+        }
+        if line.contains("? for shortcuts") {
+            requesting = false;
+            busy = false;
+        } else if line.contains("esc to cancel") {
+            busy = true;
+        }
+    }
+    requesting && busy
+}
+
 pub(super) fn pane_shows_thinking_hint(content: &str) -> bool {
     let lower = content.to_lowercase();
     ["esc interrupt", "esc to interrupt", "ctrl+c to interrupt"]
@@ -1365,6 +1384,18 @@ impl App {
                 if !was_thinking && self.clear_attention(&sid) {
                     pending_inputs_changed = true;
                 }
+                if agent == AgentKind::Antigravity {
+                    let pending = if self.antigravity_tool_calls.contains_key(&sid) {
+                        self.get_window_for_session(&sid, &agent)
+                            .and_then(|window| self.tmux.capture_pane(&sid, &window).ok())
+                            .map(|pane| antigravity_pane_requests_permission(&pane))
+                    } else {
+                        Some(false)
+                    };
+                    if let Some(pending) = pending {
+                        pending_inputs_changed |= self.sync_antigravity_permission(&sid, pending);
+                    }
+                }
                 if let Some(watch) = self.awaiting_review_fixes.get_mut(&sid) {
                     watch.started_thinking = true;
                 }
@@ -1390,6 +1421,9 @@ impl App {
                 continue;
             }
 
+            if agent == AgentKind::Antigravity {
+                pending_inputs_changed |= self.sync_antigravity_permission(&sid, false);
+            }
             if was_thinking && !is_thinking {
                 // Agent-agnostic completion signal, mirroring the pending-input
                 // fallback below: a session that stops working has finished a

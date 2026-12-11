@@ -1157,7 +1157,7 @@ pub(crate) fn pending_diff_review_work_text(inputs: &[SidebarPendingInput]) -> O
         .filter(|input| {
             matches!(
                 input.notification_type.as_str(),
-                "diff-review" | "change-reason"
+                "diff-review" | "change-reason" | "antigravity-diff-review"
             )
         })
         .collect::<Vec<_>>();

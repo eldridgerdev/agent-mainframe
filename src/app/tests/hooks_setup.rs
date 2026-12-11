@@ -2291,3 +2291,176 @@ fn every_file_amf_sets_up_in_a_checkout_is_recognised_as_amfs_own() {
         }
     }
 }
+
+// ── Antigravity (agy) ─────────────────────────────────────
+
+fn read_agy_hooks(dir: &std::path::Path) -> serde_json::Value {
+    let text = std::fs::read_to_string(dir.join(".agents/hooks.json")).unwrap();
+    serde_json::from_str(&text).unwrap()
+}
+
+/// Every command string under one event of AMF's agy hook, flattening the
+/// matcher groups tool events use.
+fn agy_commands(hooks: &serde_json::Value, event: &str) -> Vec<String> {
+    hooks["amf"][event]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|entry| match entry.get("hooks") {
+            Some(group) => group.as_array().unwrap().clone(),
+            None => vec![entry.clone()],
+        })
+        .map(|handler| handler["command"].as_str().unwrap().to_string())
+        .collect()
+}
+
+#[test]
+fn antigravity_hooks_map_agy_events_onto_the_shared_scripts() {
+    let workdir = TempDir::new().unwrap();
+    call_ensure_hooks_for(&workdir, VibeMode::Vibe, AgentKind::Antigravity, true);
+    let hooks = read_agy_hooks(workdir.path());
+
+    let pre_invocation = agy_commands(&hooks, "PreInvocation");
+    assert!(
+        pre_invocation
+            .iter()
+            .any(|c| c.contains("thinking-start.sh"))
+    );
+    assert!(pre_invocation.iter().any(|c| c.contains("save-prompt.sh")));
+    let stop = agy_commands(&hooks, "Stop");
+    assert!(stop.iter().any(|c| c.contains("thinking-stop.sh")));
+    assert!(stop.iter().any(|c| c.contains("notify.sh")));
+    assert!(
+        stop.iter()
+            .any(|c| c.ends_with("attention.sh' 'completed'"))
+    );
+    assert!(
+        agy_commands(&hooks, "PostToolUse")
+            .iter()
+            .any(|c| c.contains("tool-stop.sh"))
+    );
+
+    // The ask_* tools report a question and nothing that would clear it.
+    let groups = hooks["amf"]["PreToolUse"].as_array().unwrap();
+    let question = groups.iter().find(|g| g["matcher"] == "ask_.*").unwrap();
+    let question_cmds: Vec<&str> = question["hooks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|h| h["command"].as_str().unwrap())
+        .collect();
+    assert!(
+        question_cmds
+            .iter()
+            .any(|c| c.ends_with("attention.sh' 'question'"))
+    );
+    assert!(!question_cmds.iter().any(|c| c.contains("clear-notify.sh")));
+
+    // agy hooks take no `args`, and nothing is written for Claude.
+    assert!(!workdir.path().join(".claude/settings.local.json").exists());
+}
+
+#[test]
+fn antigravity_diff_gate_is_installed_only_in_vibeless_mode() {
+    let workdir = TempDir::new().unwrap();
+    for (mode, expected) in [
+        (VibeMode::Vibeless, true),
+        (VibeMode::Vibe, false),
+        (VibeMode::SuperVibe, false),
+    ] {
+        call_ensure_hooks_for(&workdir, mode, AgentKind::Antigravity, true);
+        let hooks = read_agy_hooks(workdir.path());
+        let groups = hooks["amf"]["PreToolUse"].as_array().unwrap();
+        let gate = groups
+            .iter()
+            .find(|group| group["matcher"] == "write_file|edit_file");
+        assert_eq!(gate.is_some(), expected);
+        if let Some(gate) = gate {
+            let handler = &gate["hooks"][0];
+            assert_eq!(handler["timeout"], 600);
+            let command = handler["command"].as_str().unwrap();
+            assert!(command.contains("custom-diff-review.sh' '--antigravity'"));
+            assert!(command.contains(workdir.path().to_str().unwrap()));
+        }
+    }
+}
+
+#[test]
+fn antigravity_hooks_keep_the_users_own_hooks_and_cleanup_removes_only_amfs() {
+    let workdir = TempDir::new().unwrap();
+    let agents = workdir.path().join(".agents");
+    std::fs::create_dir_all(&agents).unwrap();
+    std::fs::write(
+        agents.join("hooks.json"),
+        r#"{"lint":{"PostToolUse":[{"matcher":"write_file","hooks":[{"type":"command","command":"./lint.sh"}]}]}}"#,
+    )
+    .unwrap();
+
+    call_ensure_hooks_for(&workdir, VibeMode::Vibe, AgentKind::Antigravity, true);
+    let hooks = read_agy_hooks(workdir.path());
+    assert!(hooks.get("amf").is_some());
+    assert_eq!(hooks["lint"]["PostToolUse"][0]["matcher"], "write_file");
+
+    // Re-running replaces AMF's key rather than duplicating it.
+    call_ensure_hooks_for(&workdir, VibeMode::Vibe, AgentKind::Antigravity, true);
+    assert_eq!(read_agy_hooks(workdir.path()).as_object().unwrap().len(), 2);
+
+    cleanup_agent_injected_files(workdir.path(), &AgentKind::Antigravity);
+    let hooks = read_agy_hooks(workdir.path());
+    assert!(hooks.get("amf").is_none());
+    assert!(hooks.get("lint").is_some());
+}
+
+#[test]
+fn antigravity_cleanup_removes_a_hooks_file_amf_alone_wrote() {
+    let workdir = TempDir::new().unwrap();
+    call_ensure_hooks_for(&workdir, VibeMode::Vibe, AgentKind::Antigravity, true);
+    cleanup_agent_injected_files(workdir.path(), &AgentKind::Antigravity);
+    assert!(!workdir.path().join(".agents/hooks.json").exists());
+}
+
+#[test]
+fn antigravity_hooks_never_touch_a_committed_hooks_file() {
+    let repo = TempDir::new().unwrap();
+    git_in(repo.path(), &["init", "--quiet"]);
+    let agents = repo.path().join(".agents");
+    std::fs::create_dir_all(&agents).unwrap();
+    let team_hooks = r#"{"team":{"Stop":[{"type":"command","command":"./done.sh"}]}}"#;
+    std::fs::write(agents.join("hooks.json"), team_hooks).unwrap();
+    git_in(repo.path(), &["add", ".agents/hooks.json"]);
+
+    call_ensure_hooks_for(&repo, VibeMode::Vibe, AgentKind::Antigravity, true);
+    assert_eq!(
+        std::fs::read_to_string(agents.join("hooks.json")).unwrap(),
+        team_hooks
+    );
+}
+
+#[test]
+fn antigravity_hooks_file_amf_creates_stays_out_of_git_status() {
+    let repo = TempDir::new().unwrap();
+    git_in(repo.path(), &["init", "--quiet"]);
+    call_ensure_hooks_for(&repo, VibeMode::Vibe, AgentKind::Antigravity, true);
+    assert!(repo.path().join(".agents/hooks.json").exists());
+    let status = git_in(
+        repo.path(),
+        &["status", "--porcelain", "--untracked-files=all"],
+    );
+    assert!(
+        !status.contains("hooks.json"),
+        "AMF's hooks file shows in git status: {status}"
+    );
+}
+
+#[test]
+fn antigravity_hooks_leave_an_unparseable_file_alone() {
+    let workdir = TempDir::new().unwrap();
+    let agents = workdir.path().join(".agents");
+    std::fs::create_dir_all(&agents).unwrap();
+    std::fs::write(agents.join("hooks.json"), "{ not json").unwrap();
+    call_ensure_hooks_for(&workdir, VibeMode::Vibe, AgentKind::Antigravity, true);
+    assert_eq!(
+        std::fs::read_to_string(agents.join("hooks.json")).unwrap(),
+        "{ not json"
+    );
+}

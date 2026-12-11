@@ -344,7 +344,7 @@ implementer agents at once (see the WSL memory limits).
   - [ ] Site `harnesses.md` capability matrix and the Needs Attention
     fidelity table.
   - [ ] A feature note for the hooks.json and `--settings` invariants.
-  - [ ] CHANGELOG.
+  - [x] Document interactive Antigravity support in the unreleased changelog.
 
 Parallelization: Epic 1, then {Epic 2 + Epic 4} alongside Epic 3, then
 {Epic 5, Epic 6}. Epic 7 runs throughout.

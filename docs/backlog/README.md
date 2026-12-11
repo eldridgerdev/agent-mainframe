@@ -64,7 +64,7 @@ doc always says exactly what remains.
 ## Index
 
 - [Gemini / Antigravity harness integration](gemini-antigravity-integration-plan.md) —
-  _In progress: spike and Epic 1 done._ Adds Google's Antigravity CLI
+  _In progress: spike and Epics 1–2 done._ Adds Google's Antigravity CLI
   (`agy`, which serves Gemini 4 Neon) as an AMF harness. A measured spike
   against agy 1.5.27 found hooks that inherit AMF's environment, an exact
   question signal (`ask_question`), and per-session `--settings` for trust,

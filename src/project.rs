@@ -901,43 +901,6 @@ impl Feature {
         }
     }
 
-    /// Ensure the session with `session_id` has a `tmux_window` that does not
-    /// collide with any sibling session or any live tmux window matching
-    /// `is_occupied`. Updates `session.tmux_window` in place if needed and
-    /// returns the final window name.
-    pub fn ensure_unique_window_name_avoiding<F>(
-        &mut self,
-        session_id: &str,
-        is_occupied: F,
-    ) -> String
-    where
-        F: Fn(&str) -> bool,
-    {
-        let Some(idx) = self.sessions.iter().position(|s| s.id == session_id) else {
-            return String::new();
-        };
-        let current = self.sessions[idx].tmux_window.clone();
-        let sibling_uses = |candidate: &str, sessions: &[FeatureSession]| {
-            sessions
-                .iter()
-                .enumerate()
-                .any(|(i, s)| i != idx && s.tmux_window == candidate)
-        };
-        if !sibling_uses(&current, &self.sessions) && !is_occupied(&current) {
-            return current;
-        }
-        let prefix = Self::window_prefix(&self.sessions[idx].kind);
-        let mut n = 2usize;
-        loop {
-            let candidate = format!("{prefix}-{n}");
-            if !sibling_uses(&candidate, &self.sessions) && !is_occupied(&candidate) {
-                self.sessions[idx].tmux_window = candidate.clone();
-                return candidate;
-            }
-            n += 1;
-        }
-    }
-
     /// Create and append a new session of the given kind.
     pub fn add_session(&mut self, kind: SessionKind) -> &mut FeatureSession {
         let label = self.next_label(&kind);
@@ -2504,17 +2467,6 @@ mod tests {
             "antigravity-2"
         );
         assert_eq!(feat.next_label(&SessionKind::Antigravity), "Antigravity 2");
-    }
-
-    #[test]
-    fn ensure_unique_window_name_avoiding_skips_live_tmux_windows() {
-        let mut feat = make_feature();
-        let id = feat.add_session(SessionKind::Antigravity).id.clone();
-        let resolved = feat.ensure_unique_window_name_avoiding(&id, |name| {
-            matches!(name, "antigravity" | "antigravity-2")
-        });
-        assert_eq!(resolved, "antigravity-3");
-        assert_eq!(feat.sessions[0].tmux_window, "antigravity-3");
     }
 
     // ── VibeMode::cli_flags ───────────────────────────────────

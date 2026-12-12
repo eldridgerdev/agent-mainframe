@@ -12,6 +12,27 @@ are tagged.
 
 _No unreleased changes yet._
 
+## [v0.56.1] - 2026-12-12
+
+### Fixed
+
+- **Adding new Antigravity sessions no longer breaks existing ones.**
+  Creating another session on a feature now avoids reusing any tmux window
+  name or label already in use by another session, preventing ambiguous
+  duplicate tmux windows that broke both sessions.
+- **Stuck duplicate tmux windows can now be stopped and removed.** When
+  duplicate tmux window names already exist, stopping or deleting a session
+  now targets the window by ID instead of failing with an ambiguous-window
+  error.
+- **Automatic recovery for downgraded Antigravity tabs.** Existing
+  Antigravity tabs that were previously saved as Claude by pre-`v0.55.0`
+  AMF builds now automatically restore as Antigravity on load, showing
+  Antigravity usage and sidebar sections without manual database edits.
+
+### Migration
+
+- No migration is required.
+
 ## [v0.56.0] - 2026-12-11
 
 ### Added

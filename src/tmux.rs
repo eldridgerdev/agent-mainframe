@@ -1942,15 +1942,67 @@ impl TmuxManager {
     }
 
     /// Kill a single window in a tmux session.
+    ///
+    /// If tmux rejects the `session:window` name (for example when duplicate
+    /// windows share the same name and make the target ambiguous, or when the
+    /// window vanished concurrently), resolve exact `@id` window targets via
+    /// `list-windows` and kill one matching window by ID.
     pub fn kill_window(session: &str, window: &str) -> Result<()> {
         let target = format!("{}:{}", session, window);
-        Self::run(
+        match Self::run(
             &["kill-window", "-t", &target],
             "Failed to kill tmux window",
             "tmux kill-window failed",
-        )
+        ) {
+            Ok(()) => Ok(()),
+            Err(err) => {
+                let ids = Self::window_ids_for_name(session, window);
+                let Some(window_id) = ids.last() else {
+                    if !Self::window_exists(session, window) {
+                        return Ok(());
+                    }
+                    return Err(err);
+                };
+                Self::run(
+                    &["kill-window", "-t", window_id],
+                    "Failed to kill tmux window",
+                    "tmux kill-window failed",
+                )
+            }
+        }
     }
 
+    fn window_ids_for_name(session: &str, window: &str) -> Vec<String> {
+        let Ok(output) = Self::command()
+            .args([
+                "list-windows",
+                "-t",
+                session,
+                "-F",
+                "#{window_id}\t#{window_name}",
+            ])
+            .output()
+        else {
+            return Vec::new();
+        };
+        if !output.status.success() {
+            return Vec::new();
+        }
+        parse_window_ids_for_name(&String::from_utf8_lossy(&output.stdout), window)
+    }
+}
+
+fn parse_window_ids_for_name(raw: &str, window: &str) -> Vec<String> {
+    raw.lines()
+        .filter_map(|line| {
+            let (id, name) = line.split_once('\t')?;
+            let id = id.trim();
+            (name == window && !id.is_empty()).then(|| id.to_string())
+        })
+        .collect()
+}
+
+impl TmuxManager {
     /// List window names for a tmux session.
     /// Launch Claude Code in a specific window of a session
     pub fn launch_claude(
@@ -3533,5 +3585,19 @@ mod tests {
         assert_eq!(PaneTerminalModes::parse(""), None);
         assert_eq!(PaneTerminalModes::parse("1 2 0 0"), None);
         assert_eq!(PaneTerminalModes::parse("1 2 x 0 0"), None);
+    }
+
+    #[test]
+    fn parse_window_ids_for_name_finds_duplicate_window_ids() {
+        let raw = "@55\tantigravity\n@57\tantigravity\n@58\tantigravity-2\n";
+        assert_eq!(
+            super::parse_window_ids_for_name(raw, "antigravity"),
+            vec!["@55".to_string(), "@57".to_string()]
+        );
+        assert_eq!(
+            super::parse_window_ids_for_name(raw, "antigravity-2"),
+            vec!["@58".to_string()]
+        );
+        assert!(super::parse_window_ids_for_name(raw, "missing").is_empty());
     }
 }

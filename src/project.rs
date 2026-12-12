@@ -838,43 +838,37 @@ impl Feature {
         }
     }
 
-    /// Return the next label for a session of the given kind.
+    /// Return the next label for a session of the given kind, avoiding
+    /// collisions with labels already present on this feature.
     pub fn next_label(&self, kind: &SessionKind) -> String {
+        if *kind == SessionKind::Todos {
+            return "TODOs".to_string();
+        }
+        let prefix = match kind {
+            SessionKind::Claude => "Claude",
+            SessionKind::Opencode => "Opencode",
+            SessionKind::Codex => "Codex",
+            SessionKind::Pi => "Pi",
+            SessionKind::Antigravity => "Antigravity",
+            SessionKind::Terminal => "Terminal",
+            SessionKind::Nvim => "Nvim",
+            SessionKind::Vscode => "VSCode",
+            SessionKind::Custom => "Custom",
+            SessionKind::Todos => unreachable!(),
+        };
         let count = self.sessions.iter().filter(|s| s.kind == *kind).count();
-        match kind {
-            SessionKind::Claude => format!("Claude {}", count + 1),
-            SessionKind::Opencode => {
-                format!("Opencode {}", count + 1)
+        let mut n = count + 1;
+        loop {
+            let candidate = format!("{prefix} {n}");
+            if !self.sessions.iter().any(|s| s.label == candidate) {
+                return candidate;
             }
-            SessionKind::Codex => {
-                format!("Codex {}", count + 1)
-            }
-            SessionKind::Pi => {
-                format!("Pi {}", count + 1)
-            }
-            SessionKind::Antigravity => {
-                format!("Antigravity {}", count + 1)
-            }
-            SessionKind::Terminal => {
-                format!("Terminal {}", count + 1)
-            }
-            SessionKind::Nvim => {
-                format!("Nvim {}", count + 1)
-            }
-            SessionKind::Vscode => {
-                format!("VSCode {}", count + 1)
-            }
-            SessionKind::Custom => {
-                format!("Custom {}", count + 1)
-            }
-            SessionKind::Todos => "TODOs".to_string(),
+            n += 1;
         }
     }
 
-    /// Return the next tmux window name for a session of the
-    /// given kind, avoiding collisions with existing windows.
-    pub fn next_window_name(&self, kind: &SessionKind) -> String {
-        let prefix = match kind {
+    fn window_prefix(kind: &SessionKind) -> &'static str {
+        match kind {
             SessionKind::Claude => "claude",
             SessionKind::Opencode => "opencode",
             SessionKind::Codex => "codex",
@@ -885,12 +879,18 @@ impl Feature {
             SessionKind::Vscode => "vscode",
             SessionKind::Custom => "custom",
             SessionKind::Todos => "todos",
-        };
+        }
+    }
+
+    /// Return the next tmux window name for a session of the
+    /// given kind, avoiding collisions with any existing session window.
+    pub fn next_window_name(&self, kind: &SessionKind) -> String {
+        let prefix = Self::window_prefix(kind);
         let count = self.sessions.iter().filter(|s| s.kind == *kind).count();
-        if count == 0 {
+        if count == 0 && !self.sessions.iter().any(|s| s.tmux_window == prefix) {
             prefix.to_string()
         } else {
-            let mut n = count + 1;
+            let mut n = (count + 1).max(2);
             loop {
                 let candidate = format!("{}-{}", prefix, n);
                 if !self.sessions.iter().any(|s| s.tmux_window == candidate) {
@@ -2451,6 +2451,22 @@ mod tests {
             .push(make_feature_session(SessionKind::Claude, "claude-2"));
         // Should skip "claude-2" and return "claude-3"
         assert_eq!(feat.next_window_name(&SessionKind::Claude), "claude-3");
+    }
+
+    #[test]
+    fn next_window_name_avoids_collision_with_other_session_kind() {
+        let mut feat = make_feature();
+        // A legacy/downgraded session still owns the "antigravity" window name
+        // even though its kind is Claude.
+        let mut legacy = make_feature_session(SessionKind::Claude, "antigravity");
+        legacy.label = "Antigravity 1".into();
+        feat.sessions.push(legacy);
+
+        assert_eq!(
+            feat.next_window_name(&SessionKind::Antigravity),
+            "antigravity-2"
+        );
+        assert_eq!(feat.next_label(&SessionKind::Antigravity), "Antigravity 2");
     }
 
     // ── VibeMode::cli_flags ───────────────────────────────────

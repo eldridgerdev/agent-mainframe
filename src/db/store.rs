@@ -8,7 +8,7 @@ use crate::project::{
     ProjectStore, SessionBookmark, SessionKind, TodoSessionReference, TokenUsageSourceMatch,
     VibeMode,
 };
-use crate::token_tracking::TokenUsageSource;
+use crate::token_tracking::{TokenUsageProvider, TokenUsageSource};
 
 // ── enum ↔ str helpers ───────────────────────────────────────
 
@@ -398,7 +398,7 @@ fn load_sessions(conn: &Connection, feature_id: &str) -> Result<Vec<FeatureSessi
 
     let sessions = stmt
         .query_map(params![feature_id], |row| {
-            Ok(FeatureSession {
+            let mut session = FeatureSession {
                 id: row.get(0)?,
                 kind: kind_from_str(&row.get::<_, String>(1)?),
                 label: row.get(2)?,
@@ -425,11 +425,33 @@ fn load_sessions(conn: &Connection, feature_id: &str) -> Result<Vec<FeatureSessi
                 status_text: None,
                 token_usage: None,
                 stopped: row.get::<_, i64>(13)? != 0,
-            })
+            };
+            heal_downgraded_antigravity_session(&mut session);
+            Ok(session)
         })?
         .collect::<Result<Vec<_>, _>>()?;
 
     Ok(sessions)
+}
+
+/// Pre-v0.55.0 AMF builds did not know `"antigravity"` and silently mapped it
+/// to `SessionKind::Claude` (and `TokenUsageProvider::Claude`) when re-saving
+/// the shared `amf.db`. Recover those sessions on load so their sidebar,
+/// usage windows, and window-name collision checks treat them as Antigravity.
+fn heal_downgraded_antigravity_session(session: &mut FeatureSession) {
+    let is_antigravity_window = session.tmux_window == "antigravity"
+        || session
+            .tmux_window
+            .strip_prefix("antigravity-")
+            .is_some_and(|suffix| !suffix.is_empty() && suffix.chars().all(|c| c.is_ascii_digit()));
+    if session.kind == SessionKind::Claude && is_antigravity_window {
+        session.kind = SessionKind::Antigravity;
+        if let Some(source) = session.token_usage_source.as_mut()
+            && source.provider == TokenUsageProvider::Claude
+        {
+            source.provider = TokenUsageProvider::Antigravity;
+        }
+    }
 }
 
 // ── save ─────────────────────────────────────────────────────
@@ -1217,5 +1239,74 @@ mod tests {
         let loaded = db.load_store().unwrap();
         assert!(loaded.projects[0].containerized);
         assert!(!loaded.projects[1].containerized);
+    }
+
+    #[test]
+    fn load_heals_downgraded_antigravity_sessions_without_touching_claude_or_custom() {
+        let (_tmp, db) = open_temp_db();
+        let mut project = Project::new(
+            "demo".into(),
+            "/tmp/demo".into(),
+            true,
+            crate::project::AgentKind::Claude,
+        );
+        let mut feature = Feature::new_for_project(
+            "demo",
+            "feat".into(),
+            "feat".into(),
+            "/tmp/demo".into(),
+            false,
+            crate::project::VibeMode::Vibeless,
+            false,
+            false,
+            crate::project::AgentKind::Claude,
+            false,
+            false,
+        );
+        let mut downgraded = feature.add_session(SessionKind::Antigravity).clone();
+        downgraded.kind = SessionKind::Claude;
+        downgraded.token_usage_source = Some(TokenUsageSource {
+            provider: TokenUsageProvider::Claude,
+            id: "conv-agy-1".into(),
+        });
+        feature.sessions[0] = downgraded;
+
+        let normal_claude = feature.add_session(SessionKind::Claude).id.clone();
+        let custom = feature
+            .add_custom_session_named(
+                "Custom Agy".into(),
+                "antigravity-custom".into(),
+                Some("echo hi".into()),
+                None,
+                None,
+            )
+            .id
+            .clone();
+
+        project.features.push(feature);
+        let mut store = empty_store();
+        store.projects.push(project);
+        db.save_store(&store).unwrap();
+
+        let loaded = db.load_store().unwrap();
+        let sessions = &loaded.projects[0].features[0].sessions;
+        assert_eq!(sessions[0].kind, SessionKind::Antigravity);
+        assert_eq!(
+            sessions[0].token_usage_source.as_ref().map(|s| &s.provider),
+            Some(&TokenUsageProvider::Antigravity)
+        );
+        assert_eq!(
+            sessions[0]
+                .token_usage_source
+                .as_ref()
+                .map(|s| s.id.as_str()),
+            Some("conv-agy-1")
+        );
+
+        let claude_row = sessions.iter().find(|s| s.id == normal_claude).unwrap();
+        assert_eq!(claude_row.kind, SessionKind::Claude);
+
+        let custom_row = sessions.iter().find(|s| s.id == custom).unwrap();
+        assert_eq!(custom_row.kind, SessionKind::Custom);
     }
 }

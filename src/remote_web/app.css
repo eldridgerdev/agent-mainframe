@@ -736,8 +736,9 @@ html.overlay .view.session { padding: 4px; gap: 4px; }
 html.overlay .session-bar { flex-wrap: nowrap; }
 html.overlay .session-tools { display: none; }
 html.overlay .segmented { flex: none; padding: 2px; }
-.overlay-menu-wrap { display: none; }
-html.overlay .overlay-menu-wrap { display: block; position: relative; flex: none; }
+/* The menu shows everywhere; on the phone it holds text size and Read aloud. */
+.overlay-menu-wrap { display: block; position: relative; flex: none; margin-left: auto; }
+#overlay-menu-btn { font-size: 18px; line-height: 1; padding: 6px 12px; }
 html.overlay #overlay-menu-btn { min-height: 28px; min-width: 34px; padding: 0 8px; font-size: 18px; line-height: 1; }
 /* The menu follows the text size (--brief-font, set by A−/A+), and scrolls
    inside a small window rather than running off it. */
@@ -787,8 +788,15 @@ html.overlay #overlay-menu-btn { min-height: 28px; min-width: 34px; padding: 0 8
   border: 1px solid var(--border);
   border-radius: 7px;
   padding: 0.2em 0.5em;
-  color-scheme: dark;
 }
+html.overlay .om-field select { color-scheme: dark; }
+/* Phone: finger-sized entries, and 16px or more so iOS doesn't zoom in on a
+   dropdown. */
+html:not(.overlay) .overlay-menu {
+  font-size: max(16px, calc(var(--brief-font, 17px) * 0.87));
+}
+html:not(.overlay) .overlay-menu button,
+html:not(.overlay) .om-field select { min-height: 44px; }
 .menu-size { display: flex; align-items: center; gap: 4px; padding: 0.2em 0.3em 0.2em 0.8em; font-size: inherit; color: var(--muted); }
 .menu-size span { flex: 1; }
 .menu-size button { min-height: 2.2em; min-width: 2.6em; text-align: center; padding: 0.1em 0.4em; background: var(--surface); }

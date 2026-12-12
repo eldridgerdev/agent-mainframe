@@ -198,7 +198,8 @@ the ones running. Build and setup are in [`overlay/README.md`](../overlay/README
 
 *Experimental.*
 
-The overlay's **Read aloud** speaks briefs with the system voices by default.
+**Read aloud**, in the session's `⋯` menu on the phone and in the overlay,
+speaks briefs with the device's own voices by default.
 For a much more natural voice, AMF can install and run
 [Kokoro](https://github.com/thewh1teagle/kokoro-onnx) for you: a free neural
 text-to-speech model that runs on the CPU, on the computer running AMF, with
@@ -207,7 +208,7 @@ nothing sent anywhere.
 The natural voice is **opt-in**: nothing is downloaded or started until you
 switch it on, and the choice is saved per device.
 
-1. In the overlay's `⋯` menu, open **Read aloud ›** and pick when to read
+1. In a session's `⋯` menu, open **Read aloud ›** and pick when to read
    (anything but Off).
 2. Click **Natural voice: Off**. The first time, AMF asks before downloading
    about 350 MB, then sets up a Python environment in
@@ -215,7 +216,7 @@ switch it on, and the choice is saved per device.
    loads. The menu shows the progress. It needs `python3` with `venv`
    (Debian/Ubuntu: `sudo apt install python3-venv`); if a step fails, the menu
    says which and how to fix it.
-3. That's all. When it's ready the overlay says so, and the Voice
+3. That's all. When it's ready AMF Remote says so, and the Voice
    dropdown lists Kokoro's voices. Click **Natural voice: On** to turn it off
    again, which also stops the service; the files stay for next time.
 
@@ -226,8 +227,9 @@ crashes. The model takes about 500 MB of memory while it runs and a few
 seconds to load, so the first brief after a long break is read with the
 system voice while it starts. The first sentence of a brief starts playing
 while the rest are made (a Ryzen 9 6900HS made a 4.7 s sentence in about 2 s).
-If the service stops answering, the overlay says so and falls back to the
-system voice.
+If the service stops answering, AMF Remote says so and falls back to the
+device's voice. On a phone the audio is made on the computer running AMF
+and played on the phone.
 
 To run the service yourself instead (or use another engine), start
 `scripts/tts/kokoro-tts.py --serve` (after `scripts/tts/setup-kokoro.sh`) and

@@ -30,18 +30,25 @@ starts the server and `Ctrl+Space Q` shows the pairing QR code.
   sentence and the word within it is estimated from playback position
   (`wordTimeline`: syllables plus pauses). **Read** replays, **Stop** ends; `window.amfToggleRead()` does either, for
   the overlay app's read hotkey.
-- **Overlay menu.** In overlay mode the session toolbar folds Prompts,
+- **Session menu.** In overlay mode the session toolbar folds Prompts,
   History, Wrap and text size into one `⋯` menu (its entries click the real,
   hidden buttons), with a **Read aloud ›** submenu (`#om-main` / `#om-speech`
   panes) for the speech settings. Text size sets `--brief-font`
   (`amf-remote-brief-font`) and the terminal font together; the brief, reply
   box and menu all follow it, and only a size the person picked is applied.
+  On the phone the menu is there too but `renderOverlayMenu` hides the
+  entries the toolbar already has (Prompts, History, Wrap, Refresh, layout):
+  its Text size sets only `--brief-font` (default 17px there, 15px in the
+  overlay), and entries are 44px tall with 16px+ text so iOS doesn't zoom.
   The voice `<select>` is rebuilt only when its choices change, so a redraw
   doesn't close an open dropdown.
 - **Read aloud.** The overlay menu can speak each new brief with the
   browser's `speechSynthesis` (off / when the feature needs attention /
   always), keyed on `needs_attention` from the status feed and never the
-  same text twice. Settings: `amf-remote-speak`, `-speak-rate`,
+  same text twice. Phones play sound only from a tap, so `unlockAudio` speaks
+  an empty utterance and plays a silent clip on the first `click`/`touchend`/
+  `keydown` while read-aloud is on (not before, or iOS pauses the person's
+  music); every clip then reuses that one `<audio>` element. Settings: `amf-remote-speak`, `-speak-rate`,
   `-speak-voice`.
 - **Natural voice.** Opt-in per device (`amf-remote-natural`; a service from
   `remote_tts_url` counts as chosen), so nothing installs or starts until the

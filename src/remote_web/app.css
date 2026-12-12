@@ -216,6 +216,7 @@ button.icon {
 .row-between { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .section-head { margin: 24px 0 10px; }
 .section-head h2 { margin: 0; }
+.head-actions { display: flex; gap: 8px; }
 .feature-card .row-between { flex-wrap: wrap; justify-content: flex-start; gap: 6px 10px; }
 .actions { display: flex; gap: 8px; margin-top: 8px; }
 .actions > button { flex: 1; }

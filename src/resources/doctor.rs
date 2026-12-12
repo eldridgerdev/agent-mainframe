@@ -141,7 +141,21 @@ pub struct Inputs<'a> {
     pub tailscale: &'a TailscaleStatus,
     /// Phones paired with AMF Remote and not revoked.
     pub paired_devices: usize,
+    /// The interface carrying the default route and its MTU, when known.
+    pub uplink: Option<Uplink>,
 }
+
+/// The network interface Tailscale's encrypted packets leave by.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Uplink {
+    pub interface: String,
+    pub mtu: u32,
+}
+
+/// The largest packet Tailscale sends between peers: its 1280-byte tunnel
+/// MTU plus WireGuard, UDP and IPv6 headers. A smaller link MTU silently
+/// drops the big packets while pings and small requests still work.
+const TAILSCALE_WIRE_MTU: u32 = 1360;
 
 /// Run every check.
 pub fn diagnose(inputs: &Inputs<'_>) -> Report {
@@ -156,6 +170,7 @@ pub fn diagnose(inputs: &Inputs<'_>) -> Report {
     findings.push(check_stale_editors(inputs));
     findings.push(check_legacy_project_config(inputs));
     findings.push(check_remote_access(inputs));
+    findings.extend(check_uplink_mtu(inputs));
     Report { findings }
 }
 
@@ -668,6 +683,70 @@ fn isolated_finding(url: &str) -> Finding {
     ))
 }
 
+/// Only while Tailscale serves AMF Remote: a link too small for Tailscale's
+/// packets lets the phone connect and ping, then stalls the HTTPS handshake
+/// (the certificate doesn't fit), which the reachability check can't see
+/// because it runs from this computer. WSL2's `eth0` inherits the Windows
+/// Tailscale adapter's 1280, which is the usual way to get here.
+fn check_uplink_mtu(inputs: &Inputs<'_>) -> Option<Finding> {
+    const ID: &str = "remote-mtu";
+    let TailscaleStatus::Running(node) = inputs.tailscale else {
+        return None;
+    };
+    node.serve_url.as_ref()?;
+    let Uplink { interface, mtu } = inputs.uplink.as_ref()?;
+    if *mtu >= TAILSCALE_WIRE_MTU {
+        return Some(Finding::new(
+            ID,
+            Severity::Ok,
+            format!("{interface} MTU {mtu} fits Tailscale's packets"),
+        ));
+    }
+    let finding = Finding::new(
+        ID,
+        Severity::Warn,
+        format!("{interface} MTU {mtu} is below the {TAILSCALE_WIRE_MTU} Tailscale needs"),
+    )
+    .with_detail(vec![
+        "the phone can connect and ping, but HTTPS to AMF Remote stalls \
+         (\"Could not reach AMF\", or a page that never loads)"
+            .to_string(),
+    ]);
+    Some(if inputs.is_wsl {
+        finding.with_advice(format!(
+            "run `sudo ip link set dev {interface} mtu 1500`; to keep it across WSL restarts, \
+             add `command = ip link set dev {interface} mtu 1500` under [boot] in /etc/wsl.conf"
+        ))
+    } else {
+        finding.with_advice(format!(
+            "raise {interface}'s MTU to at least {TAILSCALE_WIRE_MTU} (usually 1500)"
+        ))
+    })
+}
+
+/// The default-route interface and its MTU, from `/proc` and `/sys`.
+/// Linux only; `None` elsewhere or when there is no default route.
+pub fn probe_uplink() -> Option<Uplink> {
+    let routes = std::fs::read_to_string("/proc/net/route").ok()?;
+    let interface = default_route_interface(&routes)?;
+    let mtu = std::fs::read_to_string(format!("/sys/class/net/{interface}/mtu"))
+        .ok()?
+        .trim()
+        .parse()
+        .ok()?;
+    Some(Uplink { interface, mtu })
+}
+
+/// The interface of the first IPv4 default route (destination and mask
+/// `00000000`) in `/proc/net/route`, skipping the header line.
+fn default_route_interface(routes: &str) -> Option<String> {
+    routes.lines().skip(1).find_map(|line| {
+        let fields: Vec<&str> = line.split_whitespace().collect();
+        (fields.len() > 7 && fields[1] == "00000000" && fields[7] == "00000000")
+            .then(|| fields[0].to_string())
+    })
+}
+
 pub fn detect_wsl() -> bool {
     std::fs::read_to_string("/proc/sys/kernel/osrelease")
         .map(|release| {
@@ -786,6 +865,7 @@ mod tests {
         is_wsl: bool,
         tailscale: TailscaleStatus,
         paired_devices: usize,
+        uplink: Option<Uplink>,
     }
 
     impl Fixture {
@@ -801,6 +881,7 @@ mod tests {
                 is_wsl: false,
                 tailscale: TailscaleStatus::NotInstalled,
                 paired_devices: 0,
+                uplink: None,
             }
         }
 
@@ -817,6 +898,7 @@ mod tests {
                 pid_alive: alive,
                 tailscale: &self.tailscale,
                 paired_devices: self.paired_devices,
+                uplink: self.uplink.clone(),
             })
         }
     }
@@ -1063,6 +1145,81 @@ mod tests {
             serve_url: serve.map(str::to_string),
             peers: 1,
         })
+    }
+
+    fn uplink(mtu: u32) -> Option<Uplink> {
+        Some(Uplink {
+            interface: "eth0".into(),
+            mtu,
+        })
+    }
+
+    #[test]
+    fn uplink_mtu_is_only_checked_while_tailscale_serves_amf() {
+        let mut fixture = Fixture::new();
+        fixture.uplink = uplink(1280);
+        assert!(
+            fixture
+                .run(&|_| false)
+                .findings
+                .iter()
+                .all(|f| f.id != "remote-mtu")
+        );
+
+        fixture.tailscale = tailnet(true, None, true);
+        assert!(
+            fixture
+                .run(&|_| false)
+                .findings
+                .iter()
+                .all(|f| f.id != "remote-mtu")
+        );
+
+        fixture.tailscale = tailnet(true, Some("https://pc.tail1.ts.net"), true);
+        fixture.uplink = None;
+        assert!(
+            fixture
+                .run(&|_| false)
+                .findings
+                .iter()
+                .all(|f| f.id != "remote-mtu")
+        );
+    }
+
+    #[test]
+    fn warns_when_the_uplink_mtu_is_too_small_for_tailscale() {
+        let mut fixture = Fixture::new();
+        fixture.tailscale = tailnet(true, Some("https://pc.tail1.ts.net"), true);
+
+        fixture.uplink = uplink(1500);
+        assert_eq!(
+            finding(&fixture.run(&|_| false), "remote-mtu").severity,
+            Severity::Ok
+        );
+        fixture.uplink = uplink(1360);
+        assert_eq!(
+            finding(&fixture.run(&|_| false), "remote-mtu").severity,
+            Severity::Ok
+        );
+
+        fixture.uplink = uplink(1280);
+        let plain = finding(&fixture.run(&|_| false), "remote-mtu").clone();
+        assert_eq!(plain.severity, Severity::Warn);
+        assert!(plain.summary.contains("eth0 MTU 1280"));
+        assert!(!plain.advice.unwrap().contains("wsl.conf"));
+
+        fixture.is_wsl = true;
+        let wsl = finding(&fixture.run(&|_| false), "remote-mtu").clone();
+        assert!(wsl.advice.unwrap().contains("/etc/wsl.conf"));
+    }
+
+    #[test]
+    fn finds_the_default_route_interface() {
+        let routes = "Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\t\tMTU\tWindow\tIRTT\n\
+            docker0\t000011AC\t00000000\t0001\t0\t0\t0\t0000FFFF\t0\t0\t0\n\
+            eth0\t00000000\t01F01EAC\t0003\t0\t0\t0\t00000000\t0\t0\t0\n";
+        assert_eq!(default_route_interface(routes).as_deref(), Some("eth0"));
+        assert_eq!(default_route_interface("Iface\tDestination\n"), None);
     }
 
     #[test]

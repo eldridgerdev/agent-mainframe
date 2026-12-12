@@ -57,6 +57,10 @@
 
     <!-- Home: attention first, then every feature by project. -->
     <section id="view-home" class="view" hidden>
+      <div id="paired-note" class="card push" role="status" hidden>
+        <span>Paired. AMF Remote is installed on this device and is paired too: open it from your home screen.</span>
+        <button id="paired-note-dismiss" type="button" class="secondary small">OK</button>
+      </div>
       <div id="push" class="card push" hidden>
         <span id="push-state"></span>
         <button id="push-enable" hidden>Turn on notifications</button>
@@ -72,7 +76,10 @@
       <ul id="attention" class="list"></ul>
       <div class="row-between section-head">
         <h2>Features</h2>
-        <button id="new-feature" class="secondary small">+ New</button>
+        <div class="head-actions">
+          <button id="hide-stopped" type="button" class="secondary small" aria-pressed="false">Hide stopped</button>
+          <button id="new-feature" class="secondary small">+ New</button>
+        </div>
       </div>
       <div id="projects"></div>
       <p id="status-empty" class="muted" hidden>No features yet.</p>

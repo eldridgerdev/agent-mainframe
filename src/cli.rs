@@ -1182,6 +1182,7 @@ fn run_doctor(json: bool) -> Result<()> {
         pid_alive: &doctor::pid_alive,
         tailscale: &tailscale,
         paired_devices,
+        uplink: doctor::probe_uplink(),
     });
 
     if json {

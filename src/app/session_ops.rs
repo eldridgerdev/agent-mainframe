@@ -1257,13 +1257,23 @@ impl App {
 
         let workdir = feature.workdir.clone();
         let tmux_session = feature.tmux_session.clone();
-        let session = match label {
+        let tmux = self.tmux.as_ref();
+        let session_id = match label {
             Some(label) => feature.add_session_named(SessionKind::Terminal, label),
             None => feature.add_session(SessionKind::Terminal),
-        };
-        let session_record = session.clone();
-        let window = session_record.tmux_window.clone();
-        let label = session.label.clone();
+        }
+        .id
+        .clone();
+        let window = feature.ensure_unique_window_name_avoiding(&session_id, |name| {
+            tmux.window_exists(&tmux_session, name)
+        });
+        let session_record = feature
+            .sessions
+            .iter()
+            .find(|s| s.id == session_id)
+            .cloned()
+            .expect("newly added session must exist");
+        let label = session_record.label.clone();
 
         if let Err(error) = Self::create_session_window_for_viewport(
             self.tmux.as_ref(),
@@ -1317,13 +1327,23 @@ impl App {
 
         let workdir = feature.workdir.clone();
         let tmux_session = feature.tmux_session.clone();
-        let session = match label {
+        let tmux = self.tmux.as_ref();
+        let session_id = match label {
             Some(label) => feature.add_session_named(SessionKind::Nvim, label),
             None => feature.add_session(SessionKind::Nvim),
-        };
-        let session_record = session.clone();
-        let window = session_record.tmux_window.clone();
-        let label = session.label.clone();
+        }
+        .id
+        .clone();
+        let window = feature.ensure_unique_window_name_avoiding(&session_id, |name| {
+            tmux.window_exists(&tmux_session, name)
+        });
+        let session_record = feature
+            .sessions
+            .iter()
+            .find(|s| s.id == session_id)
+            .cloned()
+            .expect("newly added session must exist");
+        let label = session_record.label.clone();
 
         if let Err(error) = Self::create_session_window_for_viewport(
             self.tmux.as_ref(),
@@ -1607,13 +1627,22 @@ impl App {
         });
         ensure_notification_hooks(&workdir, &repo, &mode, &agent, feature.is_worktree);
         ensure_feature_review_instructions(&workdir, feature, containerized);
-        let session = match label {
+        let tmux = self.tmux.as_ref();
+        let session_id = match label {
             Some(label) => feature.add_session_named(kind.clone(), label),
             None => feature.add_session(kind.clone()),
-        };
-        let session_id = session.id.clone();
-        let window = session.tmux_window.clone();
-        let label = session.label.clone();
+        }
+        .id
+        .clone();
+        let window = feature.ensure_unique_window_name_avoiding(&session_id, |name| {
+            tmux.window_exists(&tmux_session, name)
+        });
+        let label = feature
+            .sessions
+            .iter()
+            .find(|s| s.id == session_id)
+            .map(|s| s.label.clone())
+            .expect("newly added session must exist");
 
         feature.collapsed = false;
         let si = feature.sessions.len() - 1;
@@ -1790,11 +1819,21 @@ impl App {
         ensure_notification_hooks(&workdir, &repo, &mode, &agent, feature.is_worktree);
         ensure_feature_review_instructions(&workdir, feature, containerized);
 
+        let tmux = self.tmux.as_ref();
         let feature_id = feature.id.clone();
-        let session = feature.add_session_named(kind.clone(), label.to_string());
-        let session_record = session.clone();
-        let session_id = session.id.clone();
-        let window = session.tmux_window.clone();
+        let session_id = feature
+            .add_session_named(kind.clone(), label.to_string())
+            .id
+            .clone();
+        let window = feature.ensure_unique_window_name_avoiding(&session_id, |name| {
+            tmux.window_exists(&tmux_session, name)
+        });
+        let session_record = feature
+            .sessions
+            .iter()
+            .find(|s| s.id == session_id)
+            .cloned()
+            .expect("newly added session must exist");
         feature.collapsed = false;
         let si = feature.sessions.len() - 1;
 

@@ -55,9 +55,7 @@ pub struct LearningPromptContext {
     pub question: String,
     pub intent: LearningQaIntent,
     pub level: LearningLevel,
-    /// What the run may look at. Set by `learning_enqueue` from the mode that
-    /// will actually be dispatched, so the prompt and the row's label can't
-    /// disagree about whether the repository was read.
+    /// The effective mode shared by the prompt, stored row and dispatch.
     pub run_mode: crate::app::LearningRunMode,
     /// Oldest first. Trimmed to [`MAX_FOLLOW_UP_DEPTH`] by the builder.
     pub ancestors: Vec<ParentTurn>,
@@ -135,7 +133,10 @@ pub fn learning_prompt_context_tokens(
         .with("question", ctx.question.trim())
         .with("intent_instructions", intent_instructions(ctx.intent))
         .with("level_instructions", level_instructions(ctx.level))
-        .with("run_mode_instructions", run_mode_instructions(ctx.run_mode))
+        .with(
+            "run_mode_instructions",
+            run_mode_instructions(ctx.run_mode, ctx.anchor),
+        )
 }
 
 /// The full built-in Learning Mode prompt for one question. A thin wrapper
@@ -164,7 +165,10 @@ pub fn build_prompt(ctx: &LearningPromptContext) -> String {
 /// answer to name what was read, which is also what makes the two answers
 /// comparable. The no-tools text is the mirror image: say what you cannot see
 /// rather than filling it in.
-pub fn run_mode_instructions(mode: crate::app::LearningRunMode) -> &'static str {
+fn run_mode_instructions(
+    mode: crate::app::LearningRunMode,
+    anchor: LearningAnchor,
+) -> &'static str {
     match mode {
         crate::app::LearningRunMode::NoTools => {
             "You are answering from what is quoted above and nothing else — you \
@@ -173,6 +177,17 @@ pub fn run_mode_instructions(mode: crate::app::LearningRunMode) -> &'static str 
              or command output you cannot see here. Where the answer depends on \
              code that is not shown, say so plainly and name the file you would \
              need to read.\n"
+        }
+        crate::app::LearningRunMode::DeepDive if anchor == LearningAnchor::Project => {
+            "You have read-only access to this repository. Inspect the project tree, \
+             README and relevant manifests or scripts where available. Follow the \
+             question into the actual source and tests. Cite the paths and symbols \
+             you checked so the reader can follow along. For a tour, trace one \
+             concrete example from its entry point to an observable result. \
+             For usage instructions, cite documented commands, where to run them, \
+             prerequisites and how to recognize success. Do not run project commands \
+             or change files. If evidence is missing or conflicts, say so instead of \
+             guessing or claiming you ran anything.\n"
         }
         crate::app::LearningRunMode::DeepDive => {
             "You have read-only access to this repository, and this answer is \
@@ -392,9 +407,7 @@ impl App {
             question: question.to_string(),
             intent,
             level: state.level,
-            // Provisional: `learning_enqueue` overwrites it with the mode that
-            // is actually dispatched, once `effective_for` has had its say.
-            run_mode: crate::app::LearningRunMode::NoTools,
+            run_mode: crate::app::LearningRunMode::for_question(anchor, &state.harness),
             ancestors,
         })
     }
@@ -497,12 +510,7 @@ impl App {
         let ancestors = self.learning_ancestor_turns(parent_qa_id.as_deref());
         let ctx =
             self.learning_prompt_context_at(&question, intent, ancestors, captured.as_ref())?;
-        self.learning_enqueue(
-            ctx,
-            parent_qa_id,
-            crate::app::LearningRunMode::NoTools,
-            None,
-        )
+        self.learning_enqueue(ctx, parent_qa_id, None)
     }
 }
 
@@ -515,21 +523,14 @@ impl App {
     /// converse (see [`LearningQa::deep_dive_of`]).
     pub(super) fn learning_enqueue(
         &mut self,
-        mut ctx: LearningPromptContext,
+        ctx: LearningPromptContext,
         parent_qa_id: Option<String>,
-        run_mode: crate::app::LearningRunMode,
         deep_dive_of: Option<String>,
     ) -> Option<String> {
         let AppMode::Learning(state) = &mut self.mode else {
             return None;
         };
-        // Recorded as what will actually run: a harness with no no-tools mode
-        // is a deep dive whatever was asked for (see `effective_for`).
-        let run_mode = run_mode.effective_for(&state.harness);
-        // The prompt is written for the run that will happen, not the one that
-        // was asked for, so a downgraded row can't be told to answer from the
-        // excerpt alone while its label says it read the repository.
-        ctx.run_mode = run_mode;
+        let run_mode = ctx.run_mode;
         let qa = LearningQa {
             id: uuid::Uuid::new_v4().to_string(),
             session_id: state.session_id.clone(),
@@ -683,12 +684,7 @@ impl App {
             state.error = None;
             state.answer_open = false;
         }
-        self.learning_enqueue(
-            ctx,
-            Some(origin.id.clone()),
-            crate::app::LearningRunMode::DeepDive,
-            Some(origin.id.clone()),
-        )
+        self.learning_enqueue(ctx, Some(origin.id.clone()), Some(origin.id))
     }
 }
 
@@ -1127,11 +1123,17 @@ pub struct StarterQuestion {
     pub scope: StarterScope,
 }
 
-/// The v1 preset list. Written for someone reading code they didn't write;
-/// see the plan's "the starter-question list is a guess".
+/// Shared by the tour shortcut in both readers and the starter picker.
+pub(crate) const PROJECT_TOUR: &str = "Give me a short tour. What does this project do, how can I try it, and where can I follow one example in the code?";
+
 pub const STARTER_QUESTIONS: &[StarterQuestion] = &[
     StarterQuestion {
-        text: "Give me a tour of this project — what is it, and where does execution start?",
+        text: PROJECT_TOUR,
+        intent: LearningQaIntent::Explain,
+        scope: StarterScope::Project,
+    },
+    StarterQuestion {
+        text: "How do I run this project locally and check that it works?",
         intent: LearningQaIntent::Explain,
         scope: StarterScope::Project,
     },
@@ -1198,6 +1200,17 @@ pub fn starter_questions_for(anchor: LearningAnchor) -> Vec<usize> {
 }
 
 impl App {
+    /// Preview the tour in the normal editor. Only submission starts a run.
+    pub fn learning_open_tour(&mut self) {
+        self.learning_select_project();
+        self.learning_open_question(LearningQaIntent::Explain, None);
+        if let AppMode::Learning(state) = &mut self.mode
+            && let Some(q) = &mut state.question
+        {
+            q.editor = crate::editor::TextEditor::new(PROJECT_TOUR.into());
+        }
+    }
+
     /// Open the question prompt for `intent`, capturing the anchor as it
     /// stands so browsing can't move it under the user.
     pub fn learning_open_question(
@@ -1333,7 +1346,18 @@ impl App {
             state.question = None;
             state.starter_picker = None;
         }
-        self.learning_ask_at(&text, intent, parent, captured)
+        let id = self.learning_ask_at(&text, intent, parent, captured)?;
+        // After a tour, Enter should read the answer instead of opening a
+        // second tour draft. Leave file readers where they were.
+        if let AppMode::Learning(state) = &mut self.mode
+            && matches!(
+                state.selected_entry(),
+                Some(crate::app::LearningListEntry::ProjectTour)
+            )
+        {
+            state.focus = crate::app::LearningFocus::Qa;
+        }
+        Some(id)
     }
 }
 

@@ -31,6 +31,7 @@ pub struct LearningAnswerView {
     pub question: String,
     pub answer: Option<String>,
     pub anchor: String,
+    pub is_project: bool,
     pub status: String,
     pub intent: String,
     pub run_mode: String,
@@ -87,6 +88,8 @@ pub struct LearningView {
     pub syntax: Option<crate::gui_syntax::SyntaxInfo>,
     pub content_error: Option<String>,
     pub anchor: String,
+    pub is_project: bool,
+    pub tour_question: &'static str,
     /// 1-based inclusive rows of `content` the anchor covers, for a line or
     /// hunk anchor.
     pub selection: Option<(usize, usize)>,
@@ -334,7 +337,11 @@ pub fn snapshot(gui: &mut GuiHandle) -> GuiResult<Option<LearningView>> {
                 }
                 .into(),
                 depth: e.depth(),
-                expanded: matches!(e, LearningListEntry::Dir { expanded: true, .. }),
+                expanded: match e {
+                    LearningListEntry::StartHereHeader => !s.start_here_collapsed,
+                    LearningListEntry::Dir { expanded, .. } => *expanded,
+                    _ => false,
+                },
             })
             .collect(),
         selected_key: s.selected_entry().map(entry_key),
@@ -367,6 +374,8 @@ pub fn snapshot(gui: &mut GuiHandle) -> GuiResult<Option<LearningView>> {
         syntax,
         content_error: s.content_error.clone(),
         anchor: s.anchor.describe(s.content_path.as_deref()),
+        is_project: s.anchor == LearningAnchor::Project,
+        tour_question: crate::app::learning::PROJECT_TOUR,
         selection,
         hunks,
         starters,
@@ -387,9 +396,10 @@ pub fn snapshot(gui: &mut GuiHandle) -> GuiResult<Option<LearningView>> {
                 question: q.question.clone(),
                 answer: q.answer.clone(),
                 anchor: q.anchor.describe(q.file_path.as_deref()),
+                is_project: q.anchor == LearningAnchor::Project,
                 status: q.status.as_str().into(),
                 intent: q.intent.as_str().into(),
-                run_mode: q.run_mode.description().into(),
+                run_mode: q.run_description().into(),
                 harness: q.harness.clone(),
                 error: q.error.clone(),
                 drift: s
@@ -924,6 +934,41 @@ mod tests {
                 result: Ok("An explanation.".into()),
             })
             .unwrap();
+    }
+
+    #[test]
+    fn the_tour_is_an_editable_project_question_and_survives_refresh() {
+        let (_dir, mut gui, target) = fixture(MockTmuxOps::new());
+        let view = begin(&mut gui, target).unwrap();
+        assert!(view.is_project);
+        assert!(view.entries[0].expanded);
+        assert_eq!(view.selected_key.as_deref(), Some("project"));
+        assert_eq!(view.starters[0].text, view.tour_question);
+        assert!(view.qa.is_empty());
+        let view = ask(&mut gui, &view);
+        assert!(view.qa[0].is_project);
+        assert_eq!(view.qa[0].run_mode, "read the repo");
+        let view = apply(&mut gui, &view, LearningAction::Refresh);
+        assert_eq!(view.selected_key.as_deref(), Some("project"));
+        let view = apply(
+            &mut gui,
+            &view,
+            LearningAction::SelectEntry {
+                key: "file:README.md".into(),
+            },
+        );
+        assert!(!view.is_project);
+        let view = ask(&mut gui, &view);
+        assert_eq!(view.qa[1].run_mode, "this file only");
+        let view = apply(
+            &mut gui,
+            &view,
+            LearningAction::SelectEntry {
+                key: "project".into(),
+            },
+        );
+        assert!(view.is_project);
+        assert_eq!(view.qa.len(), 2);
     }
 
     #[test]

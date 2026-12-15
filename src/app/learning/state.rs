@@ -317,6 +317,15 @@ pub enum LearningRunMode {
 
 #[allow(dead_code)]
 impl LearningRunMode {
+    /// Project questions have no excerpt. Use the same read-only run as a
+    /// deep dive, including when a follow-up inherits the project anchor.
+    pub fn for_question(anchor: LearningAnchor, harness: &AgentKind) -> Self {
+        match anchor {
+            LearningAnchor::Project => Self::DeepDive,
+            _ => Self::NoTools.effective_for(harness),
+        }
+    }
+
     /// Stable string stored in `learning_qa.run_mode`.
     pub fn as_str(self) -> &'static str {
         match self {
@@ -471,6 +480,14 @@ pub struct LearningQa {
 }
 
 impl LearningQa {
+    pub fn run_description(&self) -> &'static str {
+        match (self.anchor, self.run_mode) {
+            // Stored tours from before project questions had repository access.
+            (LearningAnchor::Project, LearningRunMode::NoTools) => "no repository access",
+            _ => self.run_mode.description(),
+        }
+    }
+
     /// The row this one stands in for, when it is a deep dive threaded under
     /// the answer it re-derived.
     ///
@@ -499,7 +516,7 @@ pub struct LearningSession {
     pub title: String,
     pub harness: AgentKind,
     pub level: LearningLevel,
-    /// False until the first-open help overlay has been shown once.
+    /// False until the first-visit introduction has been shown once.
     pub onboarding_seen: bool,
     pub created_at: String,
     pub updated_at: String,
@@ -509,8 +526,7 @@ pub struct LearningSession {
 #[allow(dead_code)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LearningListGroup {
-    /// The pinned orientation group shown at the top of repo-tree scope until
-    /// the project has some Q&A history.
+    /// The pinned orientation group at the top of repo-tree scope.
     StartHere,
     /// The ordinary file list.
     Files,
@@ -768,8 +784,9 @@ pub struct LearningViewState {
     pub level: LearningLevel,
     /// `learning_sessions.id` backing this overlay.
     pub session_id: String,
-    /// True while the `?` help overlay is open (also shown automatically on
-    /// first open, per `onboarding_seen`).
+    /// One-time welcome, recorded by the existing onboarding flag.
+    pub intro_open: bool,
+    /// True while the full `?` key reference is open.
     pub help_open: bool,
     pub help_scroll: usize,
     /// Transient error banner (file load, DB, run dispatch).

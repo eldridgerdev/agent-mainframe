@@ -7,7 +7,8 @@ A read-only code reader with an agent attached, for someone who did
 not write the code in front of them. Built for a newcomer: nothing in
 the mode mutates the repository, a blank prompt is never the only
 option, and answers are pitched at a first-time reader by default. See
-`docs/backlog/learning-mode-plan.md` for the full rationale.
+`docs/backlog/learning-mode-plan.md` for the original rationale and the
+[improvement roadmap](../../backlog/learning-mode-improvements.md) for current priorities.
 
 - **Surface:** `AppMode::Learning(Box<LearningViewState>)`, opened with
   `K` on the dashboard (`open_learning_mode_for_selection` — a project
@@ -19,15 +20,22 @@ option, and answers are pitched at a first-time reader by default. See
   is escalation (`S`), which opens an ordinary agent session and says so
   in the seed. Keep it that way — relaxing it is a scope decision, not a
   convenience patch.
+- **Onboarding:** The TUI uses the per-project `onboarding_seen` flag for a
+  one-time welcome. Enter previews the shared `PROJECT_TOUR` in the question
+  editor. Esc goes to the browser and `?` opens full help. The tour row also
+  opens the editor on Enter. Tab submits and moves focus to Questions when
+  asking from that row. The GUI uses the same tour text in a local draft
+  and keeps existing drafts and follow-ups intact. Opening the reader,
+  choosing the tour and browsing never start an agent call.
 - **Browsing:** `BrowseScope::RepoTree` lists via
   `diff::list_repo_files` (`git ls-files`, with a capped plain walk for
   non-git projects); `BrowseScope::BranchChanges` uses
   `diff::load_snapshot`, the same call the diff viewer makes. In
   branch-changes scope `learning_load_selected_content` still hydrates
   the **whole file**, so an anchor keeps its surrounding context while
-  the pane addresses diff rows. Repo-tree scope also pins a **Start
-  here** orientation group (existence-checked well-known files plus a
-  repo-level tour question) until the project has any history.
+  the pane addresses diff rows. Repo-tree scope always pins a collapsible
+  **Start here** group with the tour plus any existing well-known files.
+  History and a missing README never hide the tour.
 - **The repo-tree list is a tree, and `entries` is derived.** Repo-tree rows
   come from `flatten_tree` (pure: path list + `expanded_dirs` → rows,
   directories before files at each level); branch-changes stays flat. The
@@ -81,16 +89,20 @@ option, and answers are pitched at a first-time reader by default. See
   does.
 - **Prompts** are pure functions: `build_prompt` over a
   `LearningPromptContext`, composed from `intent_instructions`,
-  `level_instructions`, and `run_mode_instructions`. Run mode comes off
-  the run that will *actually* be dispatched
-  (`LearningRunMode::effective_for` downgrades every Codex request to
-  `DeepDive`, since `codex exec` has no no-tools mode), so the label,
-  the stored row, and the command always agree.
+  `level_instructions`, and `run_mode_instructions`. `LearningRunMode::for_question`
+  uses the captured anchor and harness when building the context. Every
+  project question, including a follow-up, and every Codex question uses
+  `DeepDive`. Project questions have no excerpt. Their instructions require
+  inspecting the repository, citing evidence and acknowledging missing
+  documentation. A project question remains an ordinary thread entry with
+  no `deep_dive_of_qa_id`. Older project answers with `NoTools` retain their
+  original mode and display "no repository access".
 - **Harness selection:** Both pickers offer harnesses that support headless
   answers. The desktop settings action rejects unsupported harnesses, and
   opening a saved session with an unsupported harness uses the current default.
 - **Execution:** `HeadlessRunner::run(..., restricted = true)` for the
-  default answer, `run_read_only` for a deep dive (`D`). Runs are
+  selection-only answer, `run_read_only` for repository access including
+  explicit deep dives (`D`). Runs are
   non-blocking and several may be in flight: a persistent `mpsc` channel
   owned by `LearningRuns` plus a thread per run, drained by
   `poll_learning_answers_bg()` next to the other `poll_*_bg` calls in

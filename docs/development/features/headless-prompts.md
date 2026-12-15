@@ -9,6 +9,11 @@ when it disagrees; update this file in the same change.
 
 - Harness-neutral one-shot runs for Claude, Codex, OpenCode, and Pi
 - Restricted no-tools mode for context-complete prompts
+- Learning Mode uses read-only tools for whole-project questions, Codex
+  answers and explicit deep dives. The existing `learning.answer`
+  `{{run_mode_instructions}}` token supplies project-specific guidance on
+  inspecting documentation, source and tests. Selecting the tour only
+  prepares a draft. See [Learning Mode](learning-mode.md).
 - Read-only repository tools for directed plan revisions, and for the
   round/synthesis/critique passes when the interview has attached reference
   docs (see

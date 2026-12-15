@@ -165,6 +165,8 @@ doc always says exactly what remains.
   surface, acting on an answer, hardening, and the file tree. Deferred work
   is tracked separately in
   [Learning Mode follow-ups](learning-mode-followups-plan.md).
+- [Learning Mode improvements](learning-mode-improvements.md) tracks the
+  priorities for onboarding, understanding AI changes and independent practice.
 - [Learning Mode follow-ups](learning-mode-followups-plan.md) — _Backlog._
   Three deferrals from the Learning Mode plan plus a follow-up found through
   use: anchor drift (since fixed), question history scoped to the selected

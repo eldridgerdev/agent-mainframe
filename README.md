@@ -631,8 +631,13 @@ close-editor, delete, and open.
 > **Work in progress.** Learning Mode is usable but still changing, and its
 > keys and layout may move between releases.
 
-Select a feature and press `K` to open Learning Mode, a read-only code reader
-with an agent attached. Browse the project's files, point at a file, a line
+Select a feature and press `K` to open Learning Mode. Press Enter on the
+welcome screen or the tour under **Start here** to preview a question about
+what the project does, how to try it and where to follow one example in the
+code. Edit it and press Tab to ask, or Esc to browse. Project questions give
+the agent read-only access to the repository.
+
+Browse the project's files, point at a file, a line
 range or a change, and press `e` for an explanation or `c` for a proposed
 change. Nothing in Learning Mode edits your files; `S` hands an answer to an
 ordinary agent session if you want to act on it. Questions and answers are kept

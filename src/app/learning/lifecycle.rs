@@ -66,6 +66,7 @@ impl LearningViewState {
             action_editor: None,
             level,
             session_id,
+            intro_open: false,
             help_open: false,
             help_scroll: 0,
             error: None,
@@ -498,15 +499,12 @@ impl App {
 }
 
 impl App {
-    /// On the project's first visit, open the help overlay unprompted and
-    /// remember that it's been shown. A newcomer's discovery path is this
-    /// overlay, not the source.
+    /// Offer a short welcome once per project. The full key list stays on `?`.
     pub(super) fn learning_show_onboarding_if_new(&mut self) {
-        let (session_id, seen) = match &self.mode {
-            AppMode::Learning(state) => (state.session_id.clone(), state.help_open),
+        let session_id = match &self.mode {
+            AppMode::Learning(state) => state.session_id.clone(),
             _ => return,
         };
-        let _ = seen;
         if session_id.is_empty() {
             return;
         }
@@ -530,7 +528,9 @@ impl App {
         if already_seen {
             return;
         }
-        self.learning_open_help();
+        if let AppMode::Learning(state) = &mut self.mode {
+            state.intro_open = true;
+        }
         if let Some(db) = self.db.as_ref()
             && let Err(e) = db.set_learning_onboarding_seen(&session_id)
         {

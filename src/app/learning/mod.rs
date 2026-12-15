@@ -13,7 +13,7 @@ mod lifecycle;
 mod navigation;
 pub(crate) use navigation::hunk_span;
 mod workers;
-pub(crate) use workers::starter_questions_for;
+pub(crate) use workers::{PROJECT_TOUR, starter_questions_for};
 
 #[cfg(test)]
 pub(crate) mod tests;

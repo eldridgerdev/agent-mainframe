@@ -10,11 +10,18 @@ point at the part you don't understand, and ask about it. **Nothing in
 Learning Mode changes your files.** The only key that can lead to an edit is
 `S`, which hands the answer to an ordinary agent session and says so.
 
-If you don't know where to start, you don't have to. On a project you have
-not asked anything about yet, the file list opens on a pinned **Start here**
-group: a ready-made question asking for a tour of the whole project, followed
-by whichever of the README, the contribution guide, the entry point, and the
-manifest that project actually has. Press `t` at any time for starter
+## Take a project tour
+
+On the first visit, press Enter to preview the tour question. Edit it and
+press Tab to ask, or press Esc to browse without contacting an agent.
+The tour asks what the project does, how to try it and how one example
+works in the code. The agent can read the repository and is asked to cite
+the files it checked and point out missing instructions.
+
+You can return to the tour under **Start here** even after asking questions.
+This group also lists shortcuts to the README, contribution guide, entry
+point and manifest when AMF recognizes them. Press `z` to fold or unfold it.
+Press `t` while browsing for starter
 questions ("Explain this line by line", "What would break if I deleted
 this?") that load into the prompt so you can edit them before asking.
 
@@ -53,11 +60,11 @@ denser answers.
 | `a` | Keep the answer as a to-do on this feature's TODO list |
 | `S` | Hand it to a live agent session, with the prompt filled in and unsent |
 
-`D` is worth knowing about: an ordinary answer only sees the code on screen,
-so it can name files or line numbers that don't exist. `D` re-asks the same
-question with the repository open and keeps both answers so you can read
-them against each other. Codex is the exception — it has no way to answer
-without reading the repository, so every Codex answer already read it.
+Whole-project questions and their follow-ups give the agent read-only
+repository access. Codex always has this access. Other agents normally
+answer file and line questions from the selected code and nearby context.
+Press `D` on one of those answers to ask again with the repository open.
+AMF keeps both answers so you can compare them.
 
 <figure>
   <img src="/images/docs/learning-mode-answered.png" alt="An answered Learning Mode question with the action footer showing F ask a follow-up, D ask again reading the repo, a keep as a to-do, and S escalate">

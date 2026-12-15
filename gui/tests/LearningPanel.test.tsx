@@ -10,13 +10,65 @@ const view: LearningView = {
   feature_name: "Feature", scope: "repo_tree", is_git: true,
   entries: [{ key: "file:README.md", label: "README.md", kind: "file", depth: 0, expanded: false }],
   selected_key: "file:README.md", content_path: "README.md", content: ["first", "second", "third"], content_line_labels: ["1", "2", "3"],
-  content_error: null, anchor: "all of README.md", selection: null, hunks: [], starters: [], can_keep_todo: true,
+  content_error: null, is_project: false, tour_question: "Tour this project", anchor: "all of README.md", selection: null, hunks: [], starters: [], can_keep_todo: true,
   harness: "claude", harnesses: ["claude", "codex", "opencode", "pi"],
   level: "newcomer", history_saved: true, error: null, notice: null,
-  qa: [{ id: "qa-1", parent_id: null, question: "Original question", answer: "**Original answer**", anchor: "line 2 of README.md",
+  qa: [{ id: "qa-1", parent_id: null, question: "Original question", answer: "**Original answer**", is_project: false, anchor: "line 2 of README.md",
     status: "answered", intent: "explain", run_mode: "this file only", harness: "claude", error: null, drift: null, spawned_session_id: null,
     todo_id: null, todo_seed: { title: "Original answer", notes: "Seeded notes" } }],
 };
+
+const tour: LearningView = {
+  ...view, selected_key: "project", content_path: null, content: [], content_line_labels: [],
+  is_project: true, anchor: "this whole project", qa: [],
+  entries: [
+    { key: "start_here", label: "Start here", kind: "header", depth: 0, expanded: true },
+    { key: "project", label: "Tour this project", kind: "project", depth: 0, expanded: false },
+    ...view.entries,
+  ],
+  starters: [
+    { text: view.tour_question, intent: "explain" },
+    { text: "How do I run this?", intent: "explain" },
+  ],
+};
+
+it("previews a read-only tour and only sends the edited question on Ask", async () => {
+  const onAct = vi.fn(async () => true);
+  render(<LearningPanel view={tour} busy={false} onAct={onAct} onLaunch={vi.fn()} onClose={vi.fn()} />);
+  expect(screen.getByRole("button", { name: "Start here" }).getAttribute("aria-expanded")).toBe("true");
+  expect(screen.getByText(/Project questions give the agent read-only access/)).toBeTruthy();
+  expect(screen.queryByText(/Shift-click/)).toBeNull();
+  expect(screen.getByRole("button", { name: "How do I run this?" })).toBeTruthy();
+  const input = screen.getByRole("textbox", { name: "Question" }) as HTMLTextAreaElement;
+  expect(input.value).toBe("");
+  fireEvent.click(screen.getByRole("button", { name: "Preview tour question" }));
+  expect(input.value).toBe(tour.tour_question);
+  expect(document.activeElement).toBe(input);
+  fireEvent.click(screen.getByRole("button", { name: "Clear question" }));
+  expect(input.value).toBe("");
+  expect(onAct).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Tour this project" }));
+  await waitFor(() => expect(input.value).toBe(tour.tour_question));
+  expect(onAct).toHaveBeenCalledExactlyOnceWith({ kind: "select_entry", key: "project" });
+  fireEvent.change(input, { target: { value: "Show me how the CLI starts" } });
+  fireEvent.click(screen.getByRole("button", { name: "Ask Claude Code" }));
+  expect(onAct).toHaveBeenLastCalledWith({ kind: "ask", question: "Show me how the CLI starts", intent: "explain", parent_id: null });
+  await waitFor(() => expect(input.value).toBe(""));
+});
+
+it("keeps drafts and the parent's scope when browsing away from a follow-up", async () => {
+  const props = { busy: false, onAct: vi.fn(async () => true), onClose: vi.fn(), onLaunch: vi.fn() };
+  const { rerender } = render(<LearningPanel {...props} view={tour} />);
+  const input = screen.getByRole("textbox", { name: "Question" }) as HTMLTextAreaElement;
+  fireEvent.change(input, { target: { value: "My draft" } });
+  fireEvent.click(screen.getByRole("button", { name: "Tour this project" }));
+  await waitFor(() => expect(props.onAct).toHaveBeenCalledOnce());
+  expect(input.value).toBe("My draft");
+  rerender(<LearningPanel {...props} view={{ ...view, qa: [{ ...view.qa[0], anchor: tour.anchor, is_project: true }] }} />);
+  expect(screen.getByText(/Answers use the selected code/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Follow up" }));
+  expect(screen.getByText(/Project questions give the agent read-only access/)).toBeTruthy();
+});
 
 it("preserves unsent questions across polls and protects them on close", () => {
   const onAct = vi.fn(async () => true);

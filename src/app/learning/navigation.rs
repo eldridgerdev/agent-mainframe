@@ -107,8 +107,19 @@ impl App {
             state.selected_entry = 0;
             state.list_scroll = 0;
             state.error = None;
+            // Neither an empty diff nor a folded header loads a file. Never
+            // leave the previous scope's excerpt behind as the next anchor.
+            state.show_project();
         }
         self.learning_reload_entries();
+        if let AppMode::Learning(state) = &mut self.mode
+            && let Some(index) = state
+                .entries
+                .iter()
+                .position(|e| matches!(e, LearningListEntry::ProjectTour))
+        {
+            state.selected_entry = index;
+        }
         self.learning_load_selected_content();
     }
 }
@@ -116,19 +127,16 @@ impl App {
 impl App {
     /// Rebuild the file list for the current scope.
     pub fn learning_reload_entries(&mut self) {
-        let Some((scope, workdir, is_git, has_history, mut expanded, expanded_seeded)) =
-            (match &self.mode {
-                AppMode::Learning(state) => Some((
-                    state.scope,
-                    state.workdir.clone(),
-                    state.is_git,
-                    !state.qa.is_empty(),
-                    state.expanded_dirs.clone(),
-                    state.expanded_seeded,
-                )),
-                _ => None,
-            })
-        else {
+        let Some((scope, workdir, is_git, mut expanded, expanded_seeded)) = (match &self.mode {
+            AppMode::Learning(state) => Some((
+                state.scope,
+                state.workdir.clone(),
+                state.is_git,
+                state.expanded_dirs.clone(),
+                state.expanded_seeded,
+            )),
+            _ => None,
+        }) else {
             return;
         };
 
@@ -194,11 +202,7 @@ impl App {
                         unreadable.len()
                     ));
                 }
-                let start_here = if has_history {
-                    Vec::new()
-                } else {
-                    start_here_candidates(&workdir)
-                };
+                let start_here = start_here_candidates(&workdir);
                 // First listing of this project: open the path down to the
                 // orientation files so the tree arrives useful rather than
                 // shut. Seeded once and never re-applied — after that the tree
@@ -539,16 +543,21 @@ impl App {
 impl App {
     /// Show or hide the pinned orientation group.
     pub fn learning_toggle_start_here(&mut self) {
-        let selected_path = match &self.mode {
-            AppMode::Learning(state) => state
-                .selected_entry()
-                .and_then(|e| e.path())
-                .map(str::to_string),
+        let selected_path = match &mut self.mode {
+            AppMode::Learning(state) if state.scope == BrowseScope::RepoTree => {
+                // A folded tour belongs on its header, never on the unrelated
+                // file that slides into the tour's old position.
+                if matches!(state.selected_entry(), Some(LearningListEntry::ProjectTour)) {
+                    state.selected_entry = 0;
+                }
+                state.start_here_collapsed = !state.start_here_collapsed;
+                state
+                    .selected_entry()
+                    .and_then(|e| e.path())
+                    .map(str::to_string)
+            }
             _ => return,
         };
-        if let AppMode::Learning(state) = &mut self.mode {
-            state.start_here_collapsed = !state.start_here_collapsed;
-        }
         self.learning_rebuild_tree();
         // Keep the cursor on whatever file it was on, if that row survived.
         if let (AppMode::Learning(state), Some(path)) = (&mut self.mode, selected_path)
@@ -639,13 +648,7 @@ impl App {
             LearningListEntry::Dir { .. } => {}
             LearningListEntry::ProjectTour => {
                 if let AppMode::Learning(state) = &mut self.mode {
-                    state.content = Vec::new();
-                    state.content_path = None;
-                    state.content_error = None;
-                    state.content_scroll = 0;
-                    state.cursor_line = 0;
-                    state.selection_anchor = None;
-                    state.anchor = LearningAnchor::Project;
+                    state.show_project();
                 }
             }
             LearningListEntry::File { path, .. } => {
@@ -684,6 +687,18 @@ impl App {
                 }
             }
         }
+    }
+}
+
+impl LearningViewState {
+    fn show_project(&mut self) {
+        self.content.clear();
+        self.content_path = None;
+        self.content_error = None;
+        self.content_scroll = 0;
+        self.cursor_line = 0;
+        self.selection_anchor = None;
+        self.anchor = LearningAnchor::Project;
     }
 }
 
@@ -826,8 +841,8 @@ pub fn start_here_candidates(workdir: &Path) -> Vec<String> {
         .collect()
 }
 
-/// The repo-tree file list: the pinned orientation group (when it has any
-/// members and hasn't been collapsed), then the repo as a collapsible tree.
+/// The tour is available even without a conventional README or manifest.
+/// File shortcuts and the collapsible tree follow it.
 ///
 /// Returns the rows plus the root-level overflow `flatten_tree` reports, which
 /// has no row of its own to be stated on.
@@ -838,21 +853,16 @@ pub fn build_repo_tree_entries(
     expanded: &BTreeSet<String>,
 ) -> (Vec<LearningListEntry>, usize) {
     let mut entries = Vec::with_capacity(start_here.len() + 2);
-    if !start_here.is_empty() {
-        entries.push(LearningListEntry::StartHereHeader);
-        if !collapsed {
-            entries.push(LearningListEntry::ProjectTour);
-            for path in start_here {
-                // The orientation group is a reading list, not a tree: these
-                // are shortcuts to files that also appear in their real place
-                // below, so they stay flat at depth 0.
-                entries.push(LearningListEntry::File {
-                    path: path.clone(),
-                    group: LearningListGroup::StartHere,
-                    diff_index: None,
-                    depth: 0,
-                });
-            }
+    entries.push(LearningListEntry::StartHereHeader);
+    if !collapsed {
+        entries.push(LearningListEntry::ProjectTour);
+        for path in start_here {
+            entries.push(LearningListEntry::File {
+                path: path.clone(),
+                group: LearningListGroup::StartHere,
+                diff_index: None,
+                depth: 0,
+            });
         }
     }
     let (tree, root_overflow) = flatten_tree(files, expanded);
@@ -1499,34 +1509,24 @@ impl App {
 }
 
 impl App {
-    /// `Enter`: what it does depends on the focused pane — expand/collapse the
-    /// orientation group or load a file, or open the selected answer.
+    /// `Enter` previews the tour, browses files or opens the selected answer.
     pub fn learning_activate_selection(&mut self) {
-        let focus = match &self.mode {
-            AppMode::Learning(state) => state.focus,
-            _ => return,
+        let AppMode::Learning(state) = &self.mode else {
+            return;
         };
-        match focus {
+        match state.focus {
+            LearningFocus::FileList | LearningFocus::Content
+                if matches!(state.selected_entry(), Some(LearningListEntry::ProjectTour)) =>
+            {
+                self.learning_open_tour();
+            }
             LearningFocus::FileList => {
-                let on_header = matches!(
-                    &self.mode,
-                    AppMode::Learning(state)
-                        if matches!(
-                            state.selected_entry(),
-                            Some(LearningListEntry::StartHereHeader)
-                        )
-                );
-                // Enter on a folder opens or closes it, so someone who never
-                // finds `l`/`h` can still browse the tree with the one key
-                // that already meant "open this".
-                let on_dir = matches!(
-                    &self.mode,
-                    AppMode::Learning(state)
-                        if matches!(state.selected_entry(), Some(LearningListEntry::Dir { .. }))
-                );
-                if on_dir {
+                if matches!(state.selected_entry(), Some(LearningListEntry::Dir { .. })) {
                     self.learning_toggle_dir();
-                } else if on_header {
+                } else if matches!(
+                    state.selected_entry(),
+                    Some(LearningListEntry::StartHereHeader)
+                ) {
                     self.learning_toggle_start_here();
                 } else {
                     // Moving the cursor already loaded this file, so Enter on
@@ -1534,13 +1534,9 @@ impl App {
                     // file from disk and log the same failure twice, which is
                     // how this was caught. A file that *failed* still reloads:
                     // Enter is the only retry there is.
-                    let already_loaded = matches!(
-                        &self.mode,
-                        AppMode::Learning(state)
-                            if state.content_error.is_none()
-                                && state.content_path.as_deref()
-                                    == state.selected_entry().and_then(|e| e.path())
-                    );
+                    let already_loaded = state.content_error.is_none()
+                        && state.content_path.as_deref()
+                            == state.selected_entry().and_then(|e| e.path());
                     if !already_loaded {
                         self.learning_load_selected_content();
                     }

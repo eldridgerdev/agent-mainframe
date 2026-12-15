@@ -236,10 +236,12 @@ fn collapsing_the_group_keeps_only_its_header() {
 }
 
 #[test]
-fn no_orientation_group_when_no_candidate_exists() {
+fn the_tour_needs_no_conventional_filenames() {
     let entries = tree_entries(&["a.rs".to_string()], &[], false, &BTreeSet::new());
-    assert_eq!(entries.len(), 1);
-    assert!(entries[0].is_file());
+    assert_eq!(entries.len(), 3);
+    assert!(matches!(entries[0], LearningListEntry::StartHereHeader));
+    assert!(matches!(entries[1], LearningListEntry::ProjectTour));
+    assert_eq!(entries[2].path(), Some("a.rs"));
 }
 
 // ── Epic 7: the tree ─────────────────────────────────────
@@ -815,12 +817,52 @@ fn the_project_anchor_prompt_has_no_file_or_selection() {
     ctx.file_path = None;
     ctx.selection_text = String::new();
     ctx.question = "Give me a tour of this project.".to_string();
+    ctx.run_mode = crate::app::LearningRunMode::DeepDive;
     let prompt = build_prompt(&ctx);
 
     assert!(prompt.contains("this whole project"), "{prompt}");
     assert!(!prompt.contains("File: "), "{prompt}");
     assert!(!prompt.contains("Surrounding context"), "{prompt}");
     assert!(prompt.contains("about the project as a whole"), "{prompt}");
+    assert!(prompt.contains("README"), "{prompt}");
+    assert!(prompt.contains("Cite the paths"), "{prompt}");
+    assert!(prompt.contains("how to recognize success"), "{prompt}");
+    assert!(!prompt.contains("open the file above"), "{prompt}");
+    assert!(!prompt.contains("no access to the rest"), "{prompt}");
+}
+
+#[test]
+fn project_questions_and_their_follow_ups_read_the_repo_on_every_harness() {
+    use crate::app::LearningRunMode;
+    let (_repo, mut app) = opened_app();
+    for harness in AgentKind::ALL {
+        if let AppMode::Learning(state) = &mut app.mode {
+            state.harness = harness.clone();
+        }
+        app.learning_select_project();
+        let ctx = app
+            .learning_prompt_context("My own question", LearningQaIntent::Explain, vec![])
+            .unwrap();
+        assert_eq!(ctx.run_mode, LearningRunMode::DeepDive);
+        let parent = ask_and_answer(&mut app, "My own question", "Start in main.");
+        let row = &learning(&app).qa[learning(&app).selected_qa];
+        assert_eq!(row.run_mode, LearningRunMode::DeepDive);
+        assert!(row.deep_dive_of.is_none());
+        assert!(app.learning_deep_dive().is_none());
+        app.learning_select_whole_file();
+        let id = follow_up(&mut app, "How do I run it?");
+        let row = learning(&app).qa.iter().find(|r| r.id == id).unwrap();
+        assert_eq!(row.parent_qa_id.as_deref(), Some(parent.as_str()));
+        assert_eq!(row.anchor, LearningAnchor::Project);
+        assert_eq!(row.run_mode, LearningRunMode::DeepDive);
+        assert!(row.deep_dive_of.is_none());
+        assert_eq!(
+            app.learning_prompt_context("This file?", LearningQaIntent::Explain, vec![])
+                .unwrap()
+                .run_mode,
+            LearningRunMode::NoTools.effective_for(&harness)
+        );
+    }
 }
 
 /// A whole-file anchor already carries the file, so repeating it as
@@ -1634,6 +1676,12 @@ fn toggling_scope_switches_to_the_branch_s_changed_files_and_back() {
 
     app.learning_toggle_scope();
     assert_eq!(learning(&app).scope, BrowseScope::RepoTree);
+    assert_eq!(learning(&app).anchor, LearningAnchor::Project);
+    assert!(learning(&app).content_path.is_none());
+    assert!(matches!(
+        learning(&app).selected_entry(),
+        Some(LearningListEntry::ProjectTour)
+    ));
 }
 
 #[test]
@@ -3392,16 +3440,35 @@ fn the_intro_opens_on_the_first_visit_only() {
 
     app.open_learning_mode(0, 0).unwrap();
     assert!(
-        learning(&app).help_open,
+        learning(&app).intro_open,
         "the first visit explains what this is"
     );
 
+    assert!(!learning(&app).help_open);
+    ask_and_answer(&mut app, "What does this do?", "It starts in main.");
     app.close_learning_mode();
     app.open_learning_mode(0, 0).unwrap();
     assert!(
-        !learning(&app).help_open,
+        !learning(&app).intro_open,
         "and the second one does not repeat itself"
     );
+    assert_eq!(learning(&app).qa.len(), 1);
+    assert!(matches!(
+        learning(&app).selected_entry(),
+        Some(LearningListEntry::ProjectTour)
+    ));
+    app.learning_toggle_start_here();
+    assert!(matches!(
+        learning(&app).selected_entry(),
+        Some(LearningListEntry::StartHereHeader)
+    ));
+    app.learning_reload_entries();
+    assert!(learning(&app).start_here_collapsed);
+    app.learning_toggle_start_here();
+    assert!(matches!(
+        learning(&app).entries[1],
+        LearningListEntry::ProjectTour
+    ));
 }
 
 /// Without a database there is nowhere to record that the intro was shown,
@@ -3410,7 +3477,7 @@ fn the_intro_opens_on_the_first_visit_only() {
 fn the_intro_stays_shut_when_there_is_nothing_to_remember_it_with() {
     let (_repo, app) = opened_app();
     assert!(app.db.is_none());
-    assert!(!learning(&app).help_open);
+    assert!(!learning(&app).intro_open);
 }
 
 // ── keeping an answer as a to-do ─────────────────────────

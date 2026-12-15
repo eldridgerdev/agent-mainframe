@@ -1,5 +1,5 @@
-import { Fragment, useState } from "react";
-import { AgentSlug, agentName, LearningAction, LearningView } from "./api";
+import { Fragment, useRef, useState } from "react";
+import { AgentSlug, agentName, LearningAction, LearningEntry, LearningView } from "./api";
 import Markdown from "./Markdown";
 import { ConfirmCallout, Field, Icon, Modal, Spinner } from "./ui";
 import { SyntaxBadge, SyntaxCode } from "./SyntaxCode";
@@ -14,6 +14,7 @@ export default function LearningPanel({ view, busy, onAct, onLaunch, onClose, hi
   hidden?: boolean;
 }) {
   const [question, setQuestion] = useState("");
+  const questionInput = useRef<HTMLTextAreaElement>(null);
   const [intent, setIntent] = useState("explain");
   const [parentId, setParentId] = useState<string | null>(null);
   const [selectedQa, setSelectedQa] = useState<string | null>(null);
@@ -21,10 +22,28 @@ export default function LearningPanel({ view, busy, onAct, onLaunch, onClose, hi
   const [rangeStart, setRangeStart] = useState<number | null>(null);
   const [keepDraft, setKeepDraft] = useState<{ qaId: string; title: string; notes: string } | null>(null);
   const parent = view.qa.find((qa) => qa.id === parentId);
+  const projectQuestion = parent ? parent.is_project : view.is_project;
+  const showTour = view.scope === "repo_tree" && view.is_project && !view.content_path;
+  const starters = view.starters.filter((starter) => !showTour || starter.text !== view.tour_question);
   const answer = view.qa.find((qa) => qa.id === selectedQa) ?? view.qa[view.qa.length - 1];
   const hunkAt = new Map(view.hunks.map((hunk) => [hunk.start, hunk]));
   const inSelection = (line: number) =>
     view.selection ? line >= view.selection[0] && line <= view.selection[1] : rangeStart === line;
+  function previewTour() {
+    // The reader can still be typed into while a selection is in flight.
+    if (parent || questionInput.current?.value.trim()) return;
+    setIntent("explain");
+    setQuestion(view.tour_question);
+    questionInput.current?.focus();
+  }
+  async function selectEntry(entry: LearningEntry) {
+    setRangeStart(null);
+    if (!await onAct({ kind: "select_entry", key: entry.key })) return;
+    if (entry.kind === "project") previewTour();
+    if (entry.kind === "file" && !parent) {
+      setQuestion((draft) => draft === view.tour_question ? "" : draft);
+    }
+  }
   async function ask() {
     if (await onAct({ kind: "ask", question, intent, parent_id: parentId })) {
       setQuestion(""); setParentId(null); setSelectedQa(null);
@@ -72,13 +91,22 @@ export default function LearningPanel({ view, busy, onAct, onLaunch, onClose, hi
               className={`learning-file learning-file-${entry.kind}${entry.key === view.selected_key ? " learning-file-selected" : ""}`}
               aria-current={entry.key === view.selected_key ? "true" : undefined}
               style={{ paddingLeft: 8 + entry.depth * 14 }}
-              onClick={() => { setRangeStart(null); void onAct({ kind: "select_entry", key: entry.key }); }}>
+              aria-expanded={entry.kind === "header" || entry.kind === "dir" ? entry.expanded : undefined}
+              onClick={() => void selectEntry(entry)}>
               <Icon name={entry.kind === "dir" || entry.kind === "header" ? (entry.expanded ? "chevronDown" : "chevronRight") : entry.kind === "project" ? "compass" : "file"} size={12} />
               {entry.label}
             </button>
           ))}
         </nav>
         <section className="learning-content" aria-label="Code reader">
+          {showTour ? <div className="learning-tour">
+            <h3>Get to know this project</h3>
+            <p>Find out what it does, how to try it and where to follow one example through the code.</p>
+            <p className="muted">The tour reads project files without changing them. You can edit the question before asking, or browse the files at your own pace.</p>
+            {parent ? <p className="field-hint">Finish or cancel your follow-up to start a tour.</p>
+              : question.trim() ? <button className="btn btn-secondary btn-sm" onClick={() => questionInput.current?.focus()}>Review your question</button>
+              : <button className="btn btn-primary btn-sm" disabled={busy} onClick={previewTour}>Preview tour question</button>}
+          </div> : <>
           <div className="learning-code-header">
             <strong>{view.content_path ?? "This project"}</strong>
             <button className="btn btn-ghost btn-sm" disabled={busy || !view.content_path}
@@ -115,26 +143,29 @@ export default function LearningPanel({ view, busy, onAct, onLaunch, onClose, hi
                 </Fragment>;
               })}
             </div>
-          )}
+          )}</>}
         </section>
       </div>
-      <p className="field-hint">Click a line, then Shift-click to select a range{view.hunks.length > 0 ? ", or pick a whole hunk" : ""}. Next question: {parent ? parent.anchor : view.anchor}.</p>
-      {!parent && view.starters.length > 0 && <div className="learning-starters" role="group" aria-label="Starter questions">
+      <p className="field-hint">{view.content.length > 0 && <>Click a line, then Shift-click to select a range{view.hunks.length > 0 ? ", or pick a whole hunk" : ""}. </>}Next question: {parent ? parent.anchor : view.anchor}.</p>
+      {!parent && starters.length > 0 && <div className="learning-starters" role="group" aria-label="Starter questions">
         <span className="field-hint">Not sure what to ask? Start from one of these, then edit it:</span>
-        {view.starters.map((starter) => (
+        {starters.map((starter) => (
           <button key={starter.text} type="button" className="btn btn-ghost btn-sm" disabled={busy}
-            onClick={() => { setQuestion(starter.text); setIntent(starter.intent); }}>{starter.text}</button>
+            onClick={() => { setQuestion(starter.text); setIntent(starter.intent); questionInput.current?.focus(); }}>{starter.text}</button>
         ))}
       </div>}
       <form className="learning-question" onSubmit={(e) => { e.preventDefault(); void ask(); }}>
         {parent && <p>Follow-up to: {parent.question} <button type="button" className="link-button" disabled={busy} onClick={() => setParentId(null)}>Cancel follow-up</button></p>}
-        <Field label="Question"><textarea value={question} onChange={(e) => setQuestion(e.target.value)} rows={3} /></Field>
+        <Field label="Question"><textarea ref={questionInput} value={question} onChange={(e) => setQuestion(e.target.value)} rows={3} /></Field>
         <div className="learning-controls">
           <Field label="Question intent"><select value={intent} onChange={(e) => setIntent(e.target.value)}>
             <option value="explain">Explain this to me</option><option value="action">Propose a change</option>
           </select></Field>
           <button className="btn btn-primary" disabled={busy || !question.trim()}>{busy && <Spinner />} Ask {agentName(view.harness)}</button>
-          <span className="field-hint">{view.harness === "codex" ? "Codex reads the repository in a read-only sandbox." : "Answers use the selected code. Deep dive lets the agent read the repository."}</span>
+          {question.trim() && <button type="button" className="btn btn-ghost btn-sm" disabled={busy} onClick={() => setQuestion("")}>Clear question</button>}
+          <span className="field-hint">{view.harness === "codex" ? "Codex reads the repository in a read-only sandbox."
+            : projectQuestion ? "Project questions give the agent read-only access to the repository."
+            : "Answers use the selected code. Deep dive lets the agent read the repository."}</span>
         </div>
       </form>
       <div className="learning-history">

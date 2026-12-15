@@ -869,6 +869,7 @@ export interface LearningAnswer {
   question: string;
   answer: string | null;
   anchor: string;
+  is_project: boolean;
   status: "pending" | "running" | "answered" | "failed";
   intent: "explain" | "action";
   run_mode: string;
@@ -900,6 +901,8 @@ export interface LearningView {
   syntax?: SyntaxInfo | null;
   content_error: string | null;
   anchor: string;
+  is_project: boolean;
+  tour_question: string;
   /** 1-based inclusive rows of `content` under a line or hunk anchor. */
   selection: [number, number] | null;
   hunks: LearningHunk[];

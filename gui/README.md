@@ -411,9 +411,12 @@ composer draft.
 
 Use **Tools → Learning** on a feature page to browse its files or branch changes and
 ask about the project, a file, or a selected range (click, then Shift-click).
-Choose an answering harness and reading level; answers and follow-ups share
-the TUI's Learning history. **Deep dive** lets the answering agent read the
-repository. Codex always uses its read-only repository sandbox. Reading and
+Select **Preview tour question** or **Tour this project** under **Start here**
+to prepare an editable question. Review it and press **Ask** to send it.
+Choose an answering harness and reading level. Answers and follow-ups share
+the TUI's Learning history. Project questions and **Deep dive** give the
+agent read-only access to the repository. Codex always uses its read-only
+repository sandbox. Reading and
 asking questions do not open an editing session. **Open editing agent** starts
 an agent only when explicitly selected, asks for resource approval when needed,
 and opens an editable prompt that you can review before sending. Closing

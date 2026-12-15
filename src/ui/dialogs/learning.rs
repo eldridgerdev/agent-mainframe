@@ -104,22 +104,24 @@ pub fn draw_learning_view(frame: &mut Frame, state: &mut LearningViewState, them
     if state.help_open {
         draw_help(frame, state, theme);
     }
+    if state.intro_open {
+        draw_intro(frame, theme);
+    }
 }
 
 // ── header / footer ──────────────────────────────────────────
 
 fn draw_header(frame: &mut Frame, area: Rect, state: &LearningViewState, theme: &Theme) {
-    let title = Line::from(vec![
+    let width = usize::from(area.width);
+    let muted = Style::default().fg(theme.text_muted.to_color());
+    let info = Style::default().fg(theme.info.to_color());
+    let mut title = Line::from(vec![
         Span::raw("  "),
         Span::styled(
             "Learning Mode",
             Style::default()
                 .fg(theme.primary.to_color())
                 .add_modifier(Modifier::BOLD),
-        ),
-        Span::styled(
-            format!("  {} / {}", state.project_name, state.feature_name),
-            Style::default().fg(theme.text_muted.to_color()),
         ),
         Span::raw("   "),
         Span::styled(
@@ -128,54 +130,61 @@ fn draw_header(frame: &mut Frame, area: Rect, state: &LearningViewState, theme: 
                 .fg(theme.success.to_color())
                 .add_modifier(Modifier::BOLD),
         ),
-        Span::styled(
-            " — asking questions here never changes your files",
-            Style::default().fg(theme.text_muted.to_color()),
-        ),
     ]);
-
-    let mut settings = vec![
-        Span::raw("  "),
-        Span::styled(
-            "Showing: ",
-            Style::default().fg(theme.text_muted.to_color()),
-        ),
-        Span::styled(
-            state.scope.description(),
-            Style::default().fg(theme.info.to_color()),
-        ),
-        Span::styled(" (s)   ", Style::default().fg(theme.text_muted.to_color())),
-        Span::styled(
-            "Explaining for: ",
-            Style::default().fg(theme.text_muted.to_color()),
-        ),
-        Span::styled(
-            state.level.as_str(),
-            Style::default().fg(theme.info.to_color()),
-        ),
-        Span::styled(" (L)   ", Style::default().fg(theme.text_muted.to_color())),
-        Span::styled("Agent: ", Style::default().fg(theme.text_muted.to_color())),
-        Span::styled(
-            state.harness.display_name().to_string(),
-            Style::default().fg(theme.info.to_color()),
-        ),
-        Span::styled(" (m)", Style::default().fg(theme.text_muted.to_color())),
-    ];
-    let in_flight = state.in_flight_count();
-    if in_flight > 0 {
-        settings.push(Span::styled(
-            format!(
-                "   {} answer{} still generating",
-                in_flight,
-                if in_flight == 1 { "" } else { "s" }
-            ),
-            Style::default()
-                .fg(theme.warning.to_color())
-                .add_modifier(Modifier::BOLD),
-        ));
+    let project = Span::styled(
+        format!("  {} / {}", state.project_name, state.feature_name),
+        muted,
+    );
+    if title.width() + project.width() <= width {
+        title.spans.insert(2, project);
+        let note = Span::styled(" — asking questions here never changes your files", muted);
+        if title.width() + note.width() <= width {
+            title.push_span(note);
+        }
+    } else {
+        // Keep the read-only badge visible even with a long branch name.
+        title.push_span(project);
     }
 
-    frame.render_widget(Paragraph::new(vec![title, Line::from(settings)]), area);
+    let in_flight = state.in_flight_count();
+    let settings_line = |compact: bool| {
+        let (scope, level) = if compact {
+            (state.scope.label(), "Level: ")
+        } else {
+            (state.scope.description(), "Explaining for: ")
+        };
+        let mut line = Line::from(vec![
+            Span::styled(if compact { "  " } else { "  Showing: " }, muted),
+            Span::styled(scope, info),
+            Span::styled(" (s)   ", muted),
+            Span::styled(level, muted),
+            Span::styled(state.level.as_str(), info),
+            Span::styled(" (L)   Agent: ", muted),
+            Span::styled(state.harness.display_name(), info),
+            Span::styled(" (m)", muted),
+        ]);
+        if in_flight > 0 {
+            let pending = if compact {
+                format!("   {in_flight} pending")
+            } else {
+                let plural = if in_flight == 1 { "" } else { "s" };
+                format!("   {in_flight} answer{plural} still generating")
+            };
+            line.push_span(Span::styled(
+                pending,
+                Style::default()
+                    .fg(theme.warning.to_color())
+                    .add_modifier(Modifier::BOLD),
+            ));
+        }
+        line
+    };
+    let mut settings = settings_line(false);
+    if settings.width() > width {
+        settings = settings_line(true);
+    }
+
+    frame.render_widget(Paragraph::new(vec![title, settings]), area);
 }
 
 /// The banner line: a refusal in the failure colour, or — when there is none —
@@ -209,6 +218,16 @@ fn draw_footer(frame: &mut Frame, area: Rect, state: &LearningViewState, theme: 
 
     let enter_label = match state.focus {
         LearningFocus::Qa => "read the answer",
+        _ if matches!(state.selected_entry(), Some(LearningListEntry::ProjectTour)) => {
+            "preview tour"
+        }
+        _ if matches!(
+            state.selected_entry(),
+            Some(LearningListEntry::StartHereHeader)
+        ) =>
+        {
+            "toggle group"
+        }
         // On a folder Enter opens or closes it. Saying so costs
         // nothing and it is the discovery path for the tree for anyone who
         // never finds h/l.
@@ -265,18 +284,30 @@ fn draw_footer(frame: &mut Frame, area: Rect, state: &LearningViewState, theme: 
     {
         second.push(hint("h/l", "folders", Some(3)));
     }
-    // The two answer keys travel together; `z` takes the slot only before
-    // there is an answer (the Start here group is for a project with no
-    // history).
     if has_answer {
-        second.push(hint("D", "ask again, reading the repo", Some(2)));
+        if state
+            .qa
+            .get(state.selected_qa)
+            .is_some_and(|q| q.run_mode == LearningRunMode::NoTools)
+        {
+            second.push(hint("D", "ask again, reading the repo", Some(2)));
+        }
         second.push(hint("a", "keep as a to-do", Some(1)));
-    } else if state
+    }
+    if state
         .entries
-        .iter()
-        .any(|e| matches!(e, LearningListEntry::StartHereHeader))
+        .first()
+        .is_some_and(|e| matches!(e, LearningListEntry::StartHereHeader))
     {
-        second.push(hint("z", "fold Start here", Some(2)));
+        second.push(hint(
+            "z",
+            if state.start_here_collapsed {
+                "show Start here"
+            } else {
+                "fold Start here"
+            },
+            Some(3),
+        ));
     }
     second.push(hint("?", "help", None));
     second.push(hint("q", "close", None));
@@ -492,9 +523,47 @@ fn draw_content(frame: &mut Frame, area: Rect, state: &mut LearningViewState, th
 
     let rows = build_content_rows(state, theme);
     if rows.is_empty() {
+        if matches!(state.selected_entry(), Some(LearningListEntry::ProjectTour)) {
+            let title = Style::default()
+                .fg(theme.primary.to_color())
+                .add_modifier(Modifier::BOLD);
+            let key = Style::default().fg(theme.warning.to_color());
+            let next_step = if state.focus == LearningFocus::Qa {
+                Line::from(vec![
+                    Span::styled("Tab", key),
+                    Span::raw("  Return to the file list"),
+                ])
+            } else {
+                Line::from(vec![
+                    Span::styled("Enter", key),
+                    Span::raw("  Preview the question"),
+                ])
+            };
+            let lines = vec![
+                Line::from(""),
+                Line::styled("Take a project tour", title),
+                Line::from(""),
+                Line::from(
+                    "Find out what this project does, how to try it and where one example leads in the code.",
+                ),
+                Line::from(""),
+                next_step,
+                Line::from(vec![
+                    Span::styled("t", key),
+                    Span::raw("      Other starting points"),
+                ]),
+                Line::from(""),
+                Line::styled(
+                    "The agent reads project files only when you ask. It cannot edit them.",
+                    Style::default().fg(theme.text_muted.to_color()),
+                ),
+            ];
+            frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: true }), body_area);
+            return;
+        }
         let hint = match state.anchor {
             LearningAnchor::Project => {
-                "Nothing to show for the project as a whole — press e to ask about it, or t for a starter question."
+                "Press t to choose a project question or e to write your own."
             }
             _ => "This file has nothing to show.",
         };
@@ -775,11 +844,7 @@ fn qa_headline(
         ));
     }
     spans.push(Span::styled(
-        format!(
-            "  {} · {}",
-            qa.harness.display_name(),
-            qa.run_mode.description()
-        ),
+        format!("  {} · {}", qa.harness.display_name(), qa.run_description()),
         Style::default().fg(theme.text_muted.to_color()),
     ));
     Line::from(spans)
@@ -1172,9 +1237,20 @@ fn draw_question(frame: &mut Frame, state: &mut LearningViewState, theme: &Theme
                 ),
             ]),
             Line::from(Span::styled(
-                match question.parent_qa_id {
-                    Some(_) => " Following up on the answer you were reading.",
-                    None => " The agent sees this selection and the file around it.",
+                match (
+                    question.parent_qa_id.is_some(),
+                    LearningRunMode::for_question(question.anchor, &state.harness),
+                ) {
+                    (true, LearningRunMode::DeepDive) => " Follow-up · read-only repository access",
+                    (false, LearningRunMode::DeepDive) => {
+                        " The agent reads the project (read-only)."
+                    }
+                    (true, LearningRunMode::NoTools) => {
+                        " Following up on the answer you were reading."
+                    }
+                    (false, LearningRunMode::NoTools) => {
+                        " The agent sees this selection and the file around it."
+                    }
                 },
                 Style::default().fg(theme.text_muted.to_color()),
             )),
@@ -1186,24 +1262,23 @@ fn draw_question(frame: &mut Frame, state: &mut LearningViewState, theme: &Theme
 
     let key = Style::default().fg(theme.warning.to_color());
     let word = Style::default().fg(theme.text_muted.to_color());
-    let flip_to = question.intent.toggled().label();
     let vim = question.editor.vim_mode();
     frame.render_widget(
         Paragraph::new(vec![
             Line::from(vec![
                 Span::styled(" Tab", key),
-                Span::styled(" ask this  ", word),
-                Span::styled("Ctrl+E", key),
-                Span::styled(format!(" switch to \"{flip_to}\"  "), word),
-                Span::styled("Ctrl+P", key),
-                Span::styled(" starter questions  ", word),
+                Span::styled(" ask  ", word),
                 Span::styled("Esc", key),
-                Span::styled(" cancel", word),
+                Span::styled(" cancel  ", word),
+                Span::styled("Ctrl+P", key),
+                Span::styled(" starters  ", word),
+                Span::styled("Ctrl+E", key),
+                Span::styled(" intent", word),
             ]),
             Line::from(Span::styled(
                 match vim {
                     Some(mode) => format!(" vim: {mode:?} (Ctrl+T to leave vim mode)"),
-                    None => " Answers are generated by the agent CLI, so each question costs whatever that agent costs.".to_string(),
+                    None => " Your agent's usual charges apply.".to_string(),
                 },
                 Style::default().fg(theme.text_muted.to_color()),
             )),
@@ -1384,7 +1459,12 @@ fn draw_action_editor(frame: &mut Frame, state: &mut LearningViewState, theme: &
 // ── pickers ──────────────────────────────────────────────────
 
 fn draw_starter_picker(frame: &mut Frame, picker: &LearningStarterPicker, theme: &Theme) {
-    let area = centered_rect(72, 52, frame.area());
+    let screen = frame.area();
+    let area = centered_rect(
+        if screen.width < 100 { 90 } else { 72 },
+        if screen.height < 34 { 82 } else { 58 },
+        screen,
+    );
     crate::ui::draw_modal_overlay(frame, area, theme);
 
     let block = Block::default()
@@ -1397,7 +1477,7 @@ fn draw_starter_picker(frame: &mut Frame, picker: &LearningStarterPicker, theme:
 
     let mut lines = vec![
         Line::from(Span::styled(
-            " Pick one to fill the prompt — it stays editable, and nothing is asked yet.",
+            " Pick a question to edit before asking.",
             Style::default().fg(theme.text_muted.to_color()),
         )),
         Line::from(""),
@@ -1433,7 +1513,7 @@ fn draw_starter_picker(frame: &mut Frame, picker: &LearningStarterPicker, theme:
         ),
         Span::styled("Enter", Style::default().fg(theme.warning.to_color())),
         Span::styled(
-            " put it in the prompt  ",
+            " preview  ",
             Style::default().fg(theme.text_muted.to_color()),
         ),
         Span::styled("Esc", Style::default().fg(theme.warning.to_color())),
@@ -1493,7 +1573,68 @@ fn draw_harness_picker(frame: &mut Frame, picker: &LearningHarnessPicker, theme:
     frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), inner);
 }
 
-// ── help ─────────────────────────────────────────────────────
+// ── welcome and help ─────────────────────────────────────────
+
+fn draw_intro(frame: &mut Frame, theme: &Theme) {
+    let screen = frame.area();
+    let width = screen.width.min(68);
+    let height = screen.height.min(13);
+    let area = Rect::new(
+        screen.x + (screen.width - width) / 2,
+        screen.y + (screen.height - height) / 2,
+        width,
+        height,
+    );
+    crate::ui::draw_modal_overlay(frame, area, theme);
+    let key = Style::default().fg(theme.warning.to_color());
+    let lines = vec![
+        Line::styled(
+            " Get to know this project",
+            Style::default()
+                .fg(theme.primary.to_color())
+                .add_modifier(Modifier::BOLD),
+        ),
+        Line::from(""),
+        Line::from(" Take a short tour or explore a file at your own pace."),
+        Line::from(" Questions are editable. Only Tab in the editor asks the agent."),
+        Line::styled(
+            " Learning Mode is read-only. Your files stay unchanged.",
+            Style::default().fg(theme.success.to_color()),
+        ),
+        Line::from(""),
+        Line::from(vec![
+            Span::styled(" Enter", key),
+            Span::raw("   Preview the tour question"),
+        ]),
+        Line::from(vec![
+            Span::styled(" t", key),
+            Span::raw("       Choose a starter question"),
+        ]),
+        Line::from(vec![
+            Span::styled(" Esc", key),
+            Span::raw("     Browse files"),
+        ]),
+        Line::from(vec![
+            Span::styled(" ?", key),
+            Span::raw("       See all shortcuts"),
+        ]),
+    ];
+    let block = Block::default()
+        .title(" Learning Mode ")
+        .borders(Borders::ALL)
+        .border_style(Style::default().fg(theme.primary.to_color()));
+    frame.render_widget(
+        Paragraph::new(lines)
+            .block(block)
+            .wrap(Wrap { trim: false })
+            .style(
+                Style::default()
+                    .bg(theme.effective_bg())
+                    .fg(theme.text.to_color()),
+            ),
+        area,
+    );
+}
 
 fn draw_help(frame: &mut Frame, state: &mut LearningViewState, theme: &Theme) {
     let area = centered_rect(78, 84, frame.area());
@@ -1548,8 +1689,6 @@ fn draw_help(frame: &mut Frame, state: &mut LearningViewState, theme: &Theme) {
     );
 }
 
-/// The first thing a newcomer sees, so it leads with what the mode is for and
-/// what it can't do to their code, and only then lists keys.
 fn help_lines(theme: &Theme) -> Vec<Line<'static>> {
     let body = Style::default().fg(theme.text.to_color());
     let muted = Style::default().fg(theme.text_muted.to_color());
@@ -1622,6 +1761,10 @@ fn help_lines(theme: &Theme) -> Vec<Line<'static>> {
     )));
     for (k, text) in [
         ("j/k", "move the cursor in whichever pane has focus"),
+        (
+            "Enter",
+            "on Tour the project, preview a read-only tour question",
+        ),
         (
             "Tab",
             "move between the file list, the code, and your questions",
@@ -1722,7 +1865,7 @@ fn answer_provenance(qa: &LearningQa) -> String {
     };
     format!(
         "{lead} · {} · written for a {} reader",
-        qa.run_mode.description(),
+        qa.run_description(),
         qa.level.as_str()
     )
 }
@@ -1944,6 +2087,35 @@ let files = list_repo_files(workdir)?;
             .iter()
             .map(|cell| cell.symbol())
             .collect()
+    }
+
+    #[test]
+    fn the_welcome_and_tour_show_how_to_begin_on_small_screens() {
+        let mut state = state();
+        state.entries = vec![LearningListEntry::ProjectTour];
+        state.anchor = LearningAnchor::Project;
+        state.content.clear();
+        state.content_path = None;
+        state.intro_open = true;
+        let welcome = render_at(&mut state, 80, 24);
+        assert!(welcome.contains("Preview the tour question"));
+        assert!(welcome.contains("Browse files"));
+        assert!(welcome.contains("See all shortcuts"));
+        assert!(!welcome.contains("Two ways to ask"));
+        state.intro_open = false;
+        let screen = render_at(&mut state, 80, 24);
+        assert!(screen.contains("read-only"));
+        assert!(screen.contains("Agent: Claude (m)"));
+        assert!(!screen.contains("asking questions here"));
+        assert!(screen.contains("Take a project tour"));
+        assert!(screen.contains("Enter preview tour"));
+        assert!(!screen.contains("Nothing to show"));
+        let mut qa = answered_qa();
+        qa.anchor = LearningAnchor::Project;
+        assert!(answer_provenance(&qa).contains("no repository access"));
+        qa.run_mode = LearningRunMode::DeepDive;
+        state.qa.push(qa);
+        assert!(!render(&mut state).contains("D ask again"));
     }
 
     #[test]
@@ -2242,9 +2414,7 @@ let files = list_repo_files(workdir)?;
 
     /// The footer truncates from the right, so a key added to an already-full
     /// line is a key nobody sees — and the one it pushes off is `q close`.
-    /// Asked with the Start here group present, which is how the real app looks
-    /// right after a first question: the group is only dropped on the next file
-    /// list reload, so the two do compete for this line.
+    /// The Start here group and answer actions compete for this line.
     #[test]
     fn the_deep_dive_key_survives_the_footer_at_a_real_width() {
         let mut state = state();

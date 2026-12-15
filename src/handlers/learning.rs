@@ -16,6 +16,20 @@ const PAGE_STEP: usize = 10;
 pub fn handle_learning_key(app: &mut App, key: KeyEvent) -> Result<()> {
     let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
 
+    if let AppMode::Learning(state) = &mut app.mode
+        && state.intro_open
+    {
+        state.intro_open = false;
+        match key.code {
+            KeyCode::Enter => app.learning_open_tour(),
+            KeyCode::Char('t') => app.learning_open_starter_picker(),
+            KeyCode::Char('?') => app.learning_open_help(),
+            KeyCode::Esc | KeyCode::Char('q') => {}
+            _ => state.intro_open = true,
+        }
+        return Ok(());
+    }
+
     let (
         help_open,
         question_open,
@@ -35,8 +49,7 @@ pub fn handle_learning_key(app: &mut App, key: KeyEvent) -> Result<()> {
         _ => return Ok(()),
     };
 
-    // The help overlay is first: it opens itself on a project's first visit,
-    // so it has to be dismissible before anything else reads a key.
+    // Full shortcut reference, also available over an answer.
     if help_open {
         match key.code {
             KeyCode::Esc | KeyCode::Char('q') | KeyCode::Char('?') => app.learning_close_help(),
@@ -503,12 +516,12 @@ mod tests {
 
     /// Keeping an answer is offered where the answer is read: deciding "I
     /// should come back to this" happens while reading it, not from the list.
-    /// A DB-backed overlay with an answer in it, past the first-open help
+    /// A DB-backed overlay with an answer in it, past the first-open welcome
     /// overlay — which a real database means is showing, since this is the
     /// project's first visit.
     fn answered_with_db() -> (tempfile::TempDir, tempfile::TempDir, App) {
         let (repo, db, mut app) = crate::app::learning::tests::opened_app_with_db_for_handlers();
-        assert!(learning(&app).help_open, "the intro shows on first open");
+        assert!(learning(&app).intro_open, "the intro shows on first open");
         handle_learning_key(&mut app, key(KeyCode::Esc)).unwrap();
 
         let id = app
@@ -633,6 +646,35 @@ mod tests {
                 std::mem::discriminant(other)
             ),
         }
+    }
+
+    #[test]
+    fn welcome_and_tour_row_preview_the_same_editable_question() {
+        let (_repo, mut app) = crate::app::learning::tests::dashboard_app_for_handlers();
+        let db_dir = tempfile::tempdir().unwrap();
+        app.db = Some(crate::db::AmfDb::open(&db_dir.path().join("amf.db")).unwrap());
+        app.open_learning_mode(0, 0).unwrap();
+        assert!(learning(&app).intro_open);
+        for _ in 0..2 {
+            handle_learning_key(&mut app, key(KeyCode::Enter)).unwrap();
+            let state = learning(&app);
+            assert!(!state.intro_open);
+            assert!(state.qa.is_empty());
+            let question = state.question.as_ref().unwrap();
+            assert_eq!(question.intent, LearningQaIntent::Explain);
+            assert_eq!(question.editor.text(), crate::app::learning::PROJECT_TOUR);
+            handle_learning_key(&mut app, key(KeyCode::Esc)).unwrap();
+            assert!(learning(&app).question.is_none());
+            assert!(learning(&app).qa.is_empty());
+        }
+        handle_learning_key(&mut app, key(KeyCode::Enter)).unwrap();
+        handle_learning_key(&mut app, key(KeyCode::Char('!'))).unwrap();
+        handle_learning_key(&mut app, key(KeyCode::Tab)).unwrap();
+        let state = learning(&app);
+        assert_eq!(state.qa.len(), 1);
+        assert!(state.qa[0].question.contains('!'));
+        assert_eq!(state.qa[0].run_mode, crate::app::LearningRunMode::DeepDive);
+        assert_eq!(state.focus, LearningFocus::Qa);
     }
 
     #[test]

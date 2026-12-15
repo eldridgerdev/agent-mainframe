@@ -1206,7 +1206,11 @@ fn draw_question(frame: &mut Frame, state: &mut LearningViewState, theme: &Theme
         return;
     };
     let block = Block::default()
-        .title(format!(" {} ", question.intent.label()))
+        .title(format!(
+            " {} · Answer with {} (F2) ",
+            question.intent.label(),
+            state.harness.display_name()
+        ))
         .borders(Borders::ALL)
         .style(Style::default().bg(theme.effective_bg()))
         .border_style(Style::default().fg(theme.primary.to_color()));
@@ -1815,8 +1819,8 @@ fn help_lines(theme: &Theme) -> Vec<Line<'static>> {
             "newcomer answers (terms defined, what to read next) or familiar",
         ),
         (
-            "m",
-            "which agent answers — already set to something that works",
+            "m / F2",
+            "switch agents with m while browsing or F2 while editing",
         ),
         ("q / Esc", "close Learning Mode"),
     ] {

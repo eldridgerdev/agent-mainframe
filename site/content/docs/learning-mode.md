@@ -14,6 +14,8 @@ Learning Mode changes your files.** The only key that can lead to an edit is
 
 On the first visit, press Enter to preview the tour question. Edit it and
 press Tab to ask, or press Esc to browse without contacting an agent.
+The preview shows which agent will answer. Press F2 to choose another
+agent and return to your draft, then press Tab when you're ready to ask.
 The tour asks what the project does, how to try it and how one example
 works in the code. The agent can read the repository and is asked to cite
 the files it checked and point out missing instructions.

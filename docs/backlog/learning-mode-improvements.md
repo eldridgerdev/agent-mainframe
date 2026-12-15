@@ -13,7 +13,7 @@ the learner. Learning Mode stays read-only.
 | Priority | Goal | Estimated effort | Progress |
 | --- | --- | --- | --- |
 | 1 | Ground the project tour and simplify onboarding | Small | Implemented |
-| 1a | Choose the agent harness from the tour preview | To estimate | Next |
+| 1a | Choose the agent harness from the tour preview | Small | Implemented |
 | 2 | Teach me what AI just built | Medium | Proposed |
 | 3 | Guided learning paths | Medium to large | Proposed |
 | 4 | Open code references from answers | Medium | Proposed |
@@ -34,8 +34,10 @@ git switch -c learning-mode-1a-tour-harness origin/learning-mode-improvements
 ```
 
 Push each topic branch and target `learning-mode-improvements` when opening
-a PR. Run the repository's milestone checks locally before integrating work.
-The main CI workflow currently targets PRs into `main` or `master`.
+a PR. For work reviewed locally, a fast-forward merge is also an option
+when the integration branch hasn't advanced. Run the repository's milestone
+checks locally before integrating work. The main CI workflow currently
+targets PRs into `main` or `master`.
 
 Merge updates from `origin/main` into the integration branch as needed to
 resolve conflicts along the way. Once the roadmap work is ready to ship, open a
@@ -89,9 +91,10 @@ are undocumented, can they identify what information is missing?
 
 ## 1a. Choose the agent harness from the tour preview
 
-Show which agent will answer and let the learner switch harnesses in the
-terminal preview without losing their edits. Today the `m` picker is only
-available while browsing. The desktop reader already offers **Answer with**.
+The question editor shows which agent will answer. Press F2 to open the
+harness picker, then Enter to choose an agent or Esc to return to the draft.
+The `m` picker is also available while browsing. The desktop reader offers
+**Answer with**.
 
 **Manual check** — If Claude is out of tokens, a learner can switch to an
 available alternative such as Codex, keep their edited question and submit

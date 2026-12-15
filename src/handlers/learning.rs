@@ -186,7 +186,7 @@ pub fn handle_learning_key(app: &mut App, key: KeyEvent) -> Result<()> {
 }
 
 /// Keys while the question prompt is open. Tab submits (matching the review
-/// feedback editor), Esc cancels, and everything else is typing.
+/// feedback editor), Esc cancels, and F2 opens the harness picker.
 fn handle_question_key(app: &mut App, key: KeyEvent, ctrl: bool) -> Result<()> {
     if ctrl && key.code == KeyCode::Char('t') {
         if let AppMode::Learning(state) = &mut app.mode
@@ -208,6 +208,7 @@ fn handle_question_key(app: &mut App, key: KeyEvent, ctrl: bool) -> Result<()> {
     }
 
     match key.code {
+        KeyCode::F(2) => app.learning_open_harness_picker(),
         KeyCode::Tab => {
             app.learning_submit_question();
         }
@@ -292,6 +293,7 @@ fn learning_move(app: &mut App, delta: isize) {
 mod tests {
     use super::*;
     use crate::app::LearningFocus;
+    use crate::project::AgentKind;
 
     fn key(code: KeyCode) -> KeyEvent {
         KeyEvent::new(code, KeyModifiers::NONE)
@@ -675,6 +677,49 @@ mod tests {
         assert!(state.qa[0].question.contains('!'));
         assert_eq!(state.qa[0].run_mode, crate::app::LearningRunMode::DeepDive);
         assert_eq!(state.focus, LearningFocus::Qa);
+    }
+
+    #[test]
+    fn switching_harnesses_in_the_tour_keeps_the_draft_until_tab() {
+        let (_repo, mut app) = crate::app::learning::tests::dashboard_app_for_handlers();
+        let db_dir = tempfile::tempdir().unwrap();
+        app.db = Some(crate::db::AmfDb::open(&db_dir.path().join("amf.db")).unwrap());
+        app.store.available_harnesses = vec![AgentKind::Claude, AgentKind::Codex];
+        app.open_learning_mode(0, 0).unwrap();
+        handle_learning_key(&mut app, key(KeyCode::Enter)).unwrap();
+        handle_learning_key(&mut app, key(KeyCode::Char('!'))).unwrap();
+        let draft = learning(&app)
+            .question
+            .as_ref()
+            .unwrap()
+            .editor
+            .text()
+            .to_owned();
+
+        for (finish, expected) in [
+            (KeyCode::Esc, AgentKind::Claude),
+            (KeyCode::Enter, AgentKind::Codex),
+        ] {
+            handle_learning_key(&mut app, key(KeyCode::F(2))).unwrap();
+            assert!(learning(&app).harness_picker.is_some());
+            handle_learning_key(&mut app, key(KeyCode::Down)).unwrap();
+            handle_learning_key(&mut app, key(KeyCode::Tab)).unwrap();
+            assert!(learning(&app).harness_picker.is_some());
+            handle_learning_key(&mut app, key(finish)).unwrap();
+
+            let state = learning(&app);
+            assert!(state.harness_picker.is_none());
+            assert_eq!(state.harness, expected);
+            assert_eq!(state.question.as_ref().unwrap().editor.text(), draft);
+            assert!(state.qa.is_empty());
+        }
+
+        handle_learning_key(&mut app, key(KeyCode::Tab)).unwrap();
+        let state = learning(&app);
+        assert!(state.question.is_none());
+        assert_eq!(state.qa.len(), 1);
+        assert_eq!(state.qa[0].harness, AgentKind::Codex);
+        assert_eq!(state.qa[0].question, draft);
     }
 
     #[test]

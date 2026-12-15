@@ -100,6 +100,9 @@ option, and answers are pitched at a first-time reader by default. See
 - **Harness selection:** Both pickers offer harnesses that support headless
   answers. The desktop settings action rejects unsupported harnesses, and
   opening a saved session with an unsupported harness uses the current default.
+  The TUI question editor displays the session harness and opens the same
+  picker with F2 that browsing opens with `m`. Enter in the picker saves the
+  harness choice and returns to the unchanged draft. Tab submits from the editor.
 - **Execution:** `HeadlessRunner::run(..., restricted = true)` for the
   selection-only answer, `run_read_only` for repository access including
   explicit deep dives (`D`). Runs are

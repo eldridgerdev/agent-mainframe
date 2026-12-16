@@ -7,6 +7,10 @@
 //! Browsing never writes source files. Session/Q&A history is persisted through
 //! the Learning DB module; follow-ups delegate to existing TODO/session APIs.
 
+mod change_lesson;
+pub(crate) use change_lesson::{
+    CHANGE_LESSON, ChangeSources, MAX_CHANGE_SUMMARY_LINES, RecordedDecision, change_summary,
+};
 mod follow_up;
 pub(crate) use follow_up::{escalation_seed, learning_session_label, todo_body, todo_title_seed};
 mod lifecycle;

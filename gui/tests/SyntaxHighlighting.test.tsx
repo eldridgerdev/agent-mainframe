@@ -186,7 +186,7 @@ const learning: LearningView = {
   entries: [{ key: "file:src/lib.rs", label: "src/lib.rs", kind: "file", depth: 0, expanded: false }],
   selected_key: null, content_path: "src/lib.rs", content: ["/* opens", "   closes */", "", "fn main() {}"], content_line_labels: ["1", "2", "3", "4"],
   content_syntax: [[["comment", "/* opens"]], [["comment", "   closes */"]], null, [["keyword", "fn"], ["", " "], ["function", "main"], ["punctuation-bracket", "() {}"]]],
-  syntax: rust, content_error: null, is_project: false, tour_question: "Tour this project", anchor: "all of src/lib.rs", selection: [2, 2], hunks: [], starters: [], can_keep_todo: true,
+  syntax: rust, content_error: null, is_project: false, tour_question: "Tour this project", is_change: false, change_question: "Teach me what this branch changed", change_files: 0, anchor: "all of src/lib.rs", selection: [2, 2], hunks: [], starters: [], can_keep_todo: true,
   harness: "claude", harnesses: ["claude"], level: "newcomer", history_saved: true, error: null, notice: null, qa: [],
 };
 

@@ -10,10 +10,10 @@ const view: LearningView = {
   feature_name: "Feature", scope: "repo_tree", is_git: true,
   entries: [{ key: "file:README.md", label: "README.md", kind: "file", depth: 0, expanded: false }],
   selected_key: "file:README.md", content_path: "README.md", content: ["first", "second", "third"], content_line_labels: ["1", "2", "3"],
-  content_error: null, is_project: false, tour_question: "Tour this project", anchor: "all of README.md", selection: null, hunks: [], starters: [], can_keep_todo: true,
+  content_error: null, is_project: false, tour_question: "Tour this project", is_change: false, change_question: "Teach me what this branch changed", change_files: 0, anchor: "all of README.md", selection: null, hunks: [], starters: [], can_keep_todo: true,
   harness: "claude", harnesses: ["claude", "codex", "opencode", "pi"],
   level: "newcomer", history_saved: true, error: null, notice: null,
-  qa: [{ id: "qa-1", parent_id: null, question: "Original question", answer: "**Original answer**", is_project: false, anchor: "line 2 of README.md",
+  qa: [{ id: "qa-1", parent_id: null, question: "Original question", answer: "**Original answer**", is_project: false, is_change: false, anchor: "line 2 of README.md",
     status: "answered", intent: "explain", run_mode: "this file only", harness: "claude", error: null, drift: null, spawned_session_id: null,
     todo_id: null, todo_seed: { title: "Original answer", notes: "Seeded notes" } }],
 };
@@ -216,4 +216,38 @@ it("names agents by product, sets Start here apart and never leaves the reader b
   rerender(<LearningPanel {...props} view={{ ...view, content: [], content_line_labels: [] }} />);
   expect(screen.getByText(/This file is empty/)).toBeTruthy();
   expect(screen.getByText(/· Claude Code ·/)).toBeTruthy();
+});
+
+const change: LearningView = {
+  ...view, scope: "branch_changes", selected_key: "change", content_path: null, content: [], content_line_labels: [],
+  is_change: true, change_files: 2, anchor: "the changes on this branch", qa: [],
+  entries: [
+    { key: "change", label: "Learn this change", kind: "change", depth: 0, expanded: false },
+    { key: "file:src/reset.rs", label: "src/reset.rs", kind: "file", depth: 0, expanded: false },
+  ],
+  starters: [
+    { text: view.change_question, intent: "explain" },
+    { text: "What does this change leave untested or undocumented?", intent: "explain" },
+  ],
+};
+
+it("previews the change lesson and only sends it on Ask", async () => {
+  const onAct = vi.fn(async () => true);
+  render(<LearningPanel view={change} busy={false} onAct={onAct} onLaunch={vi.fn()} onClose={vi.fn()} />);
+  expect(screen.getByText(/across 2 files/)).toBeTruthy();
+  expect(screen.getByText(/shows the agent this branch's diff/)).toBeTruthy();
+  // The lesson's own question is the card's button, not a duplicate starter.
+  expect(screen.queryByRole("button", { name: change.change_question })).toBeNull();
+  expect(screen.getByRole("button", { name: "What does this change leave untested or undocumented?" })).toBeTruthy();
+  const input = screen.getByRole("textbox", { name: "Question" }) as HTMLTextAreaElement;
+  fireEvent.click(screen.getByRole("button", { name: "Preview lesson question" }));
+  expect(input.value).toBe(change.change_question);
+  expect(onAct).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "src/reset.rs" }));
+  await waitFor(() => expect(input.value).toBe(""));
+  fireEvent.click(screen.getByRole("button", { name: "Learn this change" }));
+  await waitFor(() => expect(input.value).toBe(change.change_question));
+  expect(onAct).toHaveBeenLastCalledWith({ kind: "select_entry", key: "change" });
+  fireEvent.click(screen.getByRole("button", { name: "Ask Claude Code" }));
+  expect(onAct).toHaveBeenLastCalledWith({ kind: "ask", question: change.change_question, intent: "explain", parent_id: null });
 });

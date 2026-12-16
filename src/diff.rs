@@ -679,6 +679,27 @@ pub fn load_snapshot(
     })
 }
 
+/// How many files [`load_snapshot`] would list, without reading any of them:
+/// tracked paths changed since the resolved base plus untracked files git
+/// doesn't ignore. Cheap enough to decide whether to offer a lesson on the
+/// branch's changes before anyone asks to see them.
+pub fn branch_change_count(workdir: &Path) -> Result<usize> {
+    let base = resolve_base_ref(workdir, None)?;
+    let tracked = git_capture(
+        workdir,
+        &[
+            "diff",
+            "--name-only",
+            "--no-ext-diff",
+            "--relative",
+            &base.base_commit,
+        ],
+        false,
+    )?;
+    let tracked = tracked.lines().filter(|l| !l.trim().is_empty()).count();
+    Ok(tracked + list_untracked_files(workdir)?.len())
+}
+
 /// List the commits that make up the active branch diff, newest first.
 pub fn list_diff_commits(workdir: &Path) -> Result<Vec<DiffCommit>> {
     list_diff_commits_since(workdir, &resolve_base_ref(workdir, None)?)

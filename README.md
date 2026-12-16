@@ -636,7 +636,9 @@ welcome screen or the tour under **Start here** to preview a question about
 what the project does, how to try it and where to follow one example in the
 code. Edit it, press F2 to switch agents if needed, then press Tab to ask.
 Press Esc from the editor to browse. Project questions give the agent
-read-only access to the repository.
+read-only access to the repository. When the branch has changes, **Learn this
+change** under **Start here** previews a lesson on one changed behavior,
+grounded in the diff, the plan and any recorded decisions.
 
 Browse the project's files, point at a file, a line
 range or a change, and press `e` for an explanation or `c` for a proposed

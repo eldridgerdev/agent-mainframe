@@ -31,8 +31,8 @@ it.each([false, true])("gates the Learning handoff and preserves an existing uns
   const learning: LearningView = {
     workflow_id: "workflow", revision: 3, target: { project_id: "project", feature_id: "feature" }, feature_name: "my-feat",
     scope: "repo_tree", is_git: false, entries: [], selected_key: null, content_path: null, content: [], content_line_labels: [], content_error: null,
-    is_project: true, tour_question: "Tour this project", anchor: "this whole project", selection: null, hunks: [], starters: [], can_keep_todo: true, harness: "claude", harnesses: ["claude"], level: "newcomer", history_saved: true,
-    error: null, notice: null, qa: [{ id: "answer", parent_id: null, question: "Explain the project", answer: "An answer", is_project: true, anchor: "this whole project",
+    is_project: true, tour_question: "Tour this project", is_change: false, change_question: "Teach me what this branch changed", change_files: 0, anchor: "this whole project", selection: null, hunks: [], starters: [], can_keep_todo: true, harness: "claude", harnesses: ["claude"], level: "newcomer", history_saved: true,
+    error: null, notice: null, qa: [{ id: "answer", parent_id: null, question: "Explain the project", answer: "An answer", is_project: true, is_change: false, anchor: "this whole project",
       status: "answered", intent: "explain", harness: "claude", run_mode: "this file only", error: null, drift: null, spawned_session_id: null,
       todo_id: null, todo_seed: null }],
   };
@@ -91,9 +91,9 @@ it("starts a stopped linked editing session through the tab's own start instead 
   const learning: LearningView = {
     workflow_id: "workflow", revision: 3, target: { project_id: "project", feature_id: "feature" }, feature_name: "my-feat",
     scope: "repo_tree", is_git: false, entries: [], selected_key: null, content_path: null, content: [], content_line_labels: [], content_error: null,
-    is_project: true, tour_question: "Tour this project", anchor: "this whole project", selection: null, hunks: [], starters: [], can_keep_todo: true, harness: "claude",
+    is_project: true, tour_question: "Tour this project", is_change: false, change_question: "Teach me what this branch changed", change_files: 0, anchor: "this whole project", selection: null, hunks: [], starters: [], can_keep_todo: true, harness: "claude",
     harnesses: ["claude"], level: "newcomer", history_saved: true, error: null, notice: null,
-    qa: [{ id: "answer", parent_id: null, question: "Explain the project", answer: "An answer", is_project: true, anchor: "this whole project",
+    qa: [{ id: "answer", parent_id: null, question: "Explain the project", answer: "An answer", is_project: true, is_change: false, anchor: "this whole project",
       status: "answered", intent: "explain", harness: "claude", run_mode: "this file only", error: null, drift: null,
       spawned_session_id: "agent", todo_id: null, todo_seed: null }],
   };
@@ -139,9 +139,9 @@ it("keeps only a handoff's seed when it lands while the earlier draft is still s
   const learning: LearningView = {
     workflow_id: "workflow", revision: 3, target: { project_id: "project", feature_id: "feature" }, feature_name: "my-feat",
     scope: "repo_tree", is_git: false, entries: [], selected_key: null, content_path: null, content: [], content_line_labels: [], content_error: null,
-    is_project: true, tour_question: "Tour this project", anchor: "this whole project", selection: null, hunks: [], starters: [], can_keep_todo: true, harness: "claude",
+    is_project: true, tour_question: "Tour this project", is_change: false, change_question: "Teach me what this branch changed", change_files: 0, anchor: "this whole project", selection: null, hunks: [], starters: [], can_keep_todo: true, harness: "claude",
     harnesses: ["claude"], level: "newcomer", history_saved: true, error: null, notice: null,
-    qa: [{ id: "answer", parent_id: null, question: "Explain the project", answer: "An answer", is_project: true, anchor: "this whole project",
+    qa: [{ id: "answer", parent_id: null, question: "Explain the project", answer: "An answer", is_project: true, is_change: false, anchor: "this whole project",
       status: "answered", intent: "explain", harness: "claude", run_mode: "this file only", error: null, drift: null,
       spawned_session_id: null, todo_id: null, todo_seed: null }],
   };

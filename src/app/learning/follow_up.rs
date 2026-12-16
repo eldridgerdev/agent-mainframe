@@ -419,6 +419,7 @@ pub fn todo_body(qa: &LearningQa, drift: Option<LearningAnchorDrift>) -> String 
 pub fn anchor_locator(qa: &LearningQa) -> String {
     let path = qa.file_path.as_deref();
     match (qa.anchor, path) {
+        (LearningAnchor::Change, _) => "the changes on this branch".to_string(),
         (LearningAnchor::Project, _) | (_, None) => "the whole project".to_string(),
         (LearningAnchor::File, Some(path)) => path.to_string(),
         (LearningAnchor::Hunk { index }, Some(path)) => format!("{path} (change #{})", index + 1),

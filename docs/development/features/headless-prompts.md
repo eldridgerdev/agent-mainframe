@@ -13,7 +13,9 @@ when it disagrees; update this file in the same change.
   answers and explicit deep dives. The existing `learning.answer`
   `{{run_mode_instructions}}` token supplies project-specific guidance on
   inspecting documentation, source and tests. Selecting the tour only
-  prepares a draft. See [Learning Mode](learning-mode.md).
+  prepares a draft. The change lesson uses the same token for its teaching
+  guidance, and its branch summary arrives through `{{code_block}}`, so
+  no new token was needed. See [Learning Mode](learning-mode.md).
 - Read-only repository tools for directed plan revisions, and for the
   round/synthesis/critique passes when the interview has attached reference
   docs (see

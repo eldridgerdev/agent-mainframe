@@ -60,6 +60,11 @@ pub enum LearningAnchor {
     Hunk { index: usize },
     /// An inclusive 1-based line range in the current file.
     Lines { start: usize, end: usize },
+    /// Everything changed on the feature's branch — the "learn this change"
+    /// lesson. Like [`LearningAnchor::Project`] it names no file; its
+    /// evidence is the branch summary captured into `selection_text` (see
+    /// [`crate::app::learning::change_summary`]).
+    Change,
 }
 
 #[allow(dead_code)]
@@ -68,6 +73,7 @@ impl LearningAnchor {
     pub fn kind_str(self) -> &'static str {
         match self {
             LearningAnchor::Project => "project",
+            LearningAnchor::Change => "change",
             LearningAnchor::File => "file",
             LearningAnchor::Hunk { .. } => "hunk",
             LearningAnchor::Lines { .. } => "lines",
@@ -78,7 +84,7 @@ impl LearningAnchor {
     /// anchors that cover no specific lines.
     pub fn line_range(self) -> (Option<usize>, Option<usize>) {
         match self {
-            LearningAnchor::Project | LearningAnchor::File => (None, None),
+            LearningAnchor::Project | LearningAnchor::Change | LearningAnchor::File => (None, None),
             LearningAnchor::Hunk { index } => (Some(index), None),
             LearningAnchor::Lines { start, end } => (Some(start), Some(end)),
         }
@@ -90,6 +96,7 @@ impl LearningAnchor {
     pub fn from_parts(kind: &str, start: Option<usize>, end: Option<usize>) -> Self {
         match kind {
             "project" => LearningAnchor::Project,
+            "change" => LearningAnchor::Change,
             "hunk" => match start {
                 Some(index) => LearningAnchor::Hunk { index },
                 None => LearningAnchor::File,
@@ -120,6 +127,7 @@ impl LearningAnchor {
         let path = path.unwrap_or("this file");
         match self {
             LearningAnchor::Project => "this whole project".to_string(),
+            LearningAnchor::Change => "the changes on this branch".to_string(),
             LearningAnchor::File => format!("all of {path}"),
             LearningAnchor::Hunk { index } => format!("change #{} in {path}", index + 1),
             LearningAnchor::Lines { start, end } if start == end => {
@@ -321,7 +329,10 @@ impl LearningRunMode {
     /// deep dive, including when a follow-up inherits the project anchor.
     pub fn for_question(anchor: LearningAnchor, harness: &AgentKind) -> Self {
         match anchor {
-            LearningAnchor::Project => Self::DeepDive,
+            // Neither names a file to quote, so a no-tools answer would have
+            // nothing to read. The change lesson also has to trace the
+            // implementation and find its test.
+            LearningAnchor::Project | LearningAnchor::Change => Self::DeepDive,
             _ => Self::NoTools.effective_for(harness),
         }
     }
@@ -541,6 +552,10 @@ pub enum LearningListEntry {
     /// The repo-level orientation question — anchors to the project rather
     /// than to any file.
     ProjectTour,
+    /// The "learn this change" lesson — anchors to the branch's changes as a
+    /// whole. Pinned first in branch-changes scope and listed under
+    /// `Start here` while the branch has changes; Enter previews the lesson.
+    ChangeLesson,
     /// A directory in the repo tree. Navigation only: a directory is not a
     /// question anchor, so resting on one leaves the loaded file and the
     /// anchor exactly where they were. Only ever built in repo-tree scope.
@@ -615,6 +630,14 @@ impl LearningListEntry {
     /// be expanded again).
     pub fn is_file(&self) -> bool {
         matches!(self, LearningListEntry::File { .. })
+    }
+
+    /// A row that previews a prepared question rather than browsing a file.
+    pub fn is_lesson(&self) -> bool {
+        matches!(
+            self,
+            LearningListEntry::ProjectTour | LearningListEntry::ChangeLesson
+        )
     }
 }
 
@@ -736,6 +759,13 @@ pub struct LearningViewState {
     pub start_here: Vec<String>,
     /// Diff snapshot backing `BrowseScope::BranchChanges`.
     pub diff_files: Vec<crate::diff::DiffFile>,
+    /// The branch summary a change lesson captures as its evidence. Built
+    /// with the branch-changes listing; `None` in repo-tree scope and when
+    /// the branch has nothing to teach.
+    pub change_summary: Option<String>,
+    /// Files changed on the branch, counted when the repo tree is listed so
+    /// `Start here` can offer the change lesson without loading the diff.
+    pub branch_change_count: usize,
     /// Lines of the loaded file, and the path they came from.
     pub content: Vec<String>,
     pub content_path: Option<String>,
@@ -814,7 +844,7 @@ impl LearningViewState {
     /// The path a question would anchor to, `None` for the project anchor.
     pub fn anchor_path(&self) -> Option<&str> {
         match self.anchor {
-            LearningAnchor::Project => None,
+            LearningAnchor::Project | LearningAnchor::Change => None,
             _ => self.content_path.as_deref(),
         }
     }

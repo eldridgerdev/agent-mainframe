@@ -32,6 +32,8 @@ pub struct LearningAnswerView {
     pub answer: Option<String>,
     pub anchor: String,
     pub is_project: bool,
+    /// Asked about the branch's changes (the change lesson).
+    pub is_change: bool,
     pub status: String,
     pub intent: String,
     pub run_mode: String,
@@ -90,6 +92,13 @@ pub struct LearningView {
     pub anchor: String,
     pub is_project: bool,
     pub tour_question: &'static str,
+    /// Whether the anchor is the branch's changes (the change lesson).
+    pub is_change: bool,
+    /// The editable question the change lesson previews.
+    pub change_question: &'static str,
+    /// Files changed on the branch, for the lesson's description. Zero
+    /// outside a git checkout or when nothing has changed.
+    pub change_files: usize,
     /// 1-based inclusive rows of `content` the anchor covers, for a line or
     /// hunk anchor.
     pub selection: Option<(usize, usize)>,
@@ -169,6 +178,7 @@ fn entry_key(entry: &LearningListEntry) -> String {
     match entry {
         LearningListEntry::StartHereHeader => "start_here".into(),
         LearningListEntry::ProjectTour => "project".into(),
+        LearningListEntry::ChangeLesson => "change".into(),
         LearningListEntry::Dir { path, .. } => format!("dir:{path}"),
         LearningListEntry::File {
             path,
@@ -318,6 +328,7 @@ pub fn snapshot(gui: &mut GuiHandle) -> GuiResult<Option<LearningView>> {
                 label: match e {
                     LearningListEntry::StartHereHeader => "Start here".into(),
                     LearningListEntry::ProjectTour => "Tour this project".into(),
+                    LearningListEntry::ChangeLesson => "Learn this change".into(),
                     LearningListEntry::Dir {
                         path, truncated, ..
                     } => {
@@ -333,6 +344,7 @@ pub fn snapshot(gui: &mut GuiHandle) -> GuiResult<Option<LearningView>> {
                     LearningListEntry::Dir { .. } => "dir",
                     LearningListEntry::File { .. } => "file",
                     LearningListEntry::ProjectTour => "project",
+                    LearningListEntry::ChangeLesson => "change",
                     _ => "header",
                 }
                 .into(),
@@ -375,7 +387,14 @@ pub fn snapshot(gui: &mut GuiHandle) -> GuiResult<Option<LearningView>> {
         content_error: s.content_error.clone(),
         anchor: s.anchor.describe(s.content_path.as_deref()),
         is_project: s.anchor == LearningAnchor::Project,
+        is_change: s.anchor == LearningAnchor::Change,
         tour_question: crate::app::learning::PROJECT_TOUR,
+        change_question: crate::app::learning::CHANGE_LESSON,
+        change_files: if s.scope == BrowseScope::BranchChanges {
+            s.diff_files.len()
+        } else {
+            s.branch_change_count
+        },
         selection,
         hunks,
         starters,
@@ -397,6 +416,7 @@ pub fn snapshot(gui: &mut GuiHandle) -> GuiResult<Option<LearningView>> {
                 answer: q.answer.clone(),
                 anchor: q.anchor.describe(q.file_path.as_deref()),
                 is_project: q.anchor == LearningAnchor::Project,
+                is_change: q.anchor == LearningAnchor::Change,
                 status: q.status.as_str().into(),
                 intent: q.intent.as_str().into(),
                 run_mode: q.run_description().into(),
@@ -488,6 +508,11 @@ pub fn act(
                     app.learning_toggle_dir();
                 }
                 Some(LearningListEntry::StartHereHeader) => app.learning_toggle_start_here(),
+                // The lesson needs the branch summary, which only the
+                // branch-changes listing builds.
+                Some(LearningListEntry::ChangeLesson) => {
+                    app.learning_show_change_lesson();
+                }
                 _ => app.learning_load_selected_content(),
             }
         }

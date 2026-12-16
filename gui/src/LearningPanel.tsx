@@ -23,25 +23,33 @@ export default function LearningPanel({ view, busy, onAct, onLaunch, onClose, hi
   const [keepDraft, setKeepDraft] = useState<{ qaId: string; title: string; notes: string } | null>(null);
   const parent = view.qa.find((qa) => qa.id === parentId);
   const projectQuestion = parent ? parent.is_project : view.is_project;
+  const changeQuestion = parent ? parent.is_change : view.is_change;
   const showTour = view.scope === "repo_tree" && view.is_project && !view.content_path;
-  const starters = view.starters.filter((starter) => !showTour || starter.text !== view.tour_question);
+  const showChange = view.is_change && !view.content_path;
+  const starters = view.starters.filter((starter) =>
+    !(showTour && starter.text === view.tour_question) && !(showChange && starter.text === view.change_question));
+  const lessonDrafts = [view.tour_question, view.change_question];
   const answer = view.qa.find((qa) => qa.id === selectedQa) ?? view.qa[view.qa.length - 1];
   const hunkAt = new Map(view.hunks.map((hunk) => [hunk.start, hunk]));
   const inSelection = (line: number) =>
     view.selection ? line >= view.selection[0] && line <= view.selection[1] : rangeStart === line;
-  function previewTour() {
+  function previewLesson(text: string) {
     // The reader can still be typed into while a selection is in flight.
-    if (parent || questionInput.current?.value.trim()) return;
+    const draft = questionInput.current?.value.trim() ?? "";
+    if (parent || (draft && !lessonDrafts.includes(draft))) return;
     setIntent("explain");
-    setQuestion(view.tour_question);
+    setQuestion(text);
     questionInput.current?.focus();
   }
+  const previewTour = () => previewLesson(view.tour_question);
+  const previewChange = () => previewLesson(view.change_question);
   async function selectEntry(entry: LearningEntry) {
     setRangeStart(null);
     if (!await onAct({ kind: "select_entry", key: entry.key })) return;
     if (entry.kind === "project") previewTour();
+    if (entry.kind === "change") previewChange();
     if (entry.kind === "file" && !parent) {
-      setQuestion((draft) => draft === view.tour_question ? "" : draft);
+      setQuestion((draft) => lessonDrafts.includes(draft) ? "" : draft);
     }
   }
   async function ask() {
@@ -93,7 +101,7 @@ export default function LearningPanel({ view, busy, onAct, onLaunch, onClose, hi
               style={{ paddingLeft: 8 + entry.depth * 14 }}
               aria-expanded={entry.kind === "header" || entry.kind === "dir" ? entry.expanded : undefined}
               onClick={() => void selectEntry(entry)}>
-              <Icon name={entry.kind === "dir" || entry.kind === "header" ? (entry.expanded ? "chevronDown" : "chevronRight") : entry.kind === "project" ? "compass" : "file"} size={12} />
+              <Icon name={entry.kind === "dir" || entry.kind === "header" ? (entry.expanded ? "chevronDown" : "chevronRight") : entry.kind === "project" ? "compass" : entry.kind === "change" ? "gitCompare" : "file"} size={12} />
               {entry.label}
             </button>
           ))}
@@ -106,6 +114,13 @@ export default function LearningPanel({ view, busy, onAct, onLaunch, onClose, hi
             {parent ? <p className="field-hint">Finish or cancel your follow-up to start a tour.</p>
               : question.trim() ? <button className="btn btn-secondary btn-sm" onClick={() => questionInput.current?.focus()}>Review your question</button>
               : <button className="btn btn-primary btn-sm" disabled={busy} onClick={previewTour}>Preview tour question</button>}
+          </div> : showChange ? <div className="learning-tour">
+            <h3>Learn what this branch changed</h3>
+            <p>Walk through one behavior that changed{view.change_files > 0 ? ` across ${view.change_files} file${view.change_files === 1 ? "" : "s"}` : ""}: what it was like before, what it does now, the code behind it and a test that checks it.</p>
+            <p className="muted">The agent reads the diff, the plan and any recorded decisions, and it reads files without changing them. It keeps what was recorded apart from what it infers.</p>
+            {parent ? <p className="field-hint">Finish or cancel your follow-up to start the lesson.</p>
+              : question.trim() && question !== view.change_question ? <button className="btn btn-secondary btn-sm" onClick={() => questionInput.current?.focus()}>Review your question</button>
+              : <button className="btn btn-primary btn-sm" disabled={busy} onClick={previewChange}>Preview lesson question</button>}
           </div> : <>
           <div className="learning-code-header">
             <strong>{view.content_path ?? "This project"}</strong>
@@ -164,6 +179,7 @@ export default function LearningPanel({ view, busy, onAct, onLaunch, onClose, hi
           <button className="btn btn-primary" disabled={busy || !question.trim()}>{busy && <Spinner />} Ask {agentName(view.harness)}</button>
           {question.trim() && <button type="button" className="btn btn-ghost btn-sm" disabled={busy} onClick={() => setQuestion("")}>Clear question</button>}
           <span className="field-hint">{view.harness === "codex" ? "Codex reads the repository in a read-only sandbox."
+            : changeQuestion ? "The lesson shows the agent this branch's diff and gives it read-only access to the repository."
             : projectQuestion ? "Project questions give the agent read-only access to the repository."
             : "Answers use the selected code. Deep dive lets the agent read the repository."}</span>
         </div>

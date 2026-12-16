@@ -76,6 +76,18 @@ pub fn learning_prompt_context_tokens(
 
     let code_block = if matches!(ctx.anchor, LearningAnchor::Project) {
         "Their question is about the project as a whole, not about one file.\n\n".to_string()
+    } else if matches!(ctx.anchor, LearningAnchor::Change) {
+        let mut block = String::from(
+            "Their question is about the work on this branch as a whole. AMF gathered \
+             this summary of it from git, the feature's plan and its Decision Log:\n\
+             --- The branch changes ---\n",
+        );
+        block.push_str(&plain_block(
+            &ctx.selection_text,
+            super::MAX_CHANGE_SUMMARY_LINES,
+        ));
+        block.push_str("\n\n");
+        block
     } else if !ctx.selection_text.trim().is_empty() {
         let mut block = if ctx.selection_is_diff {
             // Unnumbered on purpose: these rows come from a unified diff, where
@@ -178,6 +190,20 @@ fn run_mode_instructions(
              code that is not shown, say so plainly and name the file you would \
              need to read.\n"
         }
+        crate::app::LearningRunMode::DeepDive if anchor == LearningAnchor::Change => {
+            "You have read-only access to this repository as it is after the change. \
+             The diff above is your only view of the code before it. Teach one changed \
+             behavior from the user's point of view: what they could do or see before, \
+             what is different now, and how to try it. Then follow that behavior \
+             through the current source, citing the files and symbols you read, and \
+             name a test that checks it. If no test covers it, say so. Keep two kinds \
+             of reasoning apart and label them: what the plan or recorded decisions \
+             say was intended, and tradeoffs you are inferring from the code yourself. \
+             End with one question that asks where they would look first if this \
+             behavior broke, and do not answer it. Do not run project commands or \
+             change files. If the summary was truncated or evidence is missing, say \
+             so instead of guessing.\n"
+        }
         crate::app::LearningRunMode::DeepDive if anchor == LearningAnchor::Project => {
             "You have read-only access to this repository. Inspect the project tree, \
              README and relevant manifests or scripts where available. Follow the \
@@ -261,7 +287,10 @@ pub(super) fn surrounding_context(ctx: &LearningPromptContext) -> Option<String>
     if ctx.file_lines.is_empty() {
         return None;
     }
-    if matches!(ctx.anchor, LearningAnchor::Project | LearningAnchor::File) {
+    if matches!(
+        ctx.anchor,
+        LearningAnchor::Project | LearningAnchor::Change | LearningAnchor::File
+    ) {
         return None;
     }
     let path = ctx.file_path.as_deref().unwrap_or("the file");
@@ -365,7 +394,7 @@ impl App {
         };
         let anchor = captured.map(|c| c.anchor).unwrap_or(state.anchor);
         let file_path = match anchor {
-            LearningAnchor::Project => None,
+            LearningAnchor::Project | LearningAnchor::Change => None,
             _ => match captured {
                 Some(c) => c.file_path.clone(),
                 None => state.content_path.clone(),
@@ -510,6 +539,12 @@ impl App {
         let ancestors = self.learning_ancestor_turns(parent_qa_id.as_deref());
         let ctx =
             self.learning_prompt_context_at(&question, intent, ancestors, captured.as_ref())?;
+        // A change question's evidence is the branch summary. Without it the
+        // agent would be told about "the changes" and shown none.
+        if ctx.anchor == LearningAnchor::Change && ctx.selection_text.trim().is_empty() {
+            self.learning_error(NO_CHANGES);
+            return None;
+        }
         self.learning_enqueue(ctx, parent_qa_id, None)
     }
 }
@@ -1112,6 +1147,8 @@ pub enum StarterScope {
     File,
     /// Only with a line range or hunk selected.
     Lines,
+    /// Only with the branch's changes selected (the change lesson).
+    Change,
 }
 
 /// A preset question. The point is that a blank prompt is never the only
@@ -1122,6 +1159,10 @@ pub struct StarterQuestion {
     pub intent: LearningQaIntent,
     pub scope: StarterScope,
 }
+
+/// Why a change lesson can't be asked: the branch summary is empty.
+const NO_CHANGES: &str = "This branch has no changes yet, so there is nothing to learn from. \
+                          Ask about the project or a file instead.";
 
 /// Shared by the tour shortcut in both readers and the starter picker.
 pub(crate) const PROJECT_TOUR: &str = "Give me a short tour. What does this project do, how can I try it, and where can I follow one example in the code?";
@@ -1141,6 +1182,21 @@ pub const STARTER_QUESTIONS: &[StarterQuestion] = &[
         text: "What should I read first to understand this project, and in what order?",
         intent: LearningQaIntent::Explain,
         scope: StarterScope::Project,
+    },
+    StarterQuestion {
+        text: super::CHANGE_LESSON,
+        intent: LearningQaIntent::Explain,
+        scope: StarterScope::Change,
+    },
+    StarterQuestion {
+        text: "Which recorded decisions shaped this change, and what did they trade away?",
+        intent: LearningQaIntent::Explain,
+        scope: StarterScope::Change,
+    },
+    StarterQuestion {
+        text: "What does this change leave untested or undocumented?",
+        intent: LearningQaIntent::Explain,
+        scope: StarterScope::Change,
     },
     StarterQuestion {
         text: "What is this file responsible for, and what do I need to know to read it?",
@@ -1186,6 +1242,7 @@ pub fn starter_questions_for(anchor: LearningAnchor) -> Vec<usize> {
         .enumerate()
         .filter(|(_, q)| match (q.scope, anchor) {
             (StarterScope::Project, LearningAnchor::Project) => true,
+            (StarterScope::Change, LearningAnchor::Change) => true,
             // A file-level question still applies when a range inside that
             // file is selected — the file is open either way.
             (StarterScope::File, LearningAnchor::File)
@@ -1211,6 +1268,55 @@ impl App {
         }
     }
 
+    /// Preview the change lesson in the normal editor. From the repo tree this
+    /// first switches to branch changes, so the changed files sit beside the
+    /// lesson and its summary is built. Only submission starts a run.
+    pub fn learning_open_change_lesson(&mut self) {
+        if !self.learning_show_change_lesson() {
+            return;
+        }
+        self.learning_open_question(LearningQaIntent::Explain, None);
+        if let AppMode::Learning(state) = &mut self.mode
+            && let Some(q) = &mut state.question
+        {
+            q.editor = crate::editor::TextEditor::new(super::CHANGE_LESSON.into());
+        }
+    }
+
+    /// Put the cursor on the change lesson in branch-changes scope and anchor
+    /// to the branch, switching scope first when needed. Returns whether the
+    /// branch has anything to teach; when it doesn't, the banner says so.
+    pub fn learning_show_change_lesson(&mut self) -> bool {
+        let in_repo_tree = matches!(
+            &self.mode,
+            AppMode::Learning(state) if state.scope == crate::app::BrowseScope::RepoTree
+        );
+        if in_repo_tree {
+            self.learning_toggle_scope();
+        }
+        let ready = match &mut self.mode {
+            AppMode::Learning(state) => {
+                if let Some(index) = state
+                    .entries
+                    .iter()
+                    .position(|e| matches!(e, crate::app::LearningListEntry::ChangeLesson))
+                {
+                    state.selected_entry = index;
+                }
+                state.change_summary.is_some()
+            }
+            _ => return false,
+        };
+        if !ready {
+            if let AppMode::Learning(state) = &mut self.mode {
+                state.error.get_or_insert_with(|| NO_CHANGES.to_string());
+            }
+            return false;
+        }
+        self.learning_load_selected_content();
+        true
+    }
+
     /// Open the question prompt for `intent`, capturing the anchor as it
     /// stands so browsing can't move it under the user.
     pub fn learning_open_question(
@@ -1218,6 +1324,17 @@ impl App {
         intent: LearningQaIntent,
         parent_qa_id: Option<String>,
     ) {
+        // The lesson row in the repo tree has no summary yet: `e`, `c` and the
+        // starter picker load it the same way Enter does, rather than opening
+        // a question that would be refused for having no evidence.
+        let needs_summary = matches!(
+            &self.mode,
+            AppMode::Learning(state)
+                if state.anchor == LearningAnchor::Change && state.change_summary.is_none()
+        );
+        if needs_summary && !self.learning_show_change_lesson() {
+            return;
+        }
         let (text, is_diff) = match &self.mode {
             AppMode::Learning(state) => (selection_text(state), state.selection_is_diff()),
             _ => return,
@@ -1229,7 +1346,7 @@ impl App {
                 parent_qa_id,
                 anchor: state.anchor,
                 file_path: match state.anchor {
-                    LearningAnchor::Project => None,
+                    LearningAnchor::Project | LearningAnchor::Change => None,
                     _ => state.content_path.clone(),
                 },
                 selection_text: text,
@@ -1350,10 +1467,9 @@ impl App {
         // After a tour, Enter should read the answer instead of opening a
         // second tour draft. Leave file readers where they were.
         if let AppMode::Learning(state) = &mut self.mode
-            && matches!(
-                state.selected_entry(),
-                Some(crate::app::LearningListEntry::ProjectTour)
-            )
+            && state
+                .selected_entry()
+                .is_some_and(crate::app::LearningListEntry::is_lesson)
         {
             state.focus = crate::app::LearningFocus::Qa;
         }

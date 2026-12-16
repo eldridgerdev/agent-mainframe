@@ -43,6 +43,8 @@ impl LearningViewState {
             repo_files: Vec::new(),
             start_here: Vec::new(),
             diff_files: Vec::new(),
+            change_summary: None,
+            branch_change_count: 0,
             content: Vec::new(),
             content_path: None,
             content_scroll: 0,

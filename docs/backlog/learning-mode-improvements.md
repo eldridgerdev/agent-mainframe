@@ -14,7 +14,7 @@ the learner. Learning Mode stays read-only.
 | --- | --- | --- | --- |
 | 1 | Ground the project tour and simplify onboarding | Small | Implemented |
 | 1a | Choose the agent harness from the tour preview | Small | Implemented |
-| 2 | Teach me what AI just built | Medium | Proposed |
+| 2 | Teach me what AI just built | Medium | Implemented |
 | 3 | Guided learning paths | Medium to large | Proposed |
 | 4 | Open code references from answers | Medium | Proposed |
 | 5 | Check my understanding | Medium | Proposed |
@@ -110,6 +110,23 @@ decisions when available. Separate recorded reasoning from inferred tradeoffs.
 For a password reset feature, follow a request from the form through token
 storage to the test that checks expiry. Ask the learner where they would
 look if a valid link were rejected.
+
+**Try it** on a feature branch with committed or uncommitted changes. In the
+terminal, press `K`; **Learn this change** sits under **Start here** after
+the tour. Enter switches to branch changes and previews the lesson; Tab asks.
+In the desktop reader, choose **Learn this change** and then **Preview lesson
+question**. Check that a branch with no changes offers no lesson, and that a
+follow-up still answers from the same diff after browsing back to the repo
+tree.
+
+Not yet built: a prompt on the dashboard when an agent finishes. For now the
+offer appears in Learning Mode whenever the branch has changes.
+
+**Learning outcome to evaluate**
+
+After the lesson, can the learner name the behavior that changed, find the
+code that implements it and the test that guards it, and say which reasons
+were recorded and which the agent inferred?
 
 ## 3. Guided learning paths
 

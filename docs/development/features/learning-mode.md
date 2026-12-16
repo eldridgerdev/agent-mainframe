@@ -50,10 +50,29 @@ option, and answers are pitched at a first-time reader by default. See
   for one, which is what keeps resting on a folder from moving the loaded file
   or the anchor. Size limits live per directory (`MAX_DIR_CHILDREN`, reported
   on the folder's own row); `MAX_REPO_ENTRIES` is now only a memory valve.
-- **Anchors:** `LearningAnchor::{Project, File, Hunk, Lines}`; hunks
+- **Anchors:** `LearningAnchor::{Project, Change, File, Hunk, Lines}`; hunks
   exist only in branch-changes scope. The anchor is captured *with* the
   question (`AskAnchor`), not re-read at submit time, so a follow-up
   asked after browsing away still quotes its parent's code.
+- **Learn this change.** `LearningAnchor::Change` (persisted as `change`;
+  an older build reads it back as a file anchor with no path) is the branch
+  as a whole. Its evidence is the pure `change_summary`
+  (`change_lesson.rs`): base, changed files with counts, the effective plan
+  path, non-superseded Decision Log entries and a capped diff. That summary is
+  stored in `selection_text`, so a follow-up argues from the same capture. It
+  has to be in the prompt because read-only runs get `Read,Glob,Grep` and
+  cannot run git, which leaves the diff as the agent's only view of the code
+  before the change. The summary is built with the branch-changes listing,
+  where `LearningListEntry::ChangeLesson` is pinned first. Repo-tree scope
+  lists the row under `Start here` only when the cheap
+  `diff::branch_change_count` is non-zero, and Enter switches to branch
+  changes before previewing. `learning_show_change_lesson` is that shared step,
+  and the GUI's `select_entry` uses it too. A `Change` question with an
+  empty summary is refused rather than sent. `for_question` always picks
+  `DeepDive`, and `run_mode_instructions` asks for one user-visible behavior
+  before and after, a cited trace, a test (or a statement that none exists),
+  recorded intent labelled apart from inferred tradeoffs, and a closing
+  question it leaves unanswered. Drift never applies.
 - **Anchor drift is derived, never stored.** `learning_check_anchor_drift`
   runs once per open (beside `reconcile_interrupted_qa`, which reconciles
   *runs* the same way this reconciles the *code*) and fills

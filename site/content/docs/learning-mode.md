@@ -27,6 +27,22 @@ Press `t` while browsing for starter
 questions ("Explain this line by line", "What would break if I deleted
 this?") that load into the prompt so you can edit them before asking.
 
+## Learn what the agent just built
+
+When the feature's branch has changes, **Start here** also offers
+**Learn this change**. Press Enter on it to see the changed files and
+preview a lesson question. The lesson walks through one behavior that changed:
+what it was like before, what it does now, the code behind it and a test
+that checks it. It ends with a question for you about where you'd look if that
+behavior broke.
+
+The agent receives a summary of the diff, the feature's plan and any
+decisions the agent recorded while it worked, and it reads the current files
+without changing them. Answers keep what was recorded separate from
+tradeoffs the agent infers from the code. In branch-changes scope the lesson is
+pinned above the changed files, and `t` offers related questions, such as
+what the change leaves untested.
+
 <figure>
   <img src="/images/docs/learning-mode-start-here.png" alt="Learning Mode's file pane open on the pinned Start here group, with the read-only banner across the top">
   <figcaption>The pinned Start here group, and the permanent read-only header.</figcaption>

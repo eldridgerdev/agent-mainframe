@@ -142,6 +142,8 @@ impl App {
 
         let mut load_error: Option<String> = None;
         let mut base_notice: Option<&str> = None;
+        let mut change_summary: Option<String> = None;
+        let mut branch_change_count = 0usize;
         let mut unreadable: Vec<String> = Vec::new();
         let mut diff_files: Vec<DiffFile> = Vec::new();
         let mut repo_files: Vec<String> = Vec::new();
@@ -158,7 +160,20 @@ impl App {
                         );
                     }
                     diff_files = snapshot.files;
-                    build_changed_entries(&diff_files)
+                    let (plan_path, decisions) = self.learning_change_records(&workdir);
+                    change_summary = super::change_summary(super::ChangeSources {
+                        branch: &snapshot.branch,
+                        base_ref: &snapshot.base_ref,
+                        no_base_branch: snapshot.no_base_branch,
+                        files: &diff_files,
+                        plan_path: plan_path.as_deref(),
+                        decisions: &decisions,
+                    });
+                    let mut entries = build_changed_entries(&diff_files);
+                    if change_summary.is_some() {
+                        entries.insert(0, LearningListEntry::ChangeLesson);
+                    }
+                    entries
                 }
                 Err(e) => {
                     load_error = Some(format!(
@@ -203,6 +218,18 @@ impl App {
                     ));
                 }
                 let start_here = start_here_candidates(&workdir);
+                // Only a count: the lesson row needs to know there is
+                // something to teach, not what it is. Failure means no row,
+                // never an error banner over the file list.
+                if is_git {
+                    match crate::diff::branch_change_count(&workdir) {
+                        Ok(count) => branch_change_count = count,
+                        Err(e) => self.log_warn(
+                            "learning",
+                            format!("couldn't count this branch's changes: {e}"),
+                        ),
+                    }
+                }
                 // First listing of this project: open the path down to the
                 // orientation files so the tree arrives useful rather than
                 // shut. Seeded once and never re-applied — after that the tree
@@ -219,7 +246,9 @@ impl App {
 
         if let AppMode::Learning(state) = &mut self.mode {
             state.diff_files = diff_files;
+            state.change_summary = change_summary;
             if scope == BrowseScope::RepoTree {
+                state.branch_change_count = branch_change_count;
                 state.repo_files = repo_files;
                 state.start_here = start_here_files;
                 state.expanded_dirs = expanded;
@@ -265,6 +294,50 @@ impl App {
 }
 
 impl App {
+    /// The plan and Decision Log behind the feature's changes, for the change
+    /// lesson's summary. The plan path is repo-relative so the agent can read
+    /// it; superseded decisions are filtered later, in the pure builder.
+    fn learning_change_records(
+        &self,
+        workdir: &Path,
+    ) -> (Option<String>, Vec<super::RecordedDecision>) {
+        let AppMode::Learning(state) = &self.mode else {
+            return (None, Vec::new());
+        };
+        let Some(feature) = self
+            .store
+            .projects
+            .get(state.pi)
+            .and_then(|p| p.features.get(state.fi))
+        else {
+            return (None, Vec::new());
+        };
+        let plan = crate::app::plan::resolve_effective_plan(feature).map(|plan| {
+            plan.path()
+                .strip_prefix(workdir)
+                .unwrap_or(plan.path())
+                .display()
+                .to_string()
+        });
+        let decisions = self
+            .db
+            .as_ref()
+            .and_then(|db| db.design_decisions_for_feature(&feature.id).ok())
+            .unwrap_or_default()
+            .into_iter()
+            .map(|d| super::RecordedDecision {
+                seq: d.seq,
+                title: d.title,
+                why: d.why,
+                rejected: d.rejected,
+                status: d.status,
+            })
+            .collect();
+        (plan, decisions)
+    }
+}
+
+impl App {
     /// Rebuild the repo-tree rows from the cached listing. No disk access:
     /// expanding a directory must not re-run `git ls-files`, which on a large
     /// repository would make the tree slower than the flat list it replaced.
@@ -282,6 +355,7 @@ impl App {
             &state.start_here,
             state.start_here_collapsed,
             &state.expanded_dirs,
+            state.branch_change_count > 0,
         );
         state.entries = rows;
         if state.selected_entry >= state.entries.len() {
@@ -547,7 +621,10 @@ impl App {
             AppMode::Learning(state) if state.scope == BrowseScope::RepoTree => {
                 // A folded tour belongs on its header, never on the unrelated
                 // file that slides into the tour's old position.
-                if matches!(state.selected_entry(), Some(LearningListEntry::ProjectTour)) {
+                if state
+                    .selected_entry()
+                    .is_some_and(LearningListEntry::is_lesson)
+                {
                     state.selected_entry = 0;
                 }
                 state.start_here_collapsed = !state.start_here_collapsed;
@@ -651,6 +728,12 @@ impl App {
                     state.show_project();
                 }
             }
+            LearningListEntry::ChangeLesson => {
+                if let AppMode::Learning(state) = &mut self.mode {
+                    state.show_project();
+                    state.anchor = LearningAnchor::Change;
+                }
+            }
             LearningListEntry::File { path, .. } => {
                 // The pane renders the diff in branch-changes scope, so the
                 // file there comes from the snapshot rather than from disk.
@@ -715,7 +798,10 @@ impl App {
             state.cursor_line = next;
             // Moving the cursor re-anchors to the line (or span) under it,
             // unless the user has explicitly taken the whole file or project.
-            if !matches!(state.anchor, LearningAnchor::Project) {
+            if !matches!(
+                state.anchor,
+                LearningAnchor::Project | LearningAnchor::Change
+            ) {
                 let anchor = anchor_for_cursor(state);
                 state.anchor = anchor;
             }
@@ -851,11 +937,15 @@ pub fn build_repo_tree_entries(
     start_here: &[String],
     collapsed: bool,
     expanded: &BTreeSet<String>,
+    change_lesson: bool,
 ) -> (Vec<LearningListEntry>, usize) {
-    let mut entries = Vec::with_capacity(start_here.len() + 2);
+    let mut entries = Vec::with_capacity(start_here.len() + 3);
     entries.push(LearningListEntry::StartHereHeader);
     if !collapsed {
         entries.push(LearningListEntry::ProjectTour);
+        if change_lesson {
+            entries.push(LearningListEntry::ChangeLesson);
+        }
         for path in start_here {
             entries.push(LearningListEntry::File {
                 path: path.clone(),
@@ -1249,6 +1339,8 @@ pub fn selection_text(state: &LearningViewState) -> String {
     match state.anchor {
         // The project anchor has no text: the question is about the repo.
         LearningAnchor::Project => String::new(),
+        // The branch summary built with the branch-changes listing.
+        LearningAnchor::Change => state.change_summary.clone().unwrap_or_default(),
         // `content` is the file on disk in repo-tree scope and the snapshot's
         // copy of it in branch-changes scope, so the whole file either way.
         LearningAnchor::File => state.content.join("\n"),
@@ -1453,7 +1545,7 @@ pub(super) fn check_anchor_drift(
         LearningAnchor::File => return None,
         LearningAnchor::Hunk { .. } => 0,
         LearningAnchor::Lines { start, .. } => start,
-        LearningAnchor::Project => return None,
+        LearningAnchor::Project | LearningAnchor::Change => return None,
     };
     let block = expected_block(&qa.selection_text, qa.selection_is_diff);
     // The evidence starts where the stored range starts *plus* whatever the
@@ -1519,6 +1611,14 @@ impl App {
                 if matches!(state.selected_entry(), Some(LearningListEntry::ProjectTour)) =>
             {
                 self.learning_open_tour();
+            }
+            LearningFocus::FileList | LearningFocus::Content
+                if matches!(
+                    state.selected_entry(),
+                    Some(LearningListEntry::ChangeLesson)
+                ) =>
+            {
+                self.learning_open_change_lesson();
             }
             LearningFocus::FileList => {
                 if matches!(state.selected_entry(), Some(LearningListEntry::Dir { .. })) {

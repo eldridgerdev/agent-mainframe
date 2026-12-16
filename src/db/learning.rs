@@ -616,6 +616,7 @@ mod tests {
 
         let anchors = [
             LearningAnchor::Project,
+            LearningAnchor::Change,
             LearningAnchor::File,
             LearningAnchor::Lines { start: 1, end: 1 },
             LearningAnchor::Lines { start: 40, end: 58 },

@@ -194,7 +194,7 @@ fn tree_entries(
     collapsed: bool,
     expanded: &BTreeSet<String>,
 ) -> Vec<LearningListEntry> {
-    build_repo_tree_entries(files, start_here, collapsed, expanded).0
+    build_repo_tree_entries(files, start_here, collapsed, expanded, false).0
 }
 
 fn expanded_set(dirs: &[&str]) -> BTreeSet<String> {
@@ -1696,6 +1696,13 @@ fn hunk_selection_works_only_once_a_changed_file_is_loaded() {
     assert!(err.contains("branch changes"), "{err}");
 
     app.learning_toggle_scope();
+    // The scope opens on the pinned change lesson, which has no hunks.
+    assert!(matches!(
+        learning(&app).selected_entry(),
+        Some(LearningListEntry::ChangeLesson)
+    ));
+    assert!(!learning(&app).hunk_selection_available());
+    app.learning_select_next_entry();
     assert!(learning(&app).hunk_selection_available());
     app.learning_select_hunk();
     let state = learning(&app);
@@ -4523,4 +4530,163 @@ fn branch_changes_on_a_single_branch_repo_lists_uncommitted_work() {
     let note = state.notice.as_deref().unwrap_or_default();
     assert!(note.contains("No base branch found"), "{note}");
     assert!(state.error.is_none(), "{:?}", state.error);
+}
+
+// ── learn this change ────────────────────────────────────────
+
+/// A branch with changes offers the lesson under `Start here`, right after
+/// the tour. Choosing it shows the changed files beside an editable question
+/// grounded in the diff, and nothing is asked until the user submits.
+#[test]
+fn the_change_lesson_previews_a_question_grounded_in_the_branch_diff() {
+    let repo = repo_with_branch_change();
+    std::fs::write(repo.path().join("AMF_PLAN.md"), "# Plan\nCall ok.\n").unwrap();
+    let mut app = app_at(repo.path(), true);
+    app.open_learning_mode(0, 0).unwrap();
+
+    let entries = &learning(&app).entries;
+    let tour = entries
+        .iter()
+        .position(|e| matches!(e, LearningListEntry::ProjectTour))
+        .unwrap();
+    assert!(matches!(
+        entries.get(tour + 1),
+        Some(LearningListEntry::ChangeLesson)
+    ));
+
+    put_cursor_on(&mut app, |e| matches!(e, LearningListEntry::ChangeLesson));
+    app.learning_activate_selection();
+
+    let state = learning(&app);
+    assert_eq!(state.scope, BrowseScope::BranchChanges);
+    assert!(matches!(
+        state.selected_entry(),
+        Some(LearningListEntry::ChangeLesson)
+    ));
+    assert_eq!(state.anchor, LearningAnchor::Change);
+    assert!(state.qa.is_empty(), "previewing must not ask");
+    let question = state.question.as_ref().expect("lesson preview");
+    assert_eq!(question.editor.text(), super::CHANGE_LESSON);
+    assert_eq!(question.anchor, LearningAnchor::Change);
+    assert!(question.file_path.is_none());
+    let summary = &question.selection_text;
+    assert!(
+        summary.contains("Branch: my-feat, compared with"),
+        "{summary}"
+    );
+    assert!(summary.contains("src/main.rs"), "{summary}");
+    assert!(summary.contains("+    ok();"), "{summary}");
+    assert!(summary.contains("Plan: AMF_PLAN.md"), "{summary}");
+}
+
+/// Submitting runs with repository access and carries the summary as the
+/// question's evidence, so the agent can compare before and after even though
+/// its read-only tools can't run git.
+#[test]
+fn the_change_lesson_reads_the_repo_with_the_diff_in_its_prompt() {
+    let repo = repo_with_branch_change();
+    let mut app = app_at(repo.path(), true);
+    app.open_learning_mode(0, 0).unwrap();
+    app.learning_open_change_lesson();
+
+    let ctx = app
+        .learning_prompt_context(super::CHANGE_LESSON, LearningQaIntent::Explain, Vec::new())
+        .unwrap();
+    assert_eq!(ctx.run_mode, crate::app::LearningRunMode::DeepDive);
+    let prompt = build_prompt(&ctx);
+    assert!(prompt.contains("--- The branch changes ---"), "{prompt}");
+    assert!(prompt.contains("+    ok();"), "{prompt}");
+    assert!(prompt.contains("what is different now"), "{prompt}");
+    assert!(prompt.contains("do not answer it"), "{prompt}");
+    assert!(!prompt.contains("project as a whole"), "{prompt}");
+
+    let id = app.learning_submit_question().unwrap();
+    let state = learning(&app);
+    let row = state.qa.iter().find(|q| q.id == id).unwrap();
+    assert_eq!(row.anchor, LearningAnchor::Change);
+    assert!(row.file_path.is_none());
+    assert_eq!(row.run_mode, crate::app::LearningRunMode::DeepDive);
+    assert!(row.selection_text.contains("src/main.rs"));
+    assert_eq!(state.focus, LearningFocus::Qa);
+}
+
+/// A follow-up keeps arguing from the same branch summary, even after the
+/// reader has browsed back to the repo tree.
+#[test]
+fn a_change_lesson_follow_up_keeps_the_branch_summary() {
+    let repo = repo_with_branch_change();
+    let mut app = app_at(repo.path(), true);
+    app.open_learning_mode(0, 0).unwrap();
+    app.learning_open_change_lesson();
+    app.learning_submit_question().unwrap();
+    let summary = learning(&app).qa[0].selection_text.clone();
+    if let AppMode::Learning(state) = &mut app.mode {
+        state.qa[0].answer = Some("It calls ok().".into());
+        state.qa[0].status = crate::app::LearningQaStatus::Answered;
+        state.selected_qa = 0;
+    }
+    app.learning_toggle_scope();
+    assert_eq!(learning(&app).scope, BrowseScope::RepoTree);
+
+    app.learning_open_follow_up();
+    let question = learning(&app).question.as_ref().unwrap();
+    assert_eq!(question.anchor, LearningAnchor::Change);
+    assert_eq!(question.selection_text, summary);
+}
+
+/// With nothing changed there is no lesson row, and asking for one anyway
+/// says why instead of sending the agent an empty summary.
+#[test]
+fn a_branch_without_changes_offers_no_change_lesson() {
+    let repo = TempDir::new().unwrap();
+    git(repo.path(), &["init", "--initial-branch=main"]);
+    git(repo.path(), &["config", "user.name", "AMF Test"]);
+    git(repo.path(), &["config", "user.email", "amf@example.com"]);
+    std::fs::write(repo.path().join("README.md"), "# my-project\n").unwrap();
+    git(repo.path(), &["add", "."]);
+    git(repo.path(), &["commit", "-m", "initial"]);
+
+    let mut app = app_at(repo.path(), true);
+    app.open_learning_mode(0, 0).unwrap();
+    assert!(
+        !learning(&app)
+            .entries
+            .iter()
+            .any(|e| matches!(e, LearningListEntry::ChangeLesson))
+    );
+
+    app.learning_open_change_lesson();
+    let state = learning(&app);
+    assert!(state.question.is_none());
+    let error = state.error.clone().unwrap_or_default();
+    assert!(error.contains("no changes"), "{error}");
+
+    if let AppMode::Learning(state) = &mut app.mode {
+        state.error = None;
+        state.anchor = LearningAnchor::Change;
+    }
+    assert!(
+        app.learning_ask("What changed?", LearningQaIntent::Explain, None)
+            .is_none()
+    );
+    assert!(learning(&app).qa.is_empty());
+}
+
+/// `e` on the lesson row in the repo tree loads the lesson the way Enter
+/// does, instead of opening a question that has no diff behind it.
+#[test]
+fn asking_from_the_lesson_row_in_the_repo_tree_loads_the_branch_summary() {
+    let repo = repo_with_branch_change();
+    let mut app = app_at(repo.path(), true);
+    app.open_learning_mode(0, 0).unwrap();
+    put_cursor_on(&mut app, |e| matches!(e, LearningListEntry::ChangeLesson));
+    app.learning_load_selected_content();
+    assert_eq!(learning(&app).anchor, LearningAnchor::Change);
+
+    app.learning_open_question(LearningQaIntent::Explain, None);
+    let state = learning(&app);
+    assert_eq!(state.scope, BrowseScope::BranchChanges);
+    let question = state.question.as_ref().expect("question editor");
+    assert_eq!(question.anchor, LearningAnchor::Change);
+    assert!(question.selection_text.contains("src/main.rs"));
 }

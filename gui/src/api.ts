@@ -859,7 +859,7 @@ export function planAct(
 export interface LearningEntry {
   key: string;
   label: string;
-  kind: "header" | "project" | "dir" | "file";
+  kind: "header" | "project" | "change" | "dir" | "file";
   depth: number;
   expanded: boolean;
 }
@@ -870,6 +870,7 @@ export interface LearningAnswer {
   answer: string | null;
   anchor: string;
   is_project: boolean;
+  is_change: boolean;
   status: "pending" | "running" | "answered" | "failed";
   intent: "explain" | "action";
   run_mode: string;
@@ -902,7 +903,12 @@ export interface LearningView {
   content_error: string | null;
   anchor: string;
   is_project: boolean;
+  /** The anchor is the branch's changes: the "learn this change" lesson. */
+  is_change: boolean;
   tour_question: string;
+  change_question: string;
+  /** Files changed on the branch; 0 outside git or with nothing changed. */
+  change_files: number;
   /** 1-based inclusive rows of `content` under a line or hunk anchor. */
   selection: [number, number] | null;
   hunks: LearningHunk[];

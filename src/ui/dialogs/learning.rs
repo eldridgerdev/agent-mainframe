@@ -223,6 +223,13 @@ fn draw_footer(frame: &mut Frame, area: Rect, state: &LearningViewState, theme: 
         }
         _ if matches!(
             state.selected_entry(),
+            Some(LearningListEntry::ChangeLesson)
+        ) =>
+        {
+            "preview lesson"
+        }
+        _ if matches!(
+            state.selected_entry(),
             Some(LearningListEntry::StartHereHeader)
         ) =>
         {
@@ -402,6 +409,15 @@ fn file_row(
             theme.info.to_color(),
             false,
         ),
+        LearningListEntry::ChangeLesson => (
+            ["  Learn this change", "  Learn the change", "Learn change"]
+                .into_iter()
+                .find(|label| label.chars().count() + 2 <= width)
+                .unwrap_or("Learn change")
+                .to_string(),
+            theme.info.to_color(),
+            false,
+        ),
         LearningListEntry::Dir {
             path,
             depth,
@@ -471,6 +487,7 @@ fn draw_content(frame: &mut Frame, area: Rect, state: &mut LearningViewState, th
     let focused = state.focus == LearningFocus::Content;
     let title = match (&state.content_path, state.anchor) {
         (_, LearningAnchor::Project) => " This whole project ".to_string(),
+        (_, LearningAnchor::Change) => " This branch's changes ".to_string(),
         (Some(path), _) => format!(" {path} "),
         (None, _) => " No file selected ".to_string(),
     };
@@ -523,7 +540,31 @@ fn draw_content(frame: &mut Frame, area: Rect, state: &mut LearningViewState, th
 
     let rows = build_content_rows(state, theme);
     if rows.is_empty() {
-        if matches!(state.selected_entry(), Some(LearningListEntry::ProjectTour)) {
+        let lesson = match state.selected_entry() {
+            Some(LearningListEntry::ProjectTour) => Some((
+                "Take a project tour".to_string(),
+                "Find out what this project does, how to try it and where one example leads in the code."
+                    .to_string(),
+            )),
+            Some(LearningListEntry::ChangeLesson) => {
+                let files = if state.scope == BrowseScope::BranchChanges {
+                    state.diff_files.len()
+                } else {
+                    state.branch_change_count
+                };
+                let plural = if files == 1 { "" } else { "s" };
+                Some((
+                    "Learn this change".to_string(),
+                    format!(
+                        "Walk through one behavior this branch changed ({files} file{plural}): \
+                         before and after, the code behind it and a test that checks it. \
+                         The lesson uses the plan and recorded decisions when they exist."
+                    ),
+                ))
+            }
+            _ => None,
+        };
+        if let Some((heading, summary)) = lesson {
             let title = Style::default()
                 .fg(theme.primary.to_color())
                 .add_modifier(Modifier::BOLD);
@@ -541,11 +582,9 @@ fn draw_content(frame: &mut Frame, area: Rect, state: &mut LearningViewState, th
             };
             let lines = vec![
                 Line::from(""),
-                Line::styled("Take a project tour", title),
+                Line::styled(heading, title),
                 Line::from(""),
-                Line::from(
-                    "Find out what this project does, how to try it and where one example leads in the code.",
-                ),
+                Line::from(summary),
                 Line::from(""),
                 next_step,
                 Line::from(vec![
@@ -1770,6 +1809,10 @@ fn help_lines(theme: &Theme) -> Vec<Line<'static>> {
             "on Tour the project, preview a read-only tour question",
         ),
         (
+            "Enter",
+            "on Learn this change, preview a lesson on what this branch changed",
+        ),
+        (
             "Tab",
             "move between the file list, the code, and your questions",
         ),
@@ -2120,6 +2163,22 @@ let files = list_repo_files(workdir)?;
         qa.run_mode = LearningRunMode::DeepDive;
         state.qa.push(qa);
         assert!(!render(&mut state).contains("D ask again"));
+    }
+
+    #[test]
+    fn the_change_lesson_row_and_card_say_what_the_lesson_covers() {
+        let mut state = state();
+        state.scope = BrowseScope::BranchChanges;
+        state.entries = vec![LearningListEntry::ChangeLesson];
+        state.selected_entry = 0;
+        state.anchor = LearningAnchor::Change;
+        state.content.clear();
+        state.content_path = None;
+        let screen = render_at(&mut state, 120, 40);
+        assert!(screen.contains("Learn this change"), "{screen}");
+        assert!(screen.contains("before and after"), "{screen}");
+        assert!(screen.contains("This branch's changes"), "{screen}");
+        assert!(screen.contains("Enter preview lesson"), "{screen}");
     }
 
     #[test]
